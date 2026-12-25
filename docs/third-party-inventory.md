@@ -44,7 +44,7 @@
 | ts-rs | 12.0.1 | MIT | 2026-01-31 | TypeScript 타입 생성 | N | 1 |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | 2026-03-11 | 테스트 임시 폴더 | dev | 1 |
 | proptest | 1.12.0 | MIT OR Apache-2.0 | 2026-10-10 | 속성 테스트 | dev | 1 |
-| petgraph | 0.8.3 | MIT OR Apache-2.0 | 2025-09-30 | 그래프 검증 | N | 2 |
+| petgraph | 0.8.3 | MIT OR Apache-2.0 | 2025-09-30 | 그래프 검증. T2-01에서 필요 없어 넣지 않음 | N | 보류 |
 | rectangle-pack | 0.4.2 | MIT/Apache-2.0 | 2021-05-03 | 사각형 배치 | N | 2 |
 | oxipng | 10.2.1 | MIT | 2026-09-02 | PNG 최적화 | N | 2 |
 | imageproc | 0.27.0 | MIT | 2026-06-02 | 필터·윤곽 | N | 2 |

@@ -348,9 +348,9 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 | REQ-M17-07 | 파이프라인 A–F와 P01–P06을 템플릿으로 제공한다 | 3B | T3B-12 | TC-M17-07 |
 
 - **내부 구조**: `NodeSpec { type, version, params, inputs }`의 DAG. 노드 종류는 Rust `enum`이다. 동적 플러그인은 필요가 확인될 때까지 만들지 않는다. 1단계의 선형 처리도 같은 JSON을 써서 나중에 이전할 필요가 없다.
-- **데이터**: `workflow`, `workflow_revision`, `node_run`, `node_cache`.
+- **데이터**: `workflow`, `workflow_revision`, `node_run`(캐시도 여기서 찾는다).
 - **의존**: M19, M21, M04.
-- **OSS**: petgraph(위상 정렬·순환 검사), @xyflow/react. ComfyUI는 GPL이라 개념만 참고한다. **직접 구현**: 타입 검사, 캐시, 실행기.
+- **OSS**: @xyflow/react. ComfyUI는 GPL이라 개념만 참고한다. **직접 구현**: 정렬과 순환 검사, 타입 검사, 캐시, 실행기.
 - **외부 연동**: 노드가 M18 어댑터를 부른다.
 - **오류 처리**: 상태 전이와 실패 전파 규칙은 [architecture.md](architecture.md#6-작업과-워크플로-엔진)에 있다.
 - **테스트 전략**: 모의 노드로 상태 전이를 전수 확인한다.

@@ -18,7 +18,7 @@
 | 이미지 | image 0.25.10, moxcms 0.9.3 | nearest·알파·한도 동작 확인 |
 | 해시 | BLAKE3 1.8.9, SHA-256(manifest) | 256MiB 79.6ms(단일 스레드) |
 | 타입 공유 | ts-rs 12.0.1 | 빌드 성공 |
-| 그래프 | petgraph 0.8.3 + 자체 실행기 | 빌드 성공 |
+| 그래프 | 자체 정렬·실행기. 노드가 수천 개가 되면 petgraph 0.8.3 | T2-01에서 구현. petgraph는 0단계에 빌드 성공 |
 | 추론 | ONNX Runtime 1.32 + ort 2.0.0-rc.15 | 컴파일만 확인. 추론 미검증 |
 | 3D 읽기 | gltf 1.4.1, ufbx 0.11.8, tobj 4.0.5 | 컴파일만 확인 |
 | 메시 | meshopt 0.7.0, xatlas C++ 원본 | 구 모델로 동작 확인 |
