@@ -254,6 +254,12 @@ function Detail(
             얻은 방법: {ORIGIN[detail.source.origin]}
             {detail.source.creator && `, 제작자 ${detail.source.creator}`}
           </p>
+          {detail.source.tool && (
+            <p className="select-text">
+              만든 도구: {detail.source.tool}
+              {detail.source.tool_version && `, ${detail.source.tool_version}`}
+            </p>
+          )}
           {detail.source.url && (
             <p className="select-text">{detail.source.url}</p>
           )}

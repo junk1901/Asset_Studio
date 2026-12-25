@@ -18,19 +18,26 @@
 
 키는 앱에서는 Windows 자격 증명에만 둔다. MCP용 키는 각 AI 도구의 설정에 사용자가 직접 넣고 저장소에 커밋하지 않는다.
 
-## 조사한 것 (2026-12-25, 웹 검색. 실제 호출은 하지 않음)
+## 조사한 것 (2026-12-25, 공식 문서와 약관. 실제 호출은 하지 않음)
 
 | 항목 | PixelLab | Retro Diffusion |
 |---|---|---|
-| API | [공식 API 안내](https://pixellab.ai/pixellab-api). `POST /v2/create-image-pixflux` 확인 | [공식 예제](https://github.com/Retro-Diffusion/api-examples). `/v1/inferences` |
-| MCP | `https://api.pixellab.ai/mcp`, Bearer 키 ([목록 사이트](https://mcpservers.org/servers/pixellab-code/pixellab-mcp) 기준) | `https://mcp.retrodiffusion.ai/mcp`, Bearer 키 |
-| 견적 | 확인 못 함 | `check_cost`로 무료 견적 가능 |
-| 가격 | 확인 못 함 | 선불. 정확한 표는 확인 못 함 |
-| 약관 | [약관](https://www.pixellab.ai/termsofservice): 만든 내용의 소유권은 사용자에게 있음. 결과로 자체 모델을 학습하는 것은 제한. 상업 이용 문구는 전체를 다시 읽어야 함 | 공식 약관을 찾지 못함 |
+| API | `https://api.pixellab.ai/v2`, `Authorization: Bearer`. [문서](https://www.pixellab.ai/llms.txt) | `https://api.retrodiffusion.ai/v2`, `X-RD-Token`. [문서](https://github.com/Retro-Diffusion/api-examples) |
+| MCP | `https://api.pixellab.ai/mcp`, Bearer 키. [설정](https://www.pixellab.ai/mcp) | `https://mcp.retrodiffusion.ai/mcp`, 브라우저 로그인 또는 키. [안내](https://github.com/Retro-Diffusion/retro-diffusion-mcp) |
+| 견적 | 일반 생성에는 없음. API 안내의 가격표뿐이다 | `check_cost: true`가 무료로 금액과 잔액을 알려 준다 |
+| 중복 방지 | 없음 | `Idempotency-Key`. 같은 이름과 내용이면 요금을 다시 받지 않고 처음 작업을 돌려준다 |
+| 가격 | 장당 약 0.008~0.013달러(pixflux). 구독 중이면 구독 횟수를 먼저 쓴다 | 장당 Fast 0.03, Lite 0.05, Plus 0.06, Core 0.10, Pro 0.18(256픽셀까지)·0.26달러. 미리 충전 |
+| 결과 보관 | 문서에서 찾지 못함 | 24시간 |
+| 소유권 | 사용자. 상업 이용 가능 | 사용자. 환불받거나 결제를 취소하면 권리가 사라진다 |
+| 제한 | 결과로 AI 학습 금지. 공식 API는 "vibe coding과 게임 안 실시간 생성"용이고 다른 용도는 문의하라고 적었다 | 결과로 AI 학습 금지. 무료로 만든 그림은 공개될 수 있고, 입력과 결과를 익명으로 바꿔 학습에 쓸 수 있다 |
+| 약관 | [2026-10-30판](https://www.pixellab.ai/termsofservice) | [2026-12-22판](https://retrodiffusion.ai/terms) |
+
+개인용 도구인 이 앱에서 PixelLab API를 쓰는 것이 허용된 용도인지는 문구가 분명하지 않다. 쓰기 전에 PixelLab에 물어보는 것이 안전하다. 약관을 읽은 내용이며 법률 검토는 아니다.
 
 ## 결과와 주의점
 
 - 되살림: REQ-M18-04~06, T3B-07, AC-21, AC-27. 3B단계가 아니라 2단계에서 한다.
 - 추가: REQ-M18-11, REQ-M18-12, T2-13~T2-15.
 - 결과도 가짜 도트일 수 있으므로 격자 정렬(T2-03)과 팔레트 변환을 그대로 거친다.
-- 시작 전에 가격, 약관, 요청 한도를 공식 문서로 확인하고 시험 예산을 승인받는다. 유료 호출은 그 전까지 하지 않는다.
+- MCP 연결 방법은 [mcp-pixel-services.md](../mcp-pixel-services.md)에 있다.
+- 시작 전에 시험 예산을 승인받는다. 유료 호출은 그 전까지 하지 않는다.
