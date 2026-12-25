@@ -175,7 +175,7 @@ GNM 소스에서 확인한 점은 다음과 같다. 계산은 `기준 형태 + �
 | 작업 실행기와 캐시 | Tokio, Rayon, petgraph |
 | 픽셀 처리 조합과 알파 규칙 | image, PixelOE·pixel-snapper 알고리즘 |
 | 메시·UV·일관성 검사 | gltf, meshopt, xatlas |
-| 공급자 규격 검사와 과금 보호 | reqwest, Windows 자격 증명 |
+| 공급자 규격 검사와 과금 보호 | ureq, Windows 자격 증명 |
 | Blender 작업 스크립트 | Blender의 렌더링·베이크·리메시 |
 | 맵 등급과 레퍼런스 버전 관리 | ONNX Runtime, 공개 모델 |
 

@@ -63,6 +63,8 @@ fn main() {
             commands::library_create,
             commands::settings_get,
             commands::settings_limits,
+            commands::background_download,
+            commands::background_remove,
             commands::tool_pick,
             commands::tool_reset,
             commands::project_list,

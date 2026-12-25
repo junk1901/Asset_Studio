@@ -1,16 +1,16 @@
 //! 이 PC에서만 쓰는 설정. 라이브러리를 다른 PC로 옮겨도 따라가지 않도록 앱 데이터 폴더에 둔다.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
-use studio_adapters::{process::check_exe, tool};
+use studio_adapters::{model, process::check_exe, tool};
 use studio_core::{AppError, ErrorCode, ResourceLimits, Result, SettingsView, ToolInfo, ToolKind};
 
-use crate::scheduler::Amounts;
+use crate::{matte, scheduler::Amounts};
 
 const MAX_MEMORY_GB: u32 = 256;
 
@@ -23,6 +23,8 @@ pub struct Settings {
     /// 사용자가 직접 고른 프로그램. 없으면 흔히 깔리는 곳에서 찾는다.
     pub tools: HashMap<ToolKind, PathBuf>,
     pub limits: ResourceLimits,
+    /// 사용자가 내려받기를 승인한 파일의 해시.
+    pub approved: BTreeSet<String>,
 }
 
 fn logical_cores() -> u32 {
@@ -96,7 +98,18 @@ impl Settings {
         Ok(())
     }
 
-    pub fn view(&self) -> SettingsView {
+    /// 화면에서 본 파일만 승인한다. 목록에 없는 해시는 받지 않는다.
+    pub fn approve(&mut self, hashes: Vec<String>) -> Result<()> {
+        let known = model::background();
+        if hashes.is_empty() || !hashes.iter().all(|h| known.iter().any(|k| k.sha256 == *h)) {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("목록에 없는 파일은 승인할 수 없습니다"));
+        }
+        self.approved.extend(hashes);
+        Ok(())
+    }
+
+    pub fn view(&self, models: &Path) -> SettingsView {
         let usual = Amounts::limits();
         SettingsView {
             limits: self.limits.clone(),
@@ -109,6 +122,7 @@ impl Settings {
                 memory_gb: Some(MAX_MEMORY_GB),
             },
             tools: ToolKind::ALL.iter().map(|k| self.tool(*k)).collect(),
+            background: matte::listed(models),
         }
     }
 }
@@ -167,6 +181,17 @@ mod tests {
         all.save(&file).unwrap();
         assert_eq!(Settings::load(&file).library, all.library);
         assert!(all.tool(ToolKind::Aseprite).problem.is_some());
+    }
+
+    #[test]
+    fn only_listed_files_can_be_approved() {
+        let mut all = Settings::default();
+        assert!(all.approve(vec![]).is_err());
+        assert!(all.approve(vec!["0".repeat(64)]).is_err());
+        assert!(all.approved.is_empty());
+        let hash = model::background()[0].sha256.clone();
+        all.approve(vec![hash.clone()]).unwrap();
+        assert_eq!(all.approved, BTreeSet::from([hash]));
     }
 
     #[test]

@@ -147,6 +147,10 @@ pub enum JobOutput {
     Export {
         export_id: String,
     },
+    /// 이 PC에 받아 둔 모델 파일.
+    Model {
+        name: String,
+    },
     /// 그래프 노드가 포트마다 만든 파일.
     Node {
         outputs: BTreeMap<String, PortValue>,
@@ -384,6 +388,20 @@ pub struct ToolInfo {
     pub problem: Option<AppError>,
 }
 
+/// 승인하면 인터넷에서 받는 파일.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ModelFile {
+    pub name: String,
+    pub source: String,
+    pub license: String,
+    #[ts(type = "number")]
+    pub size: u64,
+    pub sha256: String,
+    /// 이 PC에 있다.
+    pub ready: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SettingsView {
@@ -392,4 +410,6 @@ pub struct SettingsView {
     pub usual: ResourceLimits,
     pub max: ResourceLimits,
     pub tools: Vec<ToolInfo>,
+    /// 배경 제거에 필요한 파일.
+    pub background: Vec<ModelFile>,
 }

@@ -72,10 +72,14 @@ pub struct NewDerived<'a> {
     pub hash: &'a str,
     /// 시트라면 프레임 정보(`SheetMeta`)를 담은 파일.
     pub sheet: Option<&'a str>,
+    /// 배경을 지웠다면 그때 쓴 마스크.
+    pub mask: Option<&'a str>,
 }
 
 /// 프레임 정보를 담는 이름. 함께 가져온 파일과 겹치지 않아야 한다.
 pub(crate) const SHEET_FILE: &str = ".asset-studio-sheet.json";
+
+const MASK_FILE: &str = ".asset-studio-mask.png";
 
 /// 변환 결과를 에셋의 새 리비전으로 추가한다. 입력 그림과 팔레트를 계보로 남긴다.
 pub fn insert_derived(db: &Connection, n: &NewDerived<'_>) -> Result<String> {
@@ -98,11 +102,17 @@ pub fn insert_derived(db: &Connection, n: &NewDerived<'_>) -> Result<String> {
         "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, 'primary', ?2, ?3)",
         params![id, n.file_name, n.hash],
     )?;
-    if let Some(hash) = n.sheet {
-        db.execute(
-            "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, 'sheet_json', ?2, ?3)",
-            params![id, SHEET_FILE, hash],
-        )?;
+    let extra = [
+        ("sheet_json", SHEET_FILE, n.sheet),
+        ("mask", MASK_FILE, n.mask),
+    ];
+    for (role, name, hash) in extra {
+        if let Some(hash) = hash {
+            db.execute(
+                "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, ?2, ?3, ?4)",
+                params![id, role, name, hash],
+            )?;
+        }
     }
     let mut input = db.prepare(
         "INSERT OR IGNORE INTO revision_input(revision_id, port, input_revision_id) VALUES (?1, ?2, ?3)",
@@ -121,6 +131,17 @@ pub fn sheet(db: &Connection, revision_id: &str) -> Result<Option<String>> {
     Ok(db
         .query_row(
             "SELECT blob_hash FROM revision_file WHERE revision_id = ?1 AND role = 'sheet_json'",
+            [revision_id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// 배경을 지울 때 쓴 마스크의 해시.
+pub fn mask(db: &Connection, revision_id: &str) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            "SELECT blob_hash FROM revision_file WHERE revision_id = ?1 AND role = 'mask'",
             [revision_id],
             |r| r.get(0),
         )

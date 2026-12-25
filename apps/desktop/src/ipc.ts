@@ -90,6 +90,10 @@ export const ipc = {
   settingsGet: () => call<SettingsView>("settings_get"),
   settingsLimits: (limits: ResourceLimits) =>
     call<null>("settings_limits", { limits }),
+  backgroundDownload: (approved: string[]) =>
+    call<string>("background_download", { approved }),
+  backgroundRemove: (projectId: string, revisionIds: string[]) =>
+    call<string>("background_remove", { projectId, revisionIds }),
   toolPick: (kind: ToolKind) => call<null>("tool_pick", { kind }),
   toolReset: (kind: ToolKind) => call<null>("tool_reset", { kind }),
   tagList: () => call<string[]>("tag_list"),

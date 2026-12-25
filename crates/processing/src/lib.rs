@@ -8,6 +8,7 @@ pub mod decode;
 pub mod finish;
 mod layered;
 pub mod links;
+pub mod matte;
 pub mod pixel;
 pub mod probe;
 pub mod recipe;

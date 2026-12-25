@@ -1,7 +1,7 @@
 //! 작업 실행기. 상태는 DB에 남기므로 앱이 꺼져도 이어서 실행할 수 있다.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -13,9 +13,10 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use studio_adapters::model;
 use studio_core::{
     AppError, Cancel, ErrorCode, ExportRequest, ImportOptions, Job, JobEvent, JobItem, JobKind,
-    JobState, NodeState, Recipe, Result, SheetPack, SheetSplit, ToolInfo,
+    JobOutput, JobState, NodeState, Recipe, Result, SheetPack, SheetSplit, ToolInfo,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, job, revision};
@@ -26,6 +27,7 @@ use crate::{
     export,
     graph::{self, Graph, PixelNodes},
     import::{self, import_file},
+    matte::{self, ModelFiles},
     pipeline,
     scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
     sheet,
@@ -76,6 +78,17 @@ pub enum JobSpec {
         project_id: String,
         input: PipelineInput,
         side: u32,
+    },
+    RemoveBackground {
+        project_id: String,
+        inputs: Vec<PipelineInput>,
+        /// 이 PC에서 찾은 파일. 화면에서 받지 않는다.
+        files: ModelFiles,
+    },
+    /// 배경 제거에 필요한 파일을 받는다. 승인한 해시가 아니면 요청하지 않는다.
+    Download {
+        folder: PathBuf,
+        approved: BTreeSet<String>,
     },
     Graph {
         project_id: String,
@@ -162,6 +175,20 @@ impl JobSpec {
         })
     }
 
+    /// 그림마다 배경을 지우는 작업.
+    pub fn remove_background(
+        lib: &Library,
+        project_id: &str,
+        revision_ids: &[String],
+        files: ModelFiles,
+    ) -> Result<Self> {
+        Ok(Self::RemoveBackground {
+            project_id: project_id.to_owned(),
+            inputs: named(lib, revision_ids)?,
+            files,
+        })
+    }
+
     /// SVG를 긴 변이 `side`픽셀인 그림으로 그리는 작업.
     pub fn svg_raster(
         lib: &Library,
@@ -190,13 +217,16 @@ impl JobSpec {
             | Self::SheetSplit { .. }
             | Self::SheetUnfold { .. }
             | Self::SheetAseprite { .. }
-            | Self::SvgRaster { .. } => JobKind::Pipeline,
+            | Self::SvgRaster { .. }
+            | Self::RemoveBackground { .. } => JobKind::Pipeline,
+            Self::Download { .. } => JobKind::Maintenance,
             Self::Export { .. } => JobKind::Export,
         }
     }
 
-    fn project_id(&self) -> &str {
-        match self {
+    fn project_id(&self) -> Option<&str> {
+        Some(match self {
+            Self::Download { .. } => return None,
             Self::Import { options, .. } => &options.project_id,
             Self::Pipeline { project_id, .. }
             | Self::Graph { project_id, .. }
@@ -204,15 +234,19 @@ impl JobSpec {
             | Self::SheetSplit { project_id, .. }
             | Self::SheetUnfold { project_id, .. }
             | Self::SheetAseprite { project_id, .. }
-            | Self::SvgRaster { project_id, .. } => project_id,
+            | Self::SvgRaster { project_id, .. }
+            | Self::RemoveBackground { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
-        }
+        })
     }
 
     fn labels(&self) -> Vec<String> {
         match self {
             Self::Import { units, .. } => units.iter().map(|u| u.label.clone()).collect(),
-            Self::Pipeline { inputs, .. } => inputs.iter().map(|i| i.label.clone()).collect(),
+            Self::Pipeline { inputs, .. } | Self::RemoveBackground { inputs, .. } => {
+                inputs.iter().map(|i| i.label.clone()).collect()
+            }
+            Self::Download { .. } => model::background().map(|f| f.name.to_owned()).into(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
             Self::SheetPack { name, .. } => vec![name.clone()],
             Self::SheetSplit { input, .. }
@@ -238,6 +272,11 @@ impl JobSpec {
             Self::SheetSplit { input, .. } => sheet::need(lib, std::slice::from_ref(input)),
             Self::SheetUnfold { .. } | Self::SheetAseprite { .. } => sheet::unfold_need(),
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
+            Self::RemoveBackground { .. } => matte::need(),
+            Self::Download { .. } => Amounts {
+                network: 1,
+                ..Amounts::memory(0)
+            },
             // 파일을 하나씩 쓰고, 작업에 항목이 하나뿐이라 혼자 실행한다.
             Self::Export { .. } | Self::Graph { .. } => Amounts::memory(0),
         }
@@ -281,6 +320,19 @@ impl JobSpec {
                 input,
                 side,
             } => sheet::rasterize(lib, project_id, &input.revision_id, *side, item).map(drop),
+            Self::RemoveBackground {
+                project_id,
+                inputs,
+                files,
+            } => matte::remove(lib, project_id, &inputs[index].revision_id, files, item).map(drop),
+            Self::Download { folder, approved } => {
+                let file = &model::background()[index];
+                file.approved(approved)?.fetch(folder, &item.cancel)?;
+                let output = JobOutput::Model {
+                    name: file.name.to_owned(),
+                };
+                lib.write(|tx| item.succeed(tx, &output))
+            }
             Self::Graph { .. } => Err(AppError::new(ErrorCode::Internal)
                 .with_detail("그래프는 항목으로 나눠 실행하지 않습니다")),
         }
@@ -377,16 +429,19 @@ impl Jobs {
             );
         }
         let json = serde_json::to_string(spec)?;
-        let project = spec.project_id();
-        let id = if let JobSpec::Graph { graph: g, .. } = spec {
+        let id = if let JobSpec::Graph {
+            project_id,
+            graph: g,
+        } = spec
+        {
             graph::check(g, &PixelNodes(&self.shared.lib))?;
             self.shared
                 .lib
-                .write(|tx| job::create_graph(tx, project, &json, g.rows()))?
+                .write(|tx| job::create_graph(tx, project_id, &json, g.rows()))?
         } else {
             self.shared
                 .lib
-                .write(|tx| job::create(tx, spec.kind(), Some(project), &json, labels.len()))?
+                .write(|tx| job::create(tx, spec.kind(), spec.project_id(), &json, labels.len()))?
         };
         self.enqueue(&id)?;
         Ok(id)
@@ -728,6 +783,24 @@ mod tests {
         );
         assert_eq!(count(&lib, "asset"), 4);
         assert_eq!(jobs.retry(&id).unwrap_err().code, ErrorCode::InvalidState);
+    }
+
+    #[test]
+    fn tc_m18_09_unapproved_download_job_fails_before_any_request() {
+        let env = Env::new();
+        let lib = env.open();
+        let (jobs, rx) = start(&lib);
+        let folder = env.dir.path().join("models");
+        let spec = JobSpec::Download {
+            folder: folder.clone(),
+            approved: BTreeSet::new(),
+        };
+        let id = jobs.submit(&spec).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Failed);
+        for item in jobs.items(&id).unwrap() {
+            assert_eq!(item.error.unwrap().code, ErrorCode::ApprovalNeeded);
+        }
+        assert!(!folder.exists());
     }
 
     #[test]

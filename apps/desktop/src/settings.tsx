@@ -1,13 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Screen } from "./app";
+import type { ModelFile } from "./bindings/ModelFile";
 import type { ResourceLimits } from "./bindings/ResourceLimits";
 import type { SettingsView } from "./bindings/SettingsView";
 import type { ToolInfo } from "./bindings/ToolInfo";
 import type { ToolKind } from "./bindings/ToolKind";
 import { useAction } from "./data";
 import { ipc } from "./ipc";
-import { ErrorBox, TextField } from "./ui";
+import { fileSize } from "./logic";
+import { Dialog, ErrorBox, TextField } from "./ui";
 
 const TOOL: Record<ToolKind, { name: string; use: string }> = {
   aseprite: {
@@ -28,6 +30,7 @@ export function SettingsScreen({ notify }: Screen) {
       {data?.tools.map((t) => (
         <Tool key={t.kind} tool={t} />
       ))}
+      {data && <Background files={data.background} notify={notify} />}
       {data && <Limits data={data} notify={notify} />}
     </div>
   );
@@ -67,6 +70,64 @@ function Tool({ tool }: { tool: ToolInfo }) {
           다시 찾기
         </button>
       </div>
+    </section>
+  );
+}
+
+/** 모델은 사용자가 무엇을 어디서 받는지 보고 승인해야 받는다. */
+function Background(props: { files: ModelFile[]; notify: Screen["notify"] }) {
+  const [asking, setAsking] = useState(false);
+  const { busy, error, run } = useAction();
+  const missing = props.files.filter((f) => !f.ready);
+  const size = fileSize(missing.reduce((sum, f) => sum + f.size, 0));
+  const download = () =>
+    run(async () => {
+      await ipc.backgroundDownload(props.files.map((f) => f.sha256));
+      setAsking(false);
+      props.notify("내려받기를 시작했습니다. 작업 화면에서 볼 수 있습니다");
+    });
+  return (
+    <section className="panel space-y-2">
+      <h2>배경 제거</h2>
+      <p>
+        그림에서 배경을 지웁니다. 이 PC에서 계산하고, 그림을 밖으로 보내지
+        않습니다.
+      </p>
+      {missing.length === 0 ? (
+        <p>쓸 수 있습니다.</p>
+      ) : (
+        <>
+          <p>처음 한 번 모델을 받아야 합니다({size}).</p>
+          <button type="button" className="btn" onClick={() => setAsking(true)}>
+            받을 파일 보기
+          </button>
+        </>
+      )}
+      {asking && (
+        <Dialog title="받을 파일" onClose={() => setAsking(false)}>
+          <div className="space-y-4">
+            <ul className="space-y-3">
+              {missing.map((f) => (
+                <li key={f.sha256}>
+                  <strong>{f.name}</strong>, {fileSize(f.size)}, 라이선스{" "}
+                  {f.license}
+                  <p className="select-text break-all text-soft">{f.source}</p>
+                </li>
+              ))}
+            </ul>
+            <p>받은 뒤 등록된 해시와 다르면 쓰지 않고 지웁니다.</p>
+            <ErrorBox error={error} />
+            <button
+              type="button"
+              className="btn btn-go"
+              disabled={busy}
+              onClick={download}
+            >
+              승인하고 {size} 받기
+            </button>
+          </div>
+        </Dialog>
+      )}
     </section>
   );
 }
