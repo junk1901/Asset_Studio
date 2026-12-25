@@ -136,6 +136,11 @@ export const SERVICE: Record<Service, string> = {
   retro_diffusion: "Retro Diffusion",
   pixellab: "PixelLab",
 };
+/** 출처에 적는 주소. Rust의 `service_url`과 같아야 한다. */
+export const SERVICE_URL: Record<Service, string> = {
+  retro_diffusion: "https://retrodiffusion.ai",
+  pixellab: "https://www.pixellab.ai",
+};
 /** 서비스마다 고를 수 있는 그림체. 비용은 서비스에 물어서 보여 준다. */
 export const STYLES: Record<Service, Record<string, string>> = {
   retro_diffusion: {

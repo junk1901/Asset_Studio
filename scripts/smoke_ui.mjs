@@ -188,9 +188,9 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
 
   // 움직이는 그림 (REQ-M12-04)
   pick(join(process.cwd(), "tests/fixtures/anim/blink.gif"));
-  // MCP로 만든 파일처럼 도구와 버전을 적어 가져온다 (TC-M18-12).
-  await run(`await press("가져오기"); await fill("얻은 방법", "AI 생성"); await fill("서비스나 도구 이름", "PixelLab"); await fill("모델이나 버전", "create_character (MCP)"); await press("파일 고르기"); await press("1개 가져오기"); await press("라이브러리에서 보기")`);
-  await run(`await openTile("blink"); await heading("blink"); await see("PixelLab, create_character (MCP)"); await press("모든 프레임 펼치기"); await see("3개, 한 프레임 128 × 128"); await press("멈춤"); await see("다음 프레임")`);
+  // MCP로 만든 파일처럼 서비스 버튼으로 출처를 채워 가져온다 (TC-M18-12).
+  await run(`await press("가져오기"); await press("PixelLab에서 만듦"); await fill("모델이나 버전", "create_character (MCP)"); await press("파일 고르기"); await press("1개 가져오기"); await press("라이브러리에서 보기")`);
+  await run(`await openTile("blink"); await heading("blink"); await see("PixelLab, create_character (MCP)"); await see("https://www.pixellab.ai"); await press("모든 프레임 펼치기"); await see("3개, 한 프레임 128 × 128"); await press("멈춤"); await see("다음 프레임")`);
   const frame = async () => {
     const box = await run(`const c = document.querySelector("canvas[aria-label]"); c.scrollIntoView({ block: "center" }); await new Promise((r) => setTimeout(r, 300)); const { x, y, width, height } = c.getBoundingClientRect(); return { x: x + scrollX, y: y + scrollY, width, height }`);
     return (await send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 } })).data;
@@ -261,12 +261,12 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("generate");
   await run(`await fill("너비", "64"); await wait("비용이 사라짐", () => !document.body.innerText.includes("$0.05"))`);
   check("비용을 보고 내용을 바꾸면 다시 확인해야 한다", orders.free === 1 && orders.paid === 0, orders);
-  await run(`await press("비용 확인하기"); await press("$0.05 쓰고 만들기"); await press("에셋 열기"); await heading("blue knight"); await see("Retro Diffusion, rd_lite"); await see("설명: blue knight"); await see("비용: $0.05")`);
+  await run(`await press("비용 확인하기"); await press("$0.05 쓰고 만들기"); await press("에셋 열기"); await heading("blue knight"); await see("Retro Diffusion, rd_lite"); await see("https://retrodiffusion.ai"); await see("설명: blue knight"); await see("비용: $0.05")`);
   await shot("generated");
   check("승인한 뒤에 한 번만 보내고 비용을 남긴다", orders.paid === 1, orders);
   await run(`await press("설정"); await fill("PixelLab API 키", ${JSON.stringify(secret)}); await press("PixelLab 키 저장"); await see("PixelLab: 키를 저장했습니다"); await press("그림 생성"); await fill("서비스", "PixelLab"); await fill("설명", "red knight"); await press("비용 확인하기"); await see("많아야 약 $0.01가 듭니다"); await see("가격표로 어림했습니다"); await see("남은 횟수: 40번")`);
   await shot("generate-pixellab");
-  await run(`await press("$0.01 쓰고 만들기"); await press("에셋 열기"); await heading("red knight"); await see("PixelLab, pixflux"); await see("비용: $0.00 (무료나 구독 횟수를 씀)")`);
+  await run(`await press("$0.01 쓰고 만들기"); await press("에셋 열기"); await heading("red knight"); await see("PixelLab, pixflux"); await see("https://www.pixellab.ai"); await see("비용: $0.00 (무료나 구독 횟수를 씀)")`);
   check("견적이 없는 서비스는 어림한 금액이라고 알린다", orders.pixellab === 1 && orders.paid === 1, orders);
   await run(`await press("설정"); await press("PixelLab 키 지우기"); await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키"); await press("그림 생성"); await see("API 키가 필요합니다"); await press("설정에서 넣기")`);
 
