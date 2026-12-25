@@ -189,7 +189,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   // 움직이는 그림 (REQ-M12-04)
   pick(join(process.cwd(), "tests/fixtures/anim/blink.gif"));
   // MCP로 만든 파일처럼 서비스 버튼으로 출처를 채워 가져온다 (TC-M18-12).
-  await run(`await press("가져오기"); await press("PixelLab에서 만듦"); await fill("모델이나 버전", "create_character (MCP)"); await press("파일 고르기"); await press("1개 가져오기"); await press("라이브러리에서 보기")`);
+  await run(`await press("가져오기"); await press("PixelLab에서 만든 그림"); await fill("모델이나 버전", "create_character (MCP)"); await press("파일 고르기"); await press("1개 가져오기"); await press("라이브러리에서 보기")`);
   await run(`await openTile("blink"); await heading("blink"); await see("PixelLab, create_character (MCP)"); await see("https://www.pixellab.ai"); await press("모든 프레임 펼치기"); await see("3개, 한 프레임 128 × 128"); await press("멈춤"); await see("다음 프레임")`);
   const frame = async () => {
     const box = await run(`const c = document.querySelector("canvas[aria-label]"); c.scrollIntoView({ block: "center" }); await new Promise((r) => setTimeout(r, 300)); const { x, y, width, height } = c.getBoundingClientRect(); return { x: x + scrollX, y: y + scrollY, width, height }`);

@@ -49,7 +49,7 @@ export function SourceFields(props: {
                 })
               }
             >
-              {SERVICE[s]}에서 만듦
+              {SERVICE[s]}에서 만든 그림
             </button>
           ))}
         </div>

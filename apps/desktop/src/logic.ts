@@ -40,7 +40,7 @@ export const ORIGIN: Record<SourceOrigin, string> = {
   store: "스토어·무료 배포",
   ai_generated: "AI 생성",
   editor: "편집 도구",
-  derived: "다른 에셋에서 만듦",
+  derived: "다른 에셋에서 만든 것",
 };
 export const STATE: Record<RevisionState, string> = {
   draft: "원본",
