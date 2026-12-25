@@ -8,6 +8,11 @@ use std::{
 
 use studio_core::{AppError, Cancel, ErrorCode, Result, ToolInfo, ToolKind};
 
+use winreg::{
+    RegKey,
+    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
+};
+
 use crate::process::{Run, check_exe, run};
 
 /// 실행 파일의 이름과, 흔히 깔리는 폴더.
@@ -32,9 +37,43 @@ fn candidates(kind: ToolKind) -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     known
         .chain(std::env::split_paths(&path))
+        .chain(registered())
         .map(|folder| folder.join(exe))
         .filter(|p| check_exe(p).is_ok())
         .collect()
+}
+
+/// Windows에 지금 등록된 PATH. 앱이 켜질 때 받은 PATH에는 그 뒤에 설치한 프로그램이 없다.
+fn registered() -> Vec<PathBuf> {
+    let system = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+    [
+        (HKEY_LOCAL_MACHINE, system),
+        (HKEY_CURRENT_USER, "Environment"),
+    ]
+    .into_iter()
+    .filter_map(|(root, key)| {
+        let key = RegKey::predef(root).open_subkey(key).ok()?;
+        key.get_value::<String, _>("Path").ok()
+    })
+    .flat_map(|path| {
+        let path = expand(&path, |name| std::env::var(name).ok());
+        std::env::split_paths(&path).collect::<Vec<_>>()
+    })
+    .collect()
+}
+
+/// `%이름%`을 값으로 바꾼다. 모르는 이름은 그대로 둔다.
+fn expand(text: &str, value: impl Fn(&str) -> Option<String>) -> String {
+    let mut parts = text.split('%');
+    let mut out = parts.next().unwrap_or_default().to_string();
+    while let Some(name) = parts.next() {
+        match (value(name), parts.next()) {
+            (Some(value), Some(after)) => out.extend([value.as_str(), after]),
+            (None, Some(after)) => out.extend(["%", name, "%", after]),
+            (_, None) => out.extend(["%", name]),
+        }
+    }
+    out
 }
 
 /// 실행해서 그 프로그램이 맞는지 확인하고 버전을 읽는다.
@@ -147,6 +186,23 @@ mod tests {
         let e = probe(ToolKind::Ffmpeg, &exe).unwrap_err();
         assert_eq!(e.code, ErrorCode::ToolMissing);
         assert!(e.detail.unwrap().contains("ffprobe.exe"));
+    }
+
+    #[test]
+    fn programs_installed_after_the_app_started_are_found() {
+        // 이 폴더는 언제나 등록되어 있고, 등록된 글은 %SystemRoot%로 시작한다.
+        let system = std::env::var("SystemRoot").unwrap() + r"\System32";
+        let known = registered();
+        let same = |p: &PathBuf| p.as_os_str().eq_ignore_ascii_case(&system);
+        assert!(known.iter().any(same), "{known:?}");
+    }
+
+    #[test]
+    fn names_in_a_registered_path_are_filled_in() {
+        let value = |name: &str| (name == "HOME").then(|| r"C:\나".to_string());
+        assert_eq!(expand(r"%HOME%\bin;D:\x", value), r"C:\나\bin;D:\x");
+        assert_eq!(expand(r"%NO%\a;%HOME%", value), r"%NO%\a;C:\나");
+        assert_eq!(expand("100%", value), "100%");
     }
 
     #[test]

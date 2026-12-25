@@ -3,7 +3,7 @@
 ## T5-08 소리 파일 등록과 OGG 변환
 
 - 기준일: 2026-12-26 · 환경: Windows 11 Pro, FFmpeg 9.1 essentials(gyan.dev, GPLv3, winget으로 설치)
-- 새 의존성 0개. FFmpeg는 앱에 넣지 않고 따로 띄운다.
+- 새로 내려받은 의존성 0개. 빌드 도구가 이미 쓰던 `winreg`를 앱에서도 쓴다. FFmpeg는 앱에 넣지 않고 따로 띄운다.
 
 ```powershell
 cargo test -p studio-workflow sound::
@@ -18,6 +18,7 @@ $env:STUDIO_FFMPEG = "<ffmpeg.exe의 전체 경로>"; cargo test -p studio-adapt
 | TC-M16-04 변환 | WAV(모노 22,050Hz), MP3(스테레오 44,100Hz), M4A(스테레오 48,000Hz)가 OGG(Vorbis)로 바뀐다. 길이 차이는 0.1초 안이고 채널·표본율이 같다. 두 번 바꾸면 바이트까지 같다 | 통과(진짜 FFmpeg) |
 | TC-M16-04 취소 | 취소하면 FFmpeg가 띄운 자식까지 끝나고, 결과와 작업 폴더가 남지 않는다 | 통과(시험용 프로그램) |
 | 추가 | libvorbis나 ffprobe가 없는 FFmpeg는 고를 때 거부한다. 라이선스(GPL·LGPL)를 구성 문자열로 구분한다 | 통과 |
+| 추가 | 앱을 켠 뒤에 설치한 FFmpeg도 **다시 찾기**로 찾는다. 앱이 받은 PATH에 없어도 Windows에 등록된 PATH를 읽는다 | 통과(진짜 FFmpeg) |
 | 추가 | 뒤가 잘린 MP3와 WAV는 오류 없이 앞부분만 바뀐다. 결과의 길이가 달라 경고를 남긴다 | 통과(진짜 FFmpeg) |
 | 추가 | 승인한 OGG를 바이트까지 그대로 내보내고, `verify_export.py`가 채널 수와 표본율을 따로 읽어 확인한다 | 통과 |
 
