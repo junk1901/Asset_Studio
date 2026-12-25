@@ -71,7 +71,9 @@ mod tests {
             backups(dir.path()).is_empty(),
             "새 라이브러리는 백업할 내용이 없다"
         );
-        migrate(&mut db, dir.path(), &[MIGRATIONS[0], V2_OK]).unwrap();
+        // 앱은 `\\?\` 형식의 경로를 넘긴다.
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        migrate(&mut db, &root, &[MIGRATIONS[0], V2_OK]).unwrap();
         assert_eq!(version(&db).unwrap(), 2);
         let name: String = db
             .query_row("SELECT name FROM project", [], |r| r.get(0))
