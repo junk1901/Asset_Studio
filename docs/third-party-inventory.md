@@ -213,4 +213,4 @@ Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0�
 | L-2 | 전이 의존성 전체 라이선스 검사(`cargo deny`) | T1-01 |
 | L-3 | bpy 스크립트를 GPL 호환 조건으로 배포하는 방침 확정 | T3A-03 전, 사용자 결정 |
 | L-4 | Tripo·Meshy 상업 이용 약관과 데이터 처리 조건. 구독 요금제 기준으로 확인([ADR-0013](adr/0013-subscription-web-services.md)) | T3B-06 전 |
-| L-5 | FFmpeg는 사용자가 고른 빌드의 LGPL/GPL 여부를 `ffmpeg -version`의 구성 문자열로 표시 | T3B-05 |
+| L-5 | FFmpeg는 사용자가 고른 빌드의 LGPL/GPL 여부를 `ffmpeg -version`의 구성 문자열로 표시 | T5-08 |
