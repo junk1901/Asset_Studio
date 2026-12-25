@@ -1,13 +1,13 @@
 # 구현 계획
 
 - 기준일: 2026-12-25 · 상태: **1단계 승인됨(2026-12-25).** 이후 단계는 시작 전에 다시 승인받는다.
-- 요구사항 134개, 작업 72개(보류한 API 연동 포함). 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
+- 요구사항 136개, 작업 75개(보류한 API 연동 포함). 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
 
 ## 1. 순서를 정한 기준
 
 1. 매일 쓰는 흐름(가져오기 → 변환 → 승인 → 내보내기)을 먼저 끝까지 잇는다.
 2. **3D→2D 렌더링을 3D 생성보다 먼저** 만든다. 무료이고 결과를 예측할 수 있으며 외부에서 만든 GLB만으로 가치가 있다.
-3. 3D 생성 서비스는 웹 구독으로 쓴다. 앱은 올릴 자료를 준비하고 결과를 받아 등록한다. 유료 API 연결은 보류한다([ADR-0013](adr/0013-subscription-web-services.md)).
+3. 3D 생성 서비스는 웹 구독으로 쓴다. 앱은 올릴 자료를 준비하고 결과를 받아 등록한다. 픽셀 아트 서비스(PixelLab, Retro Diffusion)는 API와 MCP로 연결하고, 견적·승인·중복 방지를 먼저 만든다([ADR-0013](adr/0013-subscription-web-services.md), [ADR-0014](adr/0014-pixel-services-api-mcp.md)).
 4. 품질이 불확실한 방식은 벤치마크 결과로 기본값을 정한다.
 
 핸드오프의 0~6단계 번호는 유지하고 3단계만 3A·3B·3C로 나눴다.
@@ -92,8 +92,11 @@ npm run typecheck && npm run lint && npm test && npm run build
 | T2-10 | 폴더·ZIP·묶음 import | T1-06 | workflow::import 확장 | S | REQ-M02-06, REQ-M02-07 |
 | T2-11 | 태그·한글 검색·대규모 목록 | T1-14 | storage::search | S | REQ-M03-02 |
 | T2-12 | 디더링·외곽선·고립 픽셀·프레임 안정화 | T1-07, T2-06 | processing::pixel 확장 | M | REQ-M06-05, REQ-M06-06 |
+| T2-13 | Retro Diffusion API 어댑터 | T3B-07, 가격·약관 확인과 예산 승인 | adapters::provider::retro_diffusion | M | REQ-M18-11 |
+| T2-14 | PixelLab API 어댑터 | T3B-07, 가격·약관 확인과 예산 승인 | adapters::provider::pixellab | M | REQ-M18-11 |
+| T2-15 | 두 서비스의 MCP 연결 안내와 결과 가져오기 | T1-06 | docs/mcp-pixel-services.md | S | REQ-M18-12 |
 
-**종료 조건**: AC-13 전체, AC-18~AC-20, AC-36 통과. PixelOE 기준 출력과의 비교 보고서.
+**종료 조건**: AC-13 전체, AC-18~AC-21, AC-27, AC-36 통과. PixelOE 기준 출력과의 비교 보고서.
 
 ### 3A단계 — 3D→2D
 
@@ -122,7 +125,7 @@ npm run typecheck && npm run lint && npm test && npm run build
 | T3B-04 | 깊이 추정·노멀 유도 | T2-08, 모델 다운로드 승인 | adapters::onnx::depth, processing::maps | M | REQ-M05-09 |
 | T3B-05 | 턴테이블 처리 | T3B-03, FFmpeg 설치 승인 | adapters::ffmpeg, processing::turntable | L | REQ-M02-09, REQ-M20-05 |
 | T3B-06 | 공급자 규격 선언·뷰 자동 선택 | T3B-03 | adapters::provider::spec | M | REQ-M18-03 |
-| T3B-07 | (보류, ADR-0013) 유료 호출 보호(견적·승인·키·중복 방지) | T3B-06 | adapters::provider::guard | M | REQ-M18-04, REQ-M18-05, REQ-M18-06 |
+| T3B-07 | (2단계에서 먼저 진행, ADR-0014) 유료 호출 보호(견적·승인·키·중복 방지) | T2-01 | adapters::provider::guard | M | REQ-M18-04, REQ-M18-05, REQ-M18-06 |
 | T3B-08 | (보류, ADR-0013) Tripo V3 어댑터 | T3B-07 | adapters::provider::tripo | M | REQ-M18-07 |
 | T3B-09 | (보류, ADR-0013) Meshy v2 어댑터 | T3B-07 | adapters::provider::meshy | M | REQ-M18-08 |
 | T3B-11 | 제작 방식 벤치마크 실행 | T3B-13, T3A-04, 비용 승인 | docs/benchmarks/ 결과 | M | REQ-M20-07 |
@@ -240,5 +243,6 @@ T5-01~T5-05는 서로 독립적이다. 실제로 진행 중인 게임에 필요�
 | D-09 | FFmpeg 설치 | T3B-05 전 | 사용자가 고른 빌드 |
 | D-10 | 깊이 모델 다운로드(27~99MB) | T3B-04 전 | Depth Anything V2 Small |
 | D-11 | 구독할 서비스와 요금제 | T3B-06 전 | Tripo. 상업 이용 조건과 받을 수 있는 파일 형식을 먼저 확인 |
+| D-14 | 픽셀 아트 서비스의 시험 예산과 API 키 입력 | T2-13 전 | Retro Diffusion부터. 무료 견적 기능으로 비용을 먼저 확인 |
 | D-12 | 신체 베이스 생성기 | T3C-02 전 | MPFB2 |
 | D-13 | 대상 게임 엔진과 버전 | T5-06 전 | 실제 프로젝트에 맞춤 |
