@@ -44,7 +44,7 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
     if bytes.is_empty() {
         return Err(ErrorCode::FileEmpty.into());
     }
-    guard(|| decode_inner(bytes, limits))
+    guard(ErrorCode::DecoderPanic, || decode_inner(bytes, limits))
 }
 
 fn decode_inner(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
@@ -172,15 +172,15 @@ fn image_error(e: ImageError) -> AppError {
     AppError::new(code).with_detail(e)
 }
 
-/// 디코더가 panic해도 그 파일만 실패하게 한다.
-pub fn guard<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+/// panic을 `code` 오류로 바꿔 그 항목만 실패하게 한다.
+pub fn guard<T>(code: ErrorCode, f: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|cause| {
         let text = cause
             .downcast_ref::<String>()
             .map(String::as_str)
             .or_else(|| cause.downcast_ref::<&str>().copied())
             .unwrap_or("원인을 알 수 없음");
-        Err(AppError::new(ErrorCode::DecoderPanic).with_detail(text))
+        Err(AppError::new(code).with_detail(text))
     })
 }
 
@@ -378,7 +378,10 @@ pub(crate) mod tests {
 
     #[test]
     fn decoder_panic_becomes_error() {
-        let e = guard(|| -> Result<()> { panic!("디코더 결함") }).unwrap_err();
+        let e = guard(ErrorCode::DecoderPanic, || -> Result<()> {
+            panic!("디코더 결함")
+        })
+        .unwrap_err();
         assert_eq!(e.code, ErrorCode::DecoderPanic);
         assert!(e.detail.unwrap().contains("디코더 결함"));
     }

@@ -5,7 +5,7 @@ use std::{
 };
 
 use studio_core::{
-    AppError, Cancel, ErrorCode, ImportOptions, ImportOutcome, ImportReport, Result, SupportGrade,
+    AppError, ErrorCode, ImportOptions, ImportOutcome, ImportReport, Result, SupportGrade,
 };
 use studio_processing::{
     Limits, Probe,
@@ -13,12 +13,7 @@ use studio_processing::{
 };
 use studio_storage::{Library, Source, asset};
 
-/// 작업 실행기가 항목 하나를 처리할 때 넘기는 정보.
-#[derive(Debug, Clone, Default)]
-pub struct Item {
-    pub job_id: Option<String>,
-    pub cancel: Cancel,
-}
+use crate::Item;
 
 /// 파일 하나를 가져온다. 파일이 잘못된 경우는 보고서의 `error`로, 라이브러리 문제와 취소는
 /// `Err`로 돌려준다. 앞의 경우에는 나머지 파일을 계속 처리할 수 있다.
@@ -73,6 +68,7 @@ pub fn import_file(
         meta: found.meta,
     };
     staged.commit(&[&report.format], |tx, files| {
+        item.succeed(tx)?;
         if let Some(id) = asset::find_original(tx, &options.project_id, &files[0].hash)? {
             report.outcome = ImportOutcome::Duplicate;
             report.asset_id = Some(id);

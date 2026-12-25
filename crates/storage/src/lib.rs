@@ -2,6 +2,7 @@
 
 pub mod asset;
 mod blob;
+pub mod job;
 mod library;
 mod migrate;
 pub mod preset;

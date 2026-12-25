@@ -4,6 +4,6 @@ pub mod decode;
 pub mod pixel;
 pub mod probe;
 
-pub use decode::{Decoded, Limits, decode, encode_png};
+pub use decode::{Decoded, Limits, decode, encode_png, guard};
 pub use image::{Rgba, RgbaImage};
 pub use probe::{Probe, probe};
