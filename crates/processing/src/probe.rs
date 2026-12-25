@@ -1,0 +1,218 @@
+use studio_core::{AppError, ErrorCode, MediaKind, SupportGrade};
+
+use crate::{
+    Limits,
+    decode::{Decoded, decode},
+};
+
+/// 형식 판정에 필요한 앞부분 길이.
+pub const HEADER_BYTES: usize = 64;
+
+/// 파일을 살펴본 결과. `error`가 있으면 보관만 할 수 있다.
+#[derive(Debug)]
+pub struct Probe {
+    pub format: String,
+    pub kind: MediaKind,
+    pub grade: SupportGrade,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub meta: serde_json::Value,
+    pub warnings: Vec<AppError>,
+    pub error: Option<AppError>,
+}
+
+/// 앞부분 바이트로 형식을 정한다. 확장자는 믿지 않는다.
+fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
+    use MediaKind::{Audio, Document, Image, Model, Other, Video};
+    let at = |offset: usize, magic: &[u8]| b.get(offset..).is_some_and(|b| b.starts_with(magic));
+    Some(match b {
+        _ if at(0, b"\x89PNG\r\n\x1a\n") => ("png", Image),
+        _ if at(0, b"\xFF\xD8\xFF") => ("jpg", Image),
+        _ if at(0, b"RIFF") && at(8, b"WEBP") => ("webp", Image),
+        _ if at(0, b"BM") => ("bmp", Image),
+        _ if at(0, b"GIF8") => ("gif", Image),
+        _ if at(0, b"II*\0") || at(0, b"MM\0*") => ("tiff", Image),
+        _ if at(0, b"8BPS") => ("psd", Image),
+        _ if at(4, b"\xE0\xA5") => ("aseprite", Image),
+        _ if at(0, b"DDS ") => ("dds", Image),
+        _ if at(0, b"\xABKTX 20\xBB") => ("ktx2", Image),
+        _ if at(0, b"\x76\x2F\x31\x01") => ("exr", Image),
+        _ if at(0, b"glTF") => ("glb", Model),
+        _ if at(0, b"Kaydara FBX Binary") => ("fbx", Model),
+        _ if at(0, b"BLENDER") => ("blend", Model),
+        _ if at(0, b"RIFF") && at(8, b"WAVE") => ("wav", Audio),
+        _ if at(0, b"OggS") => ("ogg", Audio),
+        _ if at(0, b"fLaC") => ("flac", Audio),
+        _ if at(0, b"ID3") => ("mp3", Audio),
+        _ if at(4, b"ftyp") => ("mp4", Video),
+        _ if at(0, b"\x1A\x45\xDF\xA3") => ("webm", Video),
+        _ if at(0, b"%PDF") => ("pdf", Document),
+        _ if at(0, b"PK\x03\x04") => ("zip", Other),
+        _ if at(0, b"MZ") => ("exe", Other),
+        _ => return None,
+    })
+}
+
+fn extension(name: &str) -> Option<String> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    (!ext.is_empty() && ext.len() <= 10 && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then_some(ext)
+}
+
+/// 확장자의 다른 표기를 signature가 쓰는 이름으로 맞춘다.
+fn canonical(ext: &str) -> &str {
+    match ext {
+        "jpeg" | "jpe" | "jfif" => "jpg",
+        "tif" => "tiff",
+        "ase" => "aseprite",
+        "dib" => "bmp",
+        "apng" => "png",
+        "m4a" | "mov" | "m4v" => "mp4",
+        "mkv" => "webm",
+        "dll" | "scr" => "exe",
+        "psb" => "psd",
+        "oga" | "opus" => "ogg",
+        other => other,
+    }
+}
+
+const DECODABLE: [&str; 4] = ["png", "jpg", "webp", "bmp"];
+
+/// 앞부분만 보고 파일 전체를 읽어야 하는지 알려 준다. 큰 영상이나 모델을 통째로 읽지 않기 위해서다.
+pub fn needs_full_read(header: &[u8]) -> bool {
+    signature(header).is_some_and(|(format, _)| DECODABLE.contains(&format))
+}
+
+/// 파일 내용을 검사한다. 형식이 이미지가 아니면 `bytes`는 앞부분만 있어도 된다.
+pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
+    let ext = extension(name);
+    let found = signature(bytes);
+    let format = match (found, &ext) {
+        (Some((format, _)), _) => format.to_owned(),
+        (None, Some(ext)) => canonical(ext).to_owned(),
+        (None, None) => "bin".to_owned(),
+    };
+    let mut p = Probe {
+        kind: found.map_or(MediaKind::Other, |(_, kind)| kind),
+        grade: SupportGrade::Store,
+        width: None,
+        height: None,
+        meta: serde_json::json!({ "schema_version": 1 }),
+        warnings: vec![],
+        error: None,
+        format,
+    };
+    if let (Some((format, _)), Some(ext)) = (found, &ext)
+        && canonical(ext) != format
+    {
+        p.warnings.push(
+            AppError::new(ErrorCode::SignatureMismatch).with_detail(format!(".{ext} → {format}")),
+        );
+    }
+    if p.format == "exe" {
+        p.warnings.push(ErrorCode::ExecutableFile.into());
+    }
+    if bytes.is_empty() {
+        p.error = Some(ErrorCode::FileEmpty.into());
+        return p;
+    }
+    if !found.is_some_and(|(format, _)| DECODABLE.contains(&format)) {
+        p.error = Some(AppError::new(ErrorCode::FormatUnsupported).with_detail(&p.format));
+        return p;
+    }
+    match decode(bytes, limits) {
+        Ok(Decoded {
+            image,
+            source_color,
+            has_icc,
+            issues,
+        }) => {
+            p.grade = SupportGrade::Transform;
+            p.width = Some(image.width());
+            p.height = Some(image.height());
+            p.meta = serde_json::json!({
+                "schema_version": 1,
+                "source_color": source_color,
+                "icc_profile": has_icc,
+                "has_transparency": image.pixels().any(|px| px.0[3] < 255),
+            });
+            p.warnings.extend(issues);
+        }
+        Err(e) => p.error = Some(e),
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode::tests::png;
+    use image::RgbaImage;
+
+    fn warnings(p: &Probe) -> Vec<ErrorCode> {
+        p.warnings.iter().map(|w| w.code).collect()
+    }
+
+    #[test]
+    fn tc_m02_01_png_named_jpg() {
+        let p = probe(&png(&RgbaImage::new(3, 5)), "원화.JPG", &Limits::default());
+        assert_eq!(
+            (p.format.as_str(), p.kind, p.grade),
+            ("png", MediaKind::Image, SupportGrade::Transform)
+        );
+        assert_eq!((p.width, p.height), (Some(3), Some(5)));
+        assert_eq!(warnings(&p), [ErrorCode::SignatureMismatch]);
+        assert!(p.error.is_none());
+    }
+
+    #[test]
+    fn jpeg_extension_aliases_match() {
+        let mut jpg = vec![];
+        image::codecs::jpeg::JpegEncoder::new(&mut jpg)
+            .encode(&[9; 12], 2, 2, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        for name in ["a.jpg", "a.jpeg", "a.JPE", "a.jfif"] {
+            assert!(
+                probe(&jpg, name, &Limits::default()).warnings.is_empty(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn tc_m02_04_each_broken_file_has_its_own_code() {
+        let full = png(&RgbaImage::new(40, 40));
+        let cases: [(&[u8], &str, ErrorCode); 4] = [
+            (
+                &full[..full.len() - 20],
+                "절단.png",
+                ErrorCode::FileTruncated,
+            ),
+            (b"", "빈.png", ErrorCode::FileEmpty),
+            (b"8BPS\0\x01rest", "그림.psd", ErrorCode::FormatUnsupported),
+            (b"what is this", "메모.xyz", ErrorCode::FormatUnsupported),
+        ];
+        for (bytes, name, code) in cases {
+            let p = probe(bytes, name, &Limits::default());
+            assert_eq!(p.error.unwrap().code, code, "{name}");
+            assert_eq!(p.grade, SupportGrade::Store, "{name}");
+        }
+    }
+
+    #[test]
+    fn known_but_unsupported_formats_are_named() {
+        let name = |b: &[u8], n: &str| probe(b, n, &Limits::default()).format;
+        assert_eq!(name(b"glTF\x02\0\0\0", "모델.glb"), "glb");
+        assert_eq!(name(b"RIFF\0\0\0\0WAVEfmt ", "소리.wav"), "wav");
+        assert_eq!(name(b"plain", "이름없음"), "bin");
+        assert_eq!(name(b"plain", "a.이상한 확장자"), "bin");
+    }
+
+    #[test]
+    fn executables_are_flagged() {
+        let p = probe(b"MZ\x90\0", "그림.png", &Limits::default());
+        assert_eq!(p.format, "exe");
+        assert!(warnings(&p).contains(&ErrorCode::ExecutableFile));
+        assert!(p.error.is_some());
+    }
+}

@@ -58,6 +58,11 @@ error_codes! {
     FileEmpty = "FILE_EMPTY", "빈 파일입니다", [PickFile];
     FileTruncated = "FILE_TRUNCATED", "파일이 중간에 끊겼거나 손상되었습니다. 원본을 다시 받아 주세요", [PickFile, KeepOriginalOnly];
     LimitExceeded = "LIMIT_EXCEEDED", "파일이 허용 크기를 넘었습니다", [PickFile, KeepOriginalOnly];
+    SignatureMismatch = "SIGNATURE_MISMATCH", "확장자와 실제 형식이 다릅니다. 실제 형식으로 읽었습니다", [PickFile];
+    ColorDepthReduced = "COLOR_DEPTH_REDUCED", "채널당 8비트보다 큰 색을 8비트로 줄여 작업합니다. 원본은 그대로입니다", [KeepOriginalOnly];
+    ColorProfileIgnored = "COLOR_PROFILE_IGNORED", "색 프로필을 해석할 수 없어 sRGB로 봅니다", [KeepOriginalOnly];
+    AnimationIgnored = "ANIMATION_IGNORED", "애니메이션 파일이라 첫 장면만 사용합니다", [KeepOriginalOnly];
+    ExecutableFile = "EXECUTABLE_FILE", "실행 파일입니다. 보관만 할 수 있고 앱에서 실행하지 않습니다", [KeepOriginalOnly];
     FormatUnsupported = "FORMAT_UNSUPPORTED", "아직 읽을 수 없는 형식입니다", [KeepOriginalOnly];
     DecoderPanic = "DECODER_PANIC", "파일을 읽는 중 디코더에 문제가 생겼습니다", [KeepOriginalOnly, OpenLog];
     NotFound = "NOT_FOUND", "요청한 항목을 찾을 수 없습니다", [Refresh];
