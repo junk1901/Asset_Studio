@@ -7,8 +7,10 @@ import type { ImportOutcome } from "./bindings/ImportOutcome";
 import type { Job } from "./bindings/Job";
 import type { JobKind } from "./bindings/JobKind";
 import type { JobState } from "./bindings/JobState";
+import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
+import type { Recipe } from "./bindings/Recipe";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
@@ -166,6 +168,40 @@ export function approvalProblem(
   if (errors.length > 0 && !note.trim())
     return "예외로 허용하는 사유를 적어 주세요";
   return null;
+}
+
+/** 가짜 도트의 격자를 맞추는 단계를 켜거나 끈다. `cell`이 `null`이면 칸 크기를 자동으로 찾는다. */
+export function withSnap(
+  recipe: Recipe,
+  snap: { cell: number | null } | null,
+): Recipe {
+  const nodes: Node[] = recipe.nodes.filter((n) => n.type !== "pixel_snap");
+  if (snap) {
+    const at = nodes.findIndex((n) => n.type === "alpha_clean") + 1;
+    nodes.splice(at, 0, {
+      key: "snap",
+      type: "pixel_snap",
+      params: snap,
+      version: 1,
+      inputs: {},
+    });
+  }
+  let from = "$input";
+  return {
+    ...recipe,
+    nodes: nodes.map((n): Node => {
+      const inputs = { image: from };
+      from = `${n.key}.image`;
+      // 찾은 도트를 다시 늘리면 칸 크기가 고르지 않게 된다.
+      if (n.key === "scale" && n.type === "pixel_resize")
+        return {
+          ...n,
+          inputs,
+          params: { ...n.params, fit: snap ? "original" : "contain" },
+        };
+      return { ...n, inputs };
+    }),
+  };
 }
 
 export const ZOOMS = [1, 2, 4, 8, 16];

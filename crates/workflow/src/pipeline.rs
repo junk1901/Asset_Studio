@@ -69,7 +69,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
     else {
         return Amounts::memory(0);
     };
-    // 자르기는 크기를 줄이기만 하므로 가장 큰 결과만 찾는다.
+    // 자르기와 격자 맞추기는 크기를 줄이기만 하므로 가장 큰 결과만 찾는다.
     let mut size = input;
     let mut largest = 0;
     for op in ops {
@@ -79,7 +79,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
                 size.0.saturating_add(p.left).saturating_add(p.right),
                 size.1.saturating_add(p.top).saturating_add(p.bottom),
             ),
-            Op::AlphaClean(_) | Op::CropTrim(_) | Op::PaletteMap(_) => size,
+            Op::AlphaClean(_) | Op::PixelSnap(_) | Op::CropTrim(_) | Op::PaletteMap(_) => size,
         };
         largest = largest.max(image_memory(size));
     }

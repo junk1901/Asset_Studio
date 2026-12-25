@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Finding } from "./bindings/Finding";
 import type { Job } from "./bindings/Job";
+import type { Recipe } from "./bindings/Recipe";
 import {
   approvalProblem,
   errorAt,
@@ -13,6 +14,7 @@ import {
   retryLabel,
   rowStatus,
   timeAgo,
+  withSnap,
 } from "./logic";
 
 const row: AssetRow = {
@@ -177,4 +179,43 @@ test("오류에 맞는 다음 행동을 문장으로 알려 준다", () => {
   ).toBe(
     "다른 파일을 골라 주세요. 보관만 하려면 읽지 못한 파일도 보관하기를 켜세요.",
   );
+});
+
+test("격자 맞추기를 켜고 끄면 처리 순서가 이어진다", () => {
+  const recipe: Recipe = {
+    schema_version: 1,
+    preset_revision_id: "p",
+    tools: [],
+    nodes: [
+      {
+        key: "alpha",
+        type: "alpha_clean",
+        params: { threshold: 128, mode: "binary" },
+        version: 1,
+        inputs: { image: "$input" },
+      },
+      {
+        key: "scale",
+        type: "pixel_resize",
+        params: {
+          method: "nearest",
+          width: 64,
+          height: 64,
+          fit: "contain",
+          align: "bottom",
+        },
+        version: 1,
+        inputs: { image: "alpha.image" },
+      },
+    ],
+  };
+  const on = withSnap(recipe, { cell: null });
+  expect(on.nodes.map((n) => [n.key, n.inputs.image])).toEqual([
+    ["alpha", "$input"],
+    ["snap", "alpha.image"],
+    ["scale", "snap.image"],
+  ]);
+  expect(on.nodes[2]?.params).toMatchObject({ fit: "original" });
+  expect(withSnap(on, { cell: 8 }).nodes).toHaveLength(3);
+  expect(withSnap(on, null)).toEqual(recipe);
 });

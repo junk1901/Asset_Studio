@@ -43,15 +43,23 @@ pub fn resize_contain(im: &RgbaImage, w: u32, h: u32, align: VerticalAlign) -> R
     } else {
         (scaled(iw, u64::from(h), ih), h)
     };
-    let small = resize_nearest(im, nw, nh)?;
-    let (x, y) = ((w - nw) / 2, h - nh);
+    place(&resize_nearest(im, nw, nh)?, w, h, align)
+}
+
+/// 크기를 바꾸지 않고 `w`×`h` 안에 놓는다.
+pub fn place(im: &RgbaImage, w: u32, h: u32, align: VerticalAlign) -> Result<RgbaImage> {
+    check_size(w, h)?;
+    let (Some(x), Some(y)) = (w.checked_sub(im.width()), h.checked_sub(im.height())) else {
+        return Err(invalid(format!("{w}×{h}에 들어가지 않습니다")));
+    };
+    let x = x / 2;
     let mut out = RgbaImage::new(w, h);
     let y = if align == VerticalAlign::Bottom {
         y
     } else {
         y / 2
     };
-    imageops::replace(&mut out, &small, i64::from(x), i64::from(y));
+    imageops::replace(&mut out, im, i64::from(x), i64::from(y));
     Ok(out)
 }
 

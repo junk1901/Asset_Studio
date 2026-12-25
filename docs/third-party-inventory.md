@@ -110,7 +110,7 @@ Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0�
 | 저장소 | 확인한 커밋 | 최근 커밋일 | 저장소 라이선스 표시 | 용도 | 방식 | 단계 | 조건·비고 |
 |---|---|---|---|---|---|---|---|
 | [KohakuBlueleaf/PixelOE](https://github.com/KohakuBlueleaf/PixelOE) | `7ce444b36d` | 2026-09-28 | Apache-2.0 | 대비 보존 축소 알고리즘 | P | 2 | LICENSE·변경 고지 유지 |
-| [Hugo-Dz/spritefusion-pixel-snapper](https://github.com/Hugo-Dz/spritefusion-pixel-snapper) | `02f9315d73` | 2026-10-20 | MIT | 가짜 도트 격자 정렬 | P | 2 | 저작권 고지 유지, image 0.25로 이식 |
+| [Hugo-Dz/spritefusion-pixel-snapper](https://github.com/Hugo-Dz/spritefusion-pixel-snapper) | `02f9315d73` | 2026-10-20 | MIT | 가짜 도트 격자 정렬 | P | 2 | 이식함(T2-03). 고지는 `THIRD_PARTY_NOTICES.md` |
 | [jpcy/xatlas](https://github.com/jpcy/xatlas) | `f700c7790a` | 2022-07-25 | MIT | UV 전개 C++ 원본 | N | 3C | 2022년 이후 커밋 없음, 커밋 고정 |
 | [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) | `560914851a` | 2026-12-25 | MIT | 추론 실행 DLL | N | 2 | CPU 빌드만 배포 |
 | [danielgatis/rembg](https://github.com/danielgatis/rembg) | `18c4a9055b` | 2026-12-24 | MIT | 모델 입출력 전·후처리 참고 | R | 2 | 코드 배포 안 함 |

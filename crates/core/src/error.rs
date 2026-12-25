@@ -69,6 +69,7 @@ error_codes! {
     InvalidInput = "INVALID_INPUT", "입력값이 올바르지 않습니다", [EditInput];
     PresetInvalid = "PRESET_INVALID", "프리셋 값이 올바르지 않습니다", [EditInput];
     PaletteInvalid = "PALETTE_INVALID", "팔레트 파일이 올바르지 않습니다", [PickFile];
+    GridUncertain = "GRID_UNCERTAIN", "도트 격자를 뚜렷하게 찾지 못했습니다. 칸 크기를 직접 적거나 격자 맞추기를 꺼 주세요", [EditInput];
     InvalidState = "INVALID_STATE", "지금 상태에서는 할 수 없는 작업입니다", [Refresh];
     ApprovalBlocked = "APPROVAL_BLOCKED", "검사 오류가 있어 승인할 수 없습니다. 고치거나 예외 사유를 적어 주세요", [ReviewIssues];
     RightsBlocked = "RIGHTS_BLOCKED", "권리가 확인되지 않은 에셋이 포함되어 내보낼 수 없습니다", [ReviewRights];
