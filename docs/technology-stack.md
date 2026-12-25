@@ -11,7 +11,7 @@
 | 데스크톱 | Tauri 2.13.1 (`=2` 계열 고정, 3.0 알파 제외) | 최소 앱 빌드·실행 성공, WebView2 159.0.4402.78 인식 |
 | 언어 | Rust 1.100.1 고정, edition 2024 | 빌드에 사용 |
 | 화면 | React 19.3.1, TypeScript 7.1.2, Vite 8.4.6, Tailwind 4.3.5 | 설치·타입 검사·빌드 성공 |
-| UI 부품 | Radix UI, Lucide, TanStack Query·Virtual | 빌드 성공 |
+| UI 부품 | 브라우저 기본 요소, Lucide, TanStack Query·Virtual | 빌드 성공 |
 | lint | Biome 2.6.12 | 설치 확인 |
 | DB | rusqlite 0.44.0(SQLite 3.55.0 내장), WAL | 1만 행 삽입·검색 측정 |
 | 비동기·병렬 | Tokio 1.55, Rayon 1.12 | 빌드 성공 |
@@ -57,7 +57,7 @@ nearest 결과가 `fast_image_resize`와 완전히 같았고 정수·비정수 �
 - 노드 편집(React Flow)과 3D(three.js)를 같은 생태계에서 쓸 수 있다.
 - `typescript-eslint 8.77`은 TypeScript 6.1 미만만 지원해 TypeScript 7과 충돌한다. Biome은 충돌이 없고 lint와 format을 함께 처리한다.
 - 전역 상태 라이브러리와 라우터는 넣지 않는다. 데이터의 기준은 Rust이고 화면 수가 적어 TanStack Query와 React 상태로 충분하다.
-- shadcn/ui는 필요한 부품 코드만 복사해 쓴다. 런타임 의존성은 Radix다.
+- shadcn/ui와 Radix는 쓰지 않는다. 이유는 [ADR-0002](adr/0002-frontend-stack.md)에 있다.
 
 ### 2.4 타입 공유: ts-rs
 

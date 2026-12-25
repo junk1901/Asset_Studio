@@ -6,7 +6,18 @@
     "useIgnoreFile": true,
     "root": "../.."
   },
-  "files": { "includes": ["**", "!src/bindings", "!src-tauri"] },
-  "formatter": { "indentStyle": "space" },
-  "linter": { "enabled": true }
+  "files": {
+    "includes": ["**", "!src/bindings", "!src-tauri"]
+  },
+  "formatter": {
+    "indentStyle": "space"
+  },
+  "linter": {
+    "enabled": true
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  }
 }

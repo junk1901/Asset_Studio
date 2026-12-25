@@ -66,7 +66,7 @@ try {
       im.src = url;
     });`);
 
-  check("화면이 그려진다", (await run(`return document.querySelector("h1")?.textContent`)) === "Asset Studio");
+  check("화면이 그려진다", (await run(`return document.querySelector("h1")?.textContent`)) === "지금 할 일");
   const info = await run(`return cmd("library_status")`);
   check("예제 라이브러리를 연다", info.root === library && info.problem === null, info);
 

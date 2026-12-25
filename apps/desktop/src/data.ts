@@ -1,0 +1,92 @@
+// Rust가 가진 데이터를 화면에 보관하고, 바뀌었을 때 다시 읽는다.
+import { QueryClient, useQuery } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
+import type { AppError } from "./bindings/AppError";
+import type { AssetFilter } from "./bindings/AssetFilter";
+import type { JobEvent } from "./bindings/JobEvent";
+import { ipc } from "./ipc";
+import { isActive } from "./logic";
+
+declare module "@tanstack/react-query" {
+  interface Register {
+    defaultError: AppError;
+  }
+}
+
+// 데이터는 이 앱만 바꾼다. 시간이 지났다고 다시 읽지 않고, 바꾼 뒤에 `refresh`를 부른다.
+export const client = new QueryClient({
+  defaultOptions: {
+    queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+  },
+});
+export const refresh = () => client.invalidateQueries();
+
+export const NO_FILTER: AssetFilter = {
+  project_id: null,
+  category: null,
+  rights: null,
+  state: null,
+};
+
+export const useLibrary = () =>
+  useQuery({ queryKey: ["library"], queryFn: ipc.libraryStatus });
+export const useProjects = (enabled = true) =>
+  useQuery({ queryKey: ["projects"], queryFn: ipc.projectList, enabled });
+export const usePresets = () =>
+  useQuery({ queryKey: ["presets"], queryFn: ipc.presetList });
+export const useJobs = (enabled = true) =>
+  useQuery({ queryKey: ["jobs"], queryFn: ipc.jobList, enabled });
+export const useProgress = () =>
+  useQuery<JobEvent | null>({
+    queryKey: ["progress"],
+    queryFn: () => client.getQueryData<JobEvent>(["progress"]) ?? null,
+  }).data;
+export const useItems = (jobId: string | null) =>
+  useQuery({
+    queryKey: ["items", jobId],
+    queryFn: () => ipc.jobItems(jobId ?? ""),
+    enabled: jobId !== null,
+  });
+/** 조건에 맞는 첫 쪽. 개수만 필요할 때도 쓴다. */
+export const useAssets = (filter: AssetFilter) =>
+  useQuery({
+    queryKey: ["assets", "first", filter],
+    queryFn: () => ipc.assetList(filter, null),
+  });
+
+/** 작업 진행을 받는다. 실행 중에는 목록을 0.5초에 한 번만 다시 읽는다. */
+export function listenToJobs() {
+  let waiting = false;
+  return ipc.jobSubscribe((event) => {
+    client.setQueryData(["progress"], event);
+    if (!isActive(event.state)) {
+      refresh();
+    } else if (!waiting) {
+      waiting = true;
+      setTimeout(() => {
+        waiting = false;
+        client.invalidateQueries({ queryKey: ["jobs"] });
+        client.invalidateQueries({ queryKey: ["items"] });
+      }, 500);
+    }
+  });
+}
+
+/** 데이터를 바꾸는 동작 하나. 실행 중인지와 마지막 오류를 알려 준다. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<AppError | null>(null);
+  const run = useCallback(async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(e as AppError);
+    } finally {
+      await refresh();
+      setBusy(false);
+    }
+  }, []);
+  return { busy, error, run };
+}

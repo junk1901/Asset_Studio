@@ -9,7 +9,7 @@
 
 ## 결정
 
-React, TypeScript 7, Vite 8, Tailwind 4, Radix, TanStack Query·Virtual을 쓴다. lint와 format은 Biome이 맡는다. 라우터와 전역 상태 라이브러리는 넣지 않는다.
+React, TypeScript 7, Vite 8, Tailwind 4, TanStack Query·Virtual, Lucide를 쓴다. 대화상자와 선택 목록은 브라우저 기본 요소(`<dialog>`, `<select>`)를 쓴다. Radix는 실행 중에 `<style>`을 넣어 앱의 보안 정책(CSP)에 막히므로 쓰지 않는다(2026-12-25 변경). lint와 format은 Biome이 맡는다. 라우터와 전역 상태 라이브러리는 넣지 않는다.
 
 ## 검토한 대안
 

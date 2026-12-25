@@ -1,0 +1,655 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import type { Route, Screen } from "./app";
+import type { AssetDetail } from "./bindings/AssetDetail";
+import type { Decision } from "./bindings/Decision";
+import type { Finding } from "./bindings/Finding";
+import type { Fit } from "./bindings/Fit";
+import type { PreviewInfo } from "./bindings/PreviewInfo";
+import type { Project } from "./bindings/Project";
+import type { Recipe } from "./bindings/Recipe";
+import type { Revision } from "./bindings/Revision";
+import { Compare, type Shown, type Spot } from "./compare";
+import { useAction, useItems, usePresets } from "./data";
+import { ipc, previewUrl, thumbUrl } from "./ipc";
+import {
+  approvalProblem,
+  CATEGORY,
+  fileSize,
+  isImage,
+  isPalette,
+  missingText,
+  ORIGIN,
+  openErrors,
+  RIGHTS,
+  rowStatus,
+  STATE,
+} from "./logic";
+import { ALPHA, PresetDialog } from "./preset";
+import { SourceDialog } from "./source";
+import {
+  CheckBox,
+  Choice,
+  ErrorBox,
+  Labeled,
+  Status,
+  TextField,
+  Thumb,
+} from "./ui";
+
+type At = Extract<Route, { at: "asset" }>;
+
+export function AssetScreen(props: Screen & { route: At }) {
+  const { route, go } = props;
+  const id = route.ids[route.index] ?? "";
+  const detail = useQuery({
+    queryKey: ["asset", id],
+    queryFn: () => ipc.assetGet(id),
+  });
+  const step = (by: number) => go({ ...route, index: route.index + by });
+  const row = detail.data?.row;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          className="btn"
+          onClick={() => go({ at: "library" })}
+        >
+          목록
+        </button>
+        {row && (
+          <>
+            <h1>{row.name}</h1>
+            <span className="text-soft">
+              {CATEGORY[row.category]}, {rowStatus(row)}
+            </span>
+          </>
+        )}
+        {route.ids.length > 1 && (
+          <div className="ml-auto flex items-center gap-2">
+            <span className="text-soft">
+              {route.review ? "검토 " : ""}
+              {route.index + 1} / {route.ids.length}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              disabled={route.index === 0}
+              onClick={() => step(-1)}
+            >
+              이전
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={route.index + 1 >= route.ids.length}
+              onClick={() => step(1)}
+            >
+              다음
+            </button>
+          </div>
+        )}
+      </div>
+      <ErrorBox error={detail.error} />
+      {detail.data && (
+        <Detail
+          {...props}
+          detail={detail.data}
+          onDecided={(text) => {
+            if (!route.review) return;
+            if (route.index + 1 < route.ids.length) step(1);
+            else go({ at: "home" });
+            props.notify(text);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+const shown = (r: Revision): Shown => ({
+  url: thumbUrl(r.id, "full"),
+  label: `${revisionName(r)} ${r.width} × ${r.height}`,
+  width: r.width ?? 1,
+  height: r.height ?? 1,
+  converted: r.origin !== "original",
+});
+const revisionName = (r: Revision) =>
+  r.origin === "original" ? "원본" : `${r.seq}번 결과`;
+
+function Detail(
+  props: Screen & {
+    detail: AssetDetail;
+    onDecided: (text: string) => void;
+  },
+) {
+  const { detail, project } = props;
+  const revisions = detail.revisions;
+  const original = revisions.at(-1);
+  const [leftId, setLeft] = useState(original?.id);
+  const [rightId, setRight] = useState(revisions[0]?.id);
+  const [preview, setPreview] = useState<PreviewInfo | null>(null);
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const [editing, setEditing] = useState(false);
+  const right = revisions.find((r) => r.id === rightId) ?? revisions[0];
+  const left = revisions.find((r) => r.id === leftId && r.id !== right?.id);
+  const presets = usePresets().data;
+  // 기준점은 지금 프로젝트 규격이 아니라 그 그림을 만든 규격에서 찾는다.
+  const madeWith = preview
+    ? project.preset_revision_id
+    : right?.recipe?.preset_revision_id;
+  const spec = presets?.find((p) => p.id === madeWith)?.spec;
+  const findings = useQuery({
+    queryKey: ["findings", right?.id],
+    queryFn: () => ipc.revisionFindings(right?.id ?? ""),
+    enabled: right !== undefined,
+  });
+  const rights = useQuery({
+    queryKey: ["rights", right?.id],
+    queryFn: () => ipc.rightsGet(right?.id ?? ""),
+    enabled: right !== undefined,
+  });
+  const diff = useQuery({
+    queryKey: ["compare", left?.id, right?.id],
+    queryFn: () => ipc.revisionCompare(left?.id ?? "", right?.id ?? ""),
+    enabled: Boolean(left && right && isImage(left) && isImage(right)),
+    // 차이 그림은 Rust가 몇 개만 기억하므로 다시 볼 때 새로 만든다.
+    staleTime: 0,
+    gcTime: 0,
+  });
+  if (!right || !original) return null;
+
+  const image = isImage(right);
+  const rightShown = preview
+    ? {
+        url: previewUrl(preview.id),
+        label: `미리보기(저장 안 됨) ${preview.width} × ${preview.height}`,
+        width: preview.width,
+        height: preview.height,
+        converted: true,
+      }
+    : shown(right);
+  const fits =
+    spec &&
+    rightShown.width === spec.canvas.width &&
+    rightShown.height === spec.canvas.height;
+  const pick = (id: string) => {
+    setPreview(null);
+    setSpot(null);
+    setRight(id);
+  };
+  const found = preview?.findings ?? findings.data ?? [];
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_18rem] items-start gap-4">
+      <div className="space-y-4">
+        {image ? (
+          <Compare
+            left={preview ? shown(original) : left ? shown(left) : null}
+            right={rightShown}
+            diff={preview ? undefined : diff.data}
+            anchor={fits ? spec.anchor : null}
+            dot={fits ? spec.pixel_size : 1}
+            spot={spot}
+          />
+        ) : (
+          <p className="panel">
+            {isPalette(right.format)
+              ? "팔레트입니다. 프로젝트 규격에서 골라 쓸 수 있습니다."
+              : "이 형식은 아직 그림으로 볼 수 없어 원본만 보관합니다."}
+          </p>
+        )}
+        {revisions.length > 1 && (
+          <Strip
+            revisions={revisions}
+            left={left?.id}
+            right={preview ? undefined : right.id}
+            setLeft={setLeft}
+            setRight={pick}
+          />
+        )}
+        {image && (
+          <Settings
+            key={right.id}
+            project={project}
+            original={original}
+            from={right.recipe}
+            onPreview={(p) => {
+              setSpot(null);
+              setPreview(p);
+            }}
+            onSaved={pick}
+          />
+        )}
+      </div>
+      <div className="space-y-4">
+        {image && (
+          <Findings
+            findings={found}
+            original={!preview && right.origin === "original"}
+            onSpot={setSpot}
+          />
+        )}
+        <section className="panel space-y-2">
+          <h2>출처와 권리</h2>
+          <p>
+            얻은 방법: {ORIGIN[detail.source.origin]}
+            {detail.source.creator && `, 제작자 ${detail.source.creator}`}
+          </p>
+          {detail.source.url && (
+            <p className="select-text">{detail.source.url}</p>
+          )}
+          {detail.licenses.map((l) => (
+            <p key={l.id}>
+              {l.terms.name}
+              {l.proof_hash ? " (증빙 있음)" : " (증빙 없음)"}
+            </p>
+          ))}
+          {rights.data && (
+            <>
+              <p className="font-medium">
+                {RIGHTS[rights.data.state]}.{" "}
+                {rights.data.state === "cleared"
+                  ? "상업용으로 쓸 수 있음"
+                  : "상업용으로 내보낼 수 없음"}
+              </p>
+              <ul className="text-bad">
+                {rights.data.problems.map((p) => (
+                  <li key={p.asset_id}>
+                    {p.asset_id === detail.row.id ? (
+                      p.asset_name
+                    ) : (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() =>
+                          props.go({
+                            at: "asset",
+                            ids: [p.asset_id],
+                            index: 0,
+                            review: false,
+                          })
+                        }
+                      >
+                        {p.asset_name}
+                      </button>
+                    )}
+                    :{" "}
+                    {p.missing.length
+                      ? `${missingText(p.missing)} 없음`
+                      : "라이선스가 금지함"}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <ErrorBox error={rights.error} />
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setEditing(true)}
+          >
+            고치기
+          </button>
+        </section>
+        {image && !preview && (
+          <Decide
+            key={`${right.id}${right.state}`}
+            project={project}
+            revision={right}
+            findings={findings.data ?? []}
+            onDecided={props.onDecided}
+          />
+        )}
+        <section className="panel space-y-1">
+          <h2>원본 파일</h2>
+          <p>
+            {original.file_name}, {fileSize(original.size)}
+          </p>
+          <p className="select-text text-soft">해시 {original.hash}</p>
+          {detail.original_path && (
+            <p className="select-text text-soft">
+              가져온 곳 {detail.original_path}
+            </p>
+          )}
+        </section>
+      </div>
+      {editing && (
+        <SourceDialog
+          assetIds={[detail.row.id]}
+          onClose={() => setEditing(false)}
+          onSaved={(text) => {
+            setEditing(false);
+            props.notify(text);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Strip(props: {
+  revisions: Revision[];
+  left: string | undefined;
+  right: string | undefined;
+  setLeft: (id: string) => void;
+  setRight: (id: string) => void;
+}) {
+  const oldestFirst = props.revisions.toReversed();
+  return (
+    <section aria-label="리비전" className="space-y-2">
+      <div className="flex items-start gap-2 overflow-x-auto p-1">
+        {oldestFirst.map((r) => (
+          <button
+            key={r.id}
+            type="button"
+            aria-pressed={r.id === props.right}
+            className={`relative w-28 shrink-0 border p-1.5 text-left ${
+              r.id === props.right
+                ? "border-transparent bg-key-soft"
+                : "border-line bg-panel"
+            }`}
+            onClick={() => props.setRight(r.id)}
+          >
+            {r.id === props.right && (
+              <span className="marquee absolute inset-0 z-1" />
+            )}
+            <Thumb
+              revisionId={r.id}
+              format={r.format}
+              image={isImage(r)}
+              size={128}
+            />
+            <span className="mt-1 block">{revisionName(r)}</span>
+            {r.origin !== "original" || r.state !== "draft" ? (
+              <Status state={r.state}>{STATE[r.state]}</Status>
+            ) : null}
+          </button>
+        ))}
+      </div>
+      <Choice
+        inline
+        label="왼쪽에 비교할 그림"
+        value={props.left ?? ""}
+        options={Object.fromEntries([
+          ["", "없음"],
+          ...oldestFirst
+            .filter((r) => r.id !== props.right)
+            .map((r) => [r.id, revisionName(r)]),
+        ])}
+        onChange={props.setLeft}
+      />
+    </section>
+  );
+}
+
+function Findings(props: {
+  findings: Finding[];
+  original: boolean;
+  onSpot: (spot: Spot) => void;
+}) {
+  return (
+    <section className="panel space-y-2">
+      <h2>검사</h2>
+      {props.findings.length === 0 && (
+        <p>
+          {props.original
+            ? "원본은 승인할 때 프로젝트 규격으로 검사합니다."
+            : "문제가 없습니다."}
+        </p>
+      )}
+      <ul className="space-y-2">
+        {props.findings.map((f) => {
+          const first = f.evidence.first as [number, number] | undefined;
+          const count = f.evidence.count as number | undefined;
+          return (
+            <li key={f.rule_id}>
+              <span className={f.severity === "error" ? "text-bad" : ""}>
+                {f.severity === "error" ? "오류" : "주의"}: {f.message}
+              </span>
+              {first && (
+                <button
+                  type="button"
+                  className="link block"
+                  onClick={() => props.onSpot({ x: first[0], y: first[1] })}
+                >
+                  {count?.toLocaleString()}픽셀, 첫 위치 ({first.join(", ")})
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function Decide(props: {
+  project: Project;
+  revision: Revision;
+  findings: Finding[];
+  onDecided: (text: string) => void;
+}) {
+  const { revision, findings } = props;
+  const [waived, setWaived] = useState<string[]>([]);
+  const [note, setNote] = useState("");
+  const { busy, error, run } = useAction();
+  const errors = openErrors(findings);
+  const problem = approvalProblem(findings, waived, note);
+  const decide = (decision: Decision, text: string) =>
+    run(async () => {
+      await ipc.revisionDecide({
+        revision_id: revision.id,
+        project_id: props.project.id,
+        decision,
+        note,
+        waived_rules: decision === "approved" ? waived : [],
+      });
+      props.onDecided(`${revision.file_name}: ${text}`);
+    });
+  const approved = revision.state === "approved";
+  return (
+    <section className="panel space-y-3">
+      <h2>결정</h2>
+      <p>지금 상태: {STATE[revision.state]}</p>
+      {!approved &&
+        errors.map((f) => (
+          <CheckBox
+            key={f.rule_id}
+            checked={waived.includes(f.rule_id)}
+            onChange={(on) =>
+              setWaived(
+                on
+                  ? [...waived, f.rule_id]
+                  : waived.filter((w) => w !== f.rule_id),
+              )
+            }
+          >
+            "{f.message}"를 예외로 허용
+          </CheckBox>
+        ))}
+      <Labeled label={errors.length && !approved ? "사유" : "사유 (선택)"}>
+        <textarea
+          className="field"
+          rows={2}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+      </Labeled>
+      {!approved && problem && <p className="text-soft">{problem}.</p>}
+      <ErrorBox error={error} />
+      <div className="flex gap-2">
+        {approved ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => decide("revoked", "승인을 취소했습니다")}
+          >
+            승인 취소
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-go"
+            disabled={busy || problem !== null}
+            onClick={() => decide("approved", "승인했습니다")}
+          >
+            승인
+          </button>
+        )}
+        {revision.state !== "rejected" && revision.state !== "superseded" && (
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => decide("rejected", "반려했습니다")}
+          >
+            반려
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+const FIT: Record<Fit, string> = {
+  contain: "비율 유지",
+  stretch: "꽉 채우기",
+};
+
+/** 원본에서 다시 변환한다. 저장하기 전에는 아무것도 남지 않는다. */
+function Settings(props: {
+  project: Project;
+  original: Revision;
+  from: Recipe | null;
+  onPreview: (preview: PreviewInfo | null) => void;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, original, onSaved } = props;
+  const preset = project.preset_revision_id;
+  const start = useQuery({
+    queryKey: ["recipe", preset],
+    queryFn: () => ipc.pipelineRecipe(preset ?? ""),
+    enabled: preset !== null,
+  });
+  const [edited, setEdited] = useState<Recipe | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const { busy, error, run } = useAction();
+  const item = useItems(jobId).data?.[0];
+  // 규격을 바꾼 뒤에는 지난 설정이 아니라 새 규격에서 시작한다.
+  const same = props.from?.preset_revision_id === preset ? props.from : null;
+  const recipe = edited ?? same ?? start.data;
+
+  const saved =
+    item?.state === "succeeded" && item.output?.kind === "revision"
+      ? item.output.revision_id
+      : null;
+  useEffect(() => {
+    if (saved) onSaved(saved);
+  }, [saved, onSaved]);
+
+  if (!preset)
+    return (
+      <section className="panel space-y-3">
+        <h2>변환 설정</h2>
+        <p>변환하려면 프로젝트 규격을 먼저 정해야 합니다.</p>
+        <button
+          type="button"
+          className="btn btn-go"
+          onClick={() => setChoosing(true)}
+        >
+          규격 정하기
+        </button>
+        {choosing && (
+          <PresetDialog project={project} onClose={() => setChoosing(false)} />
+        )}
+      </section>
+    );
+  if (!recipe) return <ErrorBox error={start.error} />;
+
+  const alpha = recipe.nodes.find((n) => n.type === "alpha_clean");
+  const scale = recipe.nodes.find((n) => n.key === "scale");
+  const change = (key: string, params: object) => {
+    props.onPreview(null);
+    setEdited({
+      ...recipe,
+      nodes: recipe.nodes.map((n) =>
+        n.key === key
+          ? ({ ...n, params: { ...n.params, ...params } } as typeof n)
+          : n,
+      ),
+    });
+  };
+  const working =
+    busy || (jobId !== null && !saved && item?.state !== "failed");
+  return (
+    <section className="panel space-y-3">
+      <h2>변환 설정</h2>
+      <div className="grid grid-cols-3 gap-3">
+        {alpha?.type === "alpha_clean" && (
+          <>
+            <TextField
+              label="투명도 임계값"
+              type="number"
+              value={String(alpha.params.threshold)}
+              onChange={(s) =>
+                change(alpha.key, {
+                  threshold: Math.min(255, Math.max(0, Math.trunc(Number(s)))),
+                })
+              }
+            />
+            <Choice
+              label="투명도"
+              value={alpha.params.mode}
+              options={ALPHA}
+              onChange={(mode) => change(alpha.key, { mode })}
+            />
+          </>
+        )}
+        {scale?.type === "pixel_resize" && (
+          <Choice
+            label="맞춤"
+            value={scale.params.fit}
+            options={FIT}
+            onChange={(fit) => change(scale.key, { fit })}
+          />
+        )}
+      </div>
+      <ErrorBox
+        error={error ?? (item?.state === "failed" ? item.error : null)}
+      />
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          className="btn"
+          disabled={working}
+          onClick={() =>
+            run(async () =>
+              props.onPreview(await ipc.pipelinePreview(original.id, recipe)),
+            )
+          }
+        >
+          미리보기
+        </button>
+        <button
+          type="button"
+          className="btn btn-go"
+          disabled={working}
+          onClick={() =>
+            run(async () =>
+              setJobId(
+                await ipc.pipelineRun(project.id, [original.id], recipe),
+              ),
+            )
+          }
+        >
+          새 결과로 저장
+        </button>
+        <span className="text-soft">항상 원본에서 다시 변환합니다.</span>
+      </div>
+    </section>
+  );
+}

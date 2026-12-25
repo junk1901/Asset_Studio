@@ -1,1 +1,118 @@
 @import "tailwindcss";
+
+/* 그림의 색을 정확히 보려면 주변에 색이 없어야 한다. 그래서 바탕은 모두 무채색이고,
+   강조색은 스프라이트에서 투명 표시로 쓰던 마젠타 하나만 쓴다. */
+@theme {
+  --color-*: initial;
+  --color-ground: light-dark(#dcdcdc, #1c1c1c);
+  --color-panel: light-dark(#f3f3f3, #292929);
+  --color-field: light-dark(#ffffff, #1f1f1f);
+  --color-ink: light-dark(#1a1a1a, #ececec);
+  --color-soft: light-dark(#575757, #ababab);
+  --color-line: light-dark(#c2c2c2, #474747);
+  --color-key: light-dark(#a8006d, #ff7ccb);
+  --color-on-key: light-dark(#ffffff, #1c1c1c);
+  --color-key-soft: light-dark(#f7dcec, #46273a);
+  --color-bad: light-dark(#a33300, #ff9d6b);
+  --color-good: light-dark(#1d6b2f, #82d394);
+  --font-sans:
+    "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", sans-serif;
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-ground text-ink font-sans text-sm;
+    font-variant-numeric: tabular-nums;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  h1 {
+    @apply text-xl font-semibold;
+  }
+  h2 {
+    @apply font-semibold;
+  }
+  button:not(:disabled),
+  select,
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-key);
+    outline-offset: 2px;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-soft bg-field px-3 py-1.5;
+    &:hover:not(:disabled) {
+      @apply border-ink;
+    }
+    &:disabled {
+      @apply border-dashed border-line bg-transparent text-soft;
+    }
+  }
+  .btn-go:not(:disabled) {
+    @apply border-key bg-key font-medium text-on-key;
+  }
+  .btn-on {
+    @apply border-ink bg-ink text-panel;
+  }
+  .link {
+    @apply text-key underline underline-offset-2;
+  }
+  .field {
+    @apply w-full min-w-0 rounded-sm border border-soft bg-field px-2 py-1.5;
+  }
+  .panel {
+    @apply rounded-sm border border-line bg-panel p-4;
+  }
+  .table {
+    @apply w-full border-collapse text-left;
+    th {
+      @apply border-b border-soft px-2 py-1.5 font-medium text-soft;
+    }
+    td {
+      @apply border-b border-line px-2 py-2 align-top;
+      overflow-wrap: break-word;
+    }
+  }
+  /* 투명한 부분을 보여 주는 바둑판 */
+  .checker {
+    background:
+      repeating-conic-gradient(
+        light-dark(#d2d2d2, #3a3a3a) 0 25%,
+        light-dark(#ebebeb, #2c2c2c) 0 50%
+      )
+      0 0 / 16px 16px;
+  }
+  .pixels {
+    image-rendering: pixelated;
+  }
+  /* 고른 그림. 스프라이트 편집기의 선택 영역처럼 네 모서리만 표시한다. */
+  .marquee {
+    --c: var(--color-key);
+    background:
+      linear-gradient(var(--c) 0 0) 0 0 / 14px 3px,
+      linear-gradient(var(--c) 0 0) 0 0 / 3px 14px,
+      linear-gradient(var(--c) 0 0) 100% 0 / 14px 3px,
+      linear-gradient(var(--c) 0 0) 100% 0 / 3px 14px,
+      linear-gradient(var(--c) 0 0) 0 100% / 14px 3px,
+      linear-gradient(var(--c) 0 0) 0 100% / 3px 14px,
+      linear-gradient(var(--c) 0 0) 100% 100% / 14px 3px,
+      linear-gradient(var(--c) 0 0) 100% 100% / 3px 14px;
+    background-repeat: no-repeat;
+  }
+}
