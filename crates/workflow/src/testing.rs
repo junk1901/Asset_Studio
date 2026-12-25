@@ -120,6 +120,16 @@ impl Env {
         made
     }
 
+    /// 저장된 파일의 내용을 망가뜨린다.
+    pub fn damage(&self, hash: &str) {
+        let path = self.lib.blob_path(hash).unwrap();
+        let mut p = fs::metadata(&path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        fs::set_permissions(&path, p).unwrap();
+        fs::write(&path, b"broken").unwrap();
+    }
+
     pub fn count(&self, table: &str) -> u32 {
         let sql = format!("SELECT count(*) FROM {table}");
         self.lib

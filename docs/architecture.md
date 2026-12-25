@@ -143,6 +143,7 @@ stateDiagram-v2
   pending --> running: 입력 준비, 자원 확보
   pending --> skipped: 선행 노드 실패
   pending --> cancelled: 사용자 취소
+  pending --> succeeded: 저장된 결과 재사용
   running --> succeeded
   running --> failed
   running --> cancelled
@@ -153,6 +154,8 @@ stateDiagram-v2
 ```
 
 - `failed` 노드의 모든 후속은 `skipped`다. 독립 가지는 기본적으로 계속 실행한다. `stop_on_first_failure` 설정으로 바꿀 수 있다.
+- 비결정적 노드(AI 생성)는 사용자가 "이전 결과 사용"이나 "새로 생성"을 고르기 전에는 실행하지 않는다. 노드와 그 후속은 `pending`으로 남고 작업은 `awaiting_review`가 된다. 상관없는 가지는 끝까지 간다. 선택은 한 번의 실행에만 쓰므로 재시도할 때 다시 묻는다.
+- 비결정적 노드가 결과를 낸 뒤에는 그사이 취소해도 저장한다. 이미 비용을 냈을 수 있다.
 - 결과 파일과 `succeeded` 상태는 한 트랜잭션에서 기록한다. 재시도로 산출물이 두 번 등록되지 않는다.
 - 취소는 `studio_core::Cancel`이다. 네이티브 계산은 타일이나 프레임 단위로 확인하고, 외부 도구는 정상 종료 요청 → 5초 → Job Object 종료 순서다.
 
@@ -168,11 +171,13 @@ BLAKE3( "node-cache/1"
       ‖ model_hash (ONNX일 때만) )
 ```
 
-각 항목은 길이를 앞에 붙여 이어 붙인다. 비결정적 노드(유료 생성)는 이 키로 자동 재사용하지 않는다. 같은 요청의 이전 결과가 있으면 "이전 결과 사용"과 "새로 생성(비용 발생)"을 사용자에게 묻는다.
+각 항목은 길이를 앞에 붙여 이어 붙인다. 프리셋, 도구, 모델은 값이 있는지도 함께 넣어 없는 것과 빈 값을 구분한다. 노드 이름은 결과와 상관없어 넣지 않는다. 다시 쓴 결과는 `node_run.reused_from`에 원래 실행을 남긴다. 비결정적 노드(유료 생성)는 이 키로 자동 재사용하지 않는다. 같은 요청의 이전 결과가 있으면 "이전 결과 사용"과 "새로 생성(비용 발생)"을 사용자에게 묻는다.
 
 ### 6.3 노드 타입
 
 포트 타입은 `Image`, `ImageSeq`, `Mask`, `Palette`, `RefSet`, `GeometryMap`, `Video`, `Model`, `TextureSet`, `Sheet`, `Audio`, `Report`다. 암묵 변환은 하지 않는다.
+
+`workflow::graph`가 실행 전에 노드 종류와 버전, 파라미터, 포트 타입, 필수 입력, 순환을 검사한다. 지금 실행할 수 있는 노드는 1단계 레시피의 `alpha_clean`, `crop_trim`, `pixel_resize`, `pad`, `palette_map`이다. 앱의 작업 목록에는 T2-02에서 연결한다.
 
 | 분류 | 노드 |
 |---|---|

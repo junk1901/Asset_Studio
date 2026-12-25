@@ -260,7 +260,22 @@ PRAGMA user_version = 1;
 
 ## 5. 이후 단계 스키마
 
-### 5.1 2단계 — 워크플로·도구·모델
+### 5.1 2단계 — 노드 캐시
+
+`0002_node_cache.sql`로 구현했다. 캐시 전용 테이블은 두지 않는다. `node_run`에 이미 키, 상태, 결과가 있어서 따로 두면 두 기록이 어긋날 수 있다.
+
+```sql
+-- 노드 캐시: 직접 만든 성공 결과를 캐시 키로 찾는다.
+CREATE INDEX node_run_cache_ix ON node_run(cache_key) WHERE state = 'succeeded' AND reused_from IS NULL;
+
+PRAGMA user_version = 2;
+```
+
+- 직접 만든 결과만 찾는다. 다시 쓴 노드는 `reused_from`으로 원래 실행을 가리키고 시도 기록이 없다.
+- 결과 파일이 없거나 손상되었으면 캐시가 없는 것으로 보고 다시 만든다.
+- 그래프 노드의 `output_json`은 `{ "kind": "node", "outputs": { "image": { "type": "image", "hash": "…" } } }`다.
+
+아래는 아직 만들지 않은 2단계 이후 테이블이다.
 
 ```sql
 CREATE TABLE workflow (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL) STRICT;
@@ -268,10 +283,6 @@ CREATE TABLE workflow_revision (
   id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES workflow(id), seq INTEGER NOT NULL,
   graph_json TEXT NOT NULL CHECK (json_valid(graph_json)), created_at INTEGER NOT NULL,
   UNIQUE (workflow_id, seq)
-) STRICT;
-CREATE TABLE node_cache (
-  cache_key TEXT PRIMARY KEY, node_run_id TEXT NOT NULL REFERENCES node_run(id),
-  outputs_json TEXT NOT NULL CHECK (json_valid(outputs_json)), last_used_at INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE tool_install (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, exe_path TEXT NOT NULL UNIQUE, version TEXT NOT NULL,
@@ -418,7 +429,7 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
 
 ### 6.3 미참조 파일 정리
 
-1. `revision_file`, `license_record`, `export_run`, 열린 저널에서 참조하지 않는 blob을 찾는다.
+1. `revision_file`, `license_record`, `export_run`, `node_run.output_json`(그래프 중간 결과), 열린 저널에서 참조하지 않는 blob을 찾는다. 중간 결과를 지우면 캐시는 저절로 다시 만들지만, 끝나지 않은 작업은 이어 할 수 없다.
 2. 파일을 다시 해시해 정체를 확인하고 목록과 용량을 보여 준다.
 3. 사용자가 승인하면 휴지통으로 보낸다. 바로 완전 삭제하지 않는다.
 
@@ -460,7 +471,18 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
 }
 ```
 
-팔레트 리비전은 레시피에 직접 적는다. 프리셋을 따라가지 않아도 같은 결과를 다시 만들 수 있고, 팔레트도 계보에 들어가 권리 검사를 받는다. 1단계 레시피는 노드가 한 줄로 이어진 것만 허용한다.
+2단계 그래프도 같은 노드 형식을 쓴다. 갈래를 만들 수 있고, 밖에서 넣는 값을 `inputs`에 적는다.
+
+```json
+{
+  "schema_version": 1,
+  "inputs": { "$input": { "type": "image", "hash": "…" } },
+  "nodes": [],
+  "stop_on_first_failure": false
+}
+```
+
+팔레트 리비전은 레시피에 직접 적는다. 프리셋을 따라가지 않아도 같은 결과를 다시 만들 수 있고, 팔레트도 계보에 들어가 권리 검사를 받는다. 레시피는 노드가 한 줄로 이어진 것만 허용한다.
 
 ### 7.3 Export manifest
 

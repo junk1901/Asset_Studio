@@ -20,30 +20,39 @@ pub fn run_recipe(
     let mut im = input.clone();
     for node in &recipe.nodes {
         cancel.check()?;
-        im = match &node.op {
-            Op::AlphaClean(p) => pixel::clean_alpha(&im, p.threshold, p.mode),
-            Op::CropTrim(_) => {
-                pixel::trim(&im)
-                    .ok_or_else(|| {
-                        AppError::new(ErrorCode::InvalidInput)
-                            .with_detail("보이는 픽셀이 없습니다. 투명도 임계값을 낮춰 보세요")
-                    })?
-                    .0
-            }
-            Op::PixelResize(p) => match p.fit {
-                Fit::Contain => pixel::resize_contain(&im, p.width, p.height, p.align)?,
-                Fit::Stretch => pixel::resize_nearest(&im, p.width, p.height)?,
-            },
-            Op::Pad(p) => pixel::pad(&im, p.left, p.top, p.right, p.bottom)?,
-            Op::PaletteMap(p) => {
-                let palette = palettes.get(&p.palette_revision_id).ok_or_else(|| {
-                    AppError::new(ErrorCode::NotFound).with_detail(&p.palette_revision_id)
-                })?;
-                pixel::palette_map(&im, palette)?
-            }
-        };
+        im = run_op(&node.op, &im, palettes)?;
     }
     Ok(im)
+}
+
+/// 처리 하나를 실행한다.
+pub fn run_op(
+    op: &Op,
+    im: &RgbaImage,
+    palettes: &HashMap<String, Vec<Color>>,
+) -> Result<RgbaImage> {
+    Ok(match op {
+        Op::AlphaClean(p) => pixel::clean_alpha(im, p.threshold, p.mode),
+        Op::CropTrim(_) => {
+            pixel::trim(im)
+                .ok_or_else(|| {
+                    AppError::new(ErrorCode::InvalidInput)
+                        .with_detail("보이는 픽셀이 없습니다. 투명도 임계값을 낮춰 보세요")
+                })?
+                .0
+        }
+        Op::PixelResize(p) => match p.fit {
+            Fit::Contain => pixel::resize_contain(im, p.width, p.height, p.align)?,
+            Fit::Stretch => pixel::resize_nearest(im, p.width, p.height)?,
+        },
+        Op::Pad(p) => pixel::pad(im, p.left, p.top, p.right, p.bottom)?,
+        Op::PaletteMap(p) => {
+            let palette = palettes.get(&p.palette_revision_id).ok_or_else(|| {
+                AppError::new(ErrorCode::NotFound).with_detail(&p.palette_revision_id)
+            })?;
+            pixel::palette_map(im, palette)?
+        }
+    })
 }
 
 #[cfg(test)]

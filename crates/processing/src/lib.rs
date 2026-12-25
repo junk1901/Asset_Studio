@@ -10,4 +10,4 @@ pub use check::check_image;
 pub use decode::{Decoded, Limits, decode, encode_png, guard};
 pub use image::{Rgba, RgbaImage};
 pub use probe::{Probe, probe};
-pub use recipe::run_recipe;
+pub use recipe::{run_op, run_recipe};
