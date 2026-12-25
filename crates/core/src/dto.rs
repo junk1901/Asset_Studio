@@ -414,6 +414,8 @@ pub struct GeneratePrice {
     /// 계정에 남은 돈. 알려 주지 않는 서비스도 있다.
     #[ts(type = "number | null")]
     pub balance: Option<u64>,
+    /// 돈 대신 쓰는 무료나 구독 횟수가 얼마나 남았는지. 없는 서비스도 있다.
+    pub free_left: Option<u32>,
     /// 서비스가 알려 준 금액이 아니라 가격표로 어림한 것이다. 실제 금액은 만든 뒤에야 안다.
     pub guessed: bool,
 }

@@ -145,11 +145,17 @@ export function GenerateScreen({ project, go, notify }: Screen) {
             {price.guessed && "많아야 약 "}
             {money(price.micros)}가 듭니다
           </h2>
+          {!!price.free_left && (
+            <p>
+              남은 횟수: {price.free_left}번. 무료나 구독 횟수가 남아 있으면 돈
+              대신 횟수를 씁니다.
+            </p>
+          )}
           {price.balance !== null && <p>남은 돈: {money(price.balance)}</p>}
           <p>
             {name}에 {form.width} × {form.height} 그림 한 장을 부탁합니다.{" "}
             {price.guessed
-              ? `${name}은 미리 비용을 알려 주지 않아 가격표로 어림했습니다. 실제 금액은 다를 수 있고, 만든 뒤에 기록합니다. 구독 중이면 구독 횟수를 먼저 씁니다.`
+              ? `${name}은 미리 비용을 알려 주지 않아 가격표로 어림했습니다. 실제 금액은 다를 수 있고, 만든 뒤에 기록합니다.`
               : "이 금액보다 비싸지면 보내지 않습니다."}
           </p>
           <button

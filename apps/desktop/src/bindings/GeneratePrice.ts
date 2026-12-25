@@ -9,6 +9,10 @@ export type GeneratePrice = { micros: number,
  */
 balance: number | null, 
 /**
+ * 돈 대신 쓰는 무료나 구독 횟수가 얼마나 남았는지. 없는 서비스도 있다.
+ */
+free_left: number | null, 
+/**
  * 서비스가 알려 준 금액이 아니라 가격표로 어림한 것이다. 실제 금액은 만든 뒤에야 안다.
  */
 guessed: boolean, };

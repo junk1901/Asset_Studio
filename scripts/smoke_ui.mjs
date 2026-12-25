@@ -15,8 +15,8 @@ const fake = createServer(async (q, a) => {
   let body = "";
   for await (const part of q) body += part;
   const reply = (v) => a.end(JSON.stringify(v));
-  if (q.url === "/balance") return reply({ credits: { type: "usd", usd: 10.5 } });
-  if (q.url.startsWith("/background-jobs/")) return reply({ id: "t2", status: "completed", usage: { type: "usd", usd: 0.0084 }, last_response: { image: { type: "base64", base64: png(48).toString("base64") } } });
+  if (q.url === "/balance") return reply({ credits: { type: "usd", usd: 0 }, subscription: { type: "generations", status: "trial", generations: 40, total: 40 } });
+  if (q.url.startsWith("/background-jobs/")) return reply({ id: "t2", status: "completed", usage: { type: "generations", generations: 1 }, last_response: { image: { type: "base64", base64: png(48).toString("base64") } } });
   if (q.url === "/create-image-pixflux-background") {
     orders.pixellab++;
     return reply({ background_job_id: "t2", status: "processing" });
@@ -264,9 +264,9 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("비용 확인하기"); await press("$0.05 쓰고 만들기"); await press("에셋 열기"); await heading("blue knight"); await see("Retro Diffusion, rd_lite"); await see("설명: blue knight"); await see("비용: $0.05")`);
   await shot("generated");
   check("승인한 뒤에 한 번만 보내고 비용을 남긴다", orders.paid === 1, orders);
-  await run(`await press("설정"); await fill("PixelLab API 키", ${JSON.stringify(secret)}); await press("PixelLab 키 저장"); await see("PixelLab: 키를 저장했습니다"); await press("그림 생성"); await fill("서비스", "PixelLab"); await fill("설명", "red knight"); await press("비용 확인하기"); await see("많아야 약 $0.01가 듭니다"); await see("가격표로 어림했습니다")`);
+  await run(`await press("설정"); await fill("PixelLab API 키", ${JSON.stringify(secret)}); await press("PixelLab 키 저장"); await see("PixelLab: 키를 저장했습니다"); await press("그림 생성"); await fill("서비스", "PixelLab"); await fill("설명", "red knight"); await press("비용 확인하기"); await see("많아야 약 $0.01가 듭니다"); await see("가격표로 어림했습니다"); await see("남은 횟수: 40번")`);
   await shot("generate-pixellab");
-  await run(`await press("$0.01 쓰고 만들기"); await press("에셋 열기"); await heading("red knight"); await see("PixelLab, pixflux"); await see("비용: $0.0084")`);
+  await run(`await press("$0.01 쓰고 만들기"); await press("에셋 열기"); await heading("red knight"); await see("PixelLab, pixflux"); await see("비용: $0.00 (무료나 구독 횟수를 씀)")`);
   check("견적이 없는 서비스는 어림한 금액이라고 알린다", orders.pixellab === 1 && orders.paid === 1, orders);
   await run(`await press("설정"); await press("PixelLab 키 지우기"); await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키"); await press("그림 생성"); await see("API 키가 필요합니다"); await press("설정에서 넣기")`);
 
