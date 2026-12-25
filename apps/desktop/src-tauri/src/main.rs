@@ -70,6 +70,8 @@ fn main() {
             commands::asset_list,
             commands::asset_get,
             commands::asset_rename,
+            commands::tag_list,
+            commands::tag_change,
             commands::source_set,
             commands::license_list,
             commands::license_add,

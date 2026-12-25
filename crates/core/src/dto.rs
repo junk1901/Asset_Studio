@@ -274,6 +274,8 @@ pub struct AssetFilter {
     pub rights: Option<RightsState>,
     /// 최신 리비전의 상태.
     pub state: Option<RevisionState>,
+    /// 이름이나 태그에 들어 있는 글자. 빈칸으로 나눈 낱말이 모두 있어야 한다.
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -293,6 +295,8 @@ pub struct AssetRow {
     pub format: String,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// 가나다순.
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

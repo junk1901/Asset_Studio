@@ -14,8 +14,10 @@ import {
   hints,
   jobStatus,
   jobTitle,
+  mostUseful,
   moveFocus,
   parseRows,
+  parseTags,
   retryLabel,
   rowStatus,
   sequenceNotes,
@@ -38,6 +40,7 @@ const row: AssetRow = {
   format: "png",
   width: 10,
   height: 10,
+  tags: [],
 };
 const job: Job = {
   id: "j",
@@ -326,4 +329,15 @@ test("다듬는 단계는 정해진 순서로 들어가고 빼면 원래대로�
   expect(on.nodes[1]?.params).toMatchObject({ width: 126, height: 114 });
   on = withStep(withOutline(on, null), "stabilize", null);
   expect(withStep(on, "despeckle", null)).toEqual(plain);
+});
+
+test("태그는 쉼표로 나누고 겹친 것은 하나로 본다", () => {
+  expect(parseTags(" 마을, 밤 ,,마을")).toEqual(["마을", "밤"]);
+  expect(parseTags("한복".normalize("NFD"))).toEqual(["한복"]);
+});
+
+test("줄이 많으면 볼 필요가 있는 것을 먼저 남긴다", () => {
+  expect(mostUseful(3, 5, () => false)).toEqual([0, 1, 2]);
+  expect(mostUseful(10, 3, (i) => i >= 8)).toEqual([0, 8, 9]);
+  expect(mostUseful(10, 3, (i) => i >= 2)).toEqual([2, 3, 4]);
 });

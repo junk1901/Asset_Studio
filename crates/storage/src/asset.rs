@@ -4,7 +4,7 @@ use studio_core::{
     Result, RevisionState, RightsState, SourceInfo, SourceOrigin, new_id, now_ms,
 };
 
-use crate::{job::text, license, revision};
+use crate::{job::text, license, revision, tag};
 
 /// 파일 내용에서 다시 계산할 수 있는 정보.
 #[derive(Debug, Clone)]
@@ -207,7 +207,9 @@ const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.cr
        (SELECT id FROM revision o WHERE o.asset_id = a.id
           AND (o.recipe_json IS NULL OR o.recipe_json ->> '$.nodes[0].type' LIKE 'sheet!_%' ESCAPE '!'
                OR o.recipe_json ->> '$.nodes[0].type' = 'svg_raster')
-        ORDER BY o.seq DESC LIMIT 1)
+        ORDER BY o.seq DESC LIMIT 1),
+       (SELECT json_group_array(g.name ORDER BY g.name) FROM asset_tag t
+          JOIN tag g ON g.id = t.tag_id WHERE t.asset_id = a.id)
      FROM asset a
      JOIN revision r ON r.asset_id = a.id
        AND r.seq = (SELECT max(seq) FROM revision x WHERE x.asset_id = a.id)
@@ -229,6 +231,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<AssetRow> {
         width: r.get(9)?,
         height: r.get(10)?,
         base_id: r.get(11)?,
+        tags: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or_default(),
     })
 }
 
@@ -244,20 +247,24 @@ pub fn list(
            AND (?1 IS NULL OR EXISTS (SELECT 1 FROM project_asset p WHERE p.asset_id = a.id AND p.project_id = ?1))
            AND (?2 IS NULL OR a.category = ?2)
            AND (?3 IS NULL OR a.rights_state = ?3)
-           AND (?4 IS NULL OR r.state = ?4)"
+           AND (?4 IS NULL OR r.state = ?4)
+           AND {}",
+        tag::MATCH
     );
+    let words = tag::words(f.text.as_deref().unwrap_or_default());
     let filter = params![
         f.project_id,
         f.category.map(Category::as_str),
         f.rights.map(RightsState::as_str),
-        f.state.map(RevisionState::as_str)
+        f.state.map(RevisionState::as_str),
+        words
     ];
     let total = db.query_row(&format!("SELECT count(*) FROM ({matching})"), filter, |r| {
         r.get(0)
     })?;
     // 시간순 ID라 ID만으로 순서와 위치가 정해진다. 하나 더 읽어 다음 쪽이 있는지 본다.
     let mut q = db.prepare(&format!(
-        "{matching} AND (?5 IS NULL OR a.id < ?5) ORDER BY a.id DESC LIMIT ?6"
+        "{matching} AND (?6 IS NULL OR a.id < ?6) ORDER BY a.id DESC LIMIT ?7"
     ))?;
     let mut args = filter.to_vec();
     let more = limit.saturating_add(1);
@@ -311,12 +318,12 @@ pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Library, project};
     use studio_core::SourceOrigin;
 
-    fn add(lib: &Library, project_id: &str, n: u32, category: Category) -> String {
+    pub(crate) fn add(lib: &Library, project_id: &str, n: u32, category: Category) -> String {
         let source = SourceInfo {
             origin: SourceOrigin::SelfMade,
             url: None,
