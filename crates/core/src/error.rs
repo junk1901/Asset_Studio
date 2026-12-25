@@ -89,6 +89,12 @@ error_codes! {
     HashMismatch = "HASH_MISMATCH", "파일이 등록된 것과 달라 쓰지 않았습니다", [Retry];
     ModelMissing = "MODEL_MISSING", "필요한 모델을 아직 받지 않았습니다", [OpenSettings];
     ModelFailed = "MODEL_FAILED", "모델을 실행하지 못했습니다", [Retry];
+    KeyMissing = "KEY_MISSING", "API 키를 먼저 넣어 주세요", [OpenSettings];
+    KeyRefused = "KEY_REFUSED", "서비스가 API 키를 받아들이지 않았습니다", [OpenSettings];
+    BalanceLow = "BALANCE_LOW", "서비스 계정의 잔액이 모자랍니다", [Refresh];
+    ServiceRefused = "SERVICE_REFUSED", "서비스가 요청을 처리하지 않았습니다", [EditInput];
+    PriceChanged = "PRICE_CHANGED", "승인한 금액보다 비싸져 보내지 않았습니다", [Refresh];
+    PaymentUnknown = "PAYMENT_UNKNOWN", "확인 필요: 요청이 접수되었는지 알 수 없습니다", [OpenLog];
     Cancelled = "CANCELLED", "작업을 취소했습니다", [Retry];
     Interrupted = "INTERRUPTED", "앱이 종료되어 작업이 중단되었습니다", [Retry];
     FileBusy = "FILE_BUSY", "다른 프로그램이 파일을 사용하고 있습니다", [Retry];

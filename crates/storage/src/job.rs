@@ -338,6 +338,11 @@ pub fn recover(db: &Connection) -> Result<usize> {
         "UPDATE node_run SET state = 'pending' WHERE state = 'running'",
         [],
     )?;
+    // 보내는 중에 꺼졌으면 접수되었는지 알 수 없다.
+    db.execute(
+        "UPDATE paid_call SET state = 'unknown' WHERE state = 'submitting'",
+        [],
+    )?;
     Ok(db.execute(
         "UPDATE job SET state = 'interrupted', finished_at = ?1 WHERE state IN ('queued', 'running')",
         [now_ms()],

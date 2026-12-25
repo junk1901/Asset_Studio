@@ -261,7 +261,7 @@ PRAGMA user_version = 1;
 
 ## 5. 이후 단계 스키마
 
-### 5.1 2단계 — 노드 캐시
+### 5.1 2단계 — 노드 캐시와 유료 요청
 
 `0002_node_cache.sql`로 구현했다. 캐시 전용 테이블은 두지 않는다. `node_run`에 이미 키, 상태, 결과가 있어서 따로 두면 두 기록이 어긋날 수 있다.
 
@@ -276,6 +276,35 @@ PRAGMA user_version = 2;
 - 결과 파일이 없거나 손상되었으면 캐시가 없는 것으로 보고 다시 만든다.
 - 그래프 노드의 `output_json`은 `{ "kind": "node", "outputs": { "image": { "type": "image", "hash": "…" } } }`다.
 
+`0003_paid_call.sql`은 유료 서비스에 보낸 요청의 기록이다.
+
+```sql
+-- 유료 요청. 사용자가 승인할 때 한 줄을 만들고, 한 줄로 생성 요청을 한 번만 보낸다.
+CREATE TABLE paid_call (
+  id TEXT PRIMARY KEY,
+  node_run_id TEXT NOT NULL UNIQUE REFERENCES node_run(id),
+  service TEXT NOT NULL,
+  request_json TEXT NOT NULL CHECK (json_valid(request_json)),
+  state TEXT NOT NULL CHECK (state IN ('approved','submitting','unknown','running','succeeded','failed')),
+  approved_micros INTEGER NOT NULL CHECK (approved_micros >= 0),  -- 100만분의 1달러
+  spent_micros INTEGER,
+  remote_id TEXT,
+  model TEXT,
+  asset_id TEXT REFERENCES asset(id),
+  approved_at INTEGER NOT NULL,
+  submitted_at INTEGER,
+  ended_at INTEGER
+) STRICT;
+CREATE INDEX paid_call_asset_ix ON paid_call(asset_id) WHERE asset_id IS NOT NULL;
+
+PRAGMA user_version = 3;
+```
+
+- 처음 설계의 `consent`, `provider_task`, `cost_entry`를 하나로 합쳤다. 셋이 늘 한 줄씩 짝지어 생긴다.
+- `node_run_id`가 `UNIQUE`이고, 상태를 바꿀 때 지금 상태를 함께 확인한다. 그래서 승인 한 건으로 요청을 두 번 보낼 수 없다.
+- 보내기 전에 `submitting`을 저장한다. 앱을 다시 켰을 때 이 상태이면 `unknown`으로 바꾼다.
+- 금액은 100만분의 1달러 단위 정수다. 서비스가 실제 금액을 알려 주지 않으면 `spent_micros`를 비워 둔다.
+
 아래는 아직 만들지 않은 2단계 이후 테이블이다.
 
 ```sql
@@ -287,7 +316,7 @@ CREATE TABLE workflow_revision (
 ) STRICT;
 ```
 
-### 5.2 3B단계 — 레퍼런스·지오메트리 맵·턴테이블·공급자
+### 5.2 3B단계 — 레퍼런스·지오메트리 맵·턴테이블
 
 ```sql
 CREATE TABLE reference_set (
@@ -338,25 +367,7 @@ CREATE TABLE quality_score (
   metric_version INTEGER NOT NULL, created_at INTEGER NOT NULL,
   CHECK ((view_id IS NULL) <> (set_id IS NULL))
 ) STRICT;
-CREATE TABLE consent (                       -- 건별 승인 기록
-  id TEXT PRIMARY KEY, node_run_id TEXT NOT NULL UNIQUE REFERENCES node_run(id),
-  provider TEXT NOT NULL, request_hash TEXT NOT NULL, files_json TEXT NOT NULL CHECK (json_valid(files_json)),
-  max_cost_micros INTEGER NOT NULL, currency TEXT NOT NULL, approved_at INTEGER NOT NULL
-) STRICT;
-CREATE TABLE provider_task (
-  id TEXT PRIMARY KEY, consent_id TEXT NOT NULL UNIQUE REFERENCES consent(id),  -- 승인 1건 = 생성 요청 최대 1회
-  provider TEXT NOT NULL, model TEXT NOT NULL, remote_id TEXT,
-  state TEXT NOT NULL CHECK (state IN ('submitting','unknown','running','succeeded','failed','cancelled')),
-  submitted_at INTEGER, expires_at INTEGER, request_json TEXT NOT NULL, response_json TEXT
-) STRICT;
-CREATE TABLE cost_entry (
-  id TEXT PRIMARY KEY, provider_task_id TEXT NOT NULL REFERENCES provider_task(id),
-  kind TEXT NOT NULL CHECK (kind IN ('estimate','actual','refund')),
-  provider_units REAL NOT NULL, amount_micros INTEGER, currency TEXT, recorded_at INTEGER NOT NULL
-) STRICT;
 ```
-
-금액은 100만분의 1 단위 정수로 저장한다. 서비스가 크레딧만 알려 주면 `amount_micros`는 비워 둔다.
 
 ### 5.3 3A·3C단계 — 메시·베이스 메시·재질·골격
 
@@ -417,7 +428,7 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
 
 ### 6.2 작업 복구
 
-앱을 시작할 때 `queued`와 `running` 작업을 `interrupted`로 바꾸고, 열린 시도를 `interrupted`로 닫는다. 앱을 켜자마자 지난 작업이 저절로 돌지 않게 하기 위해서다. 다시 실행하면 성공하지 못한 항목만 처리한다. 결과 등록과 성공 기록은 한 트랜잭션이라 두 번 등록되지 않는다. `provider_task`가 `submitting`이면 `unknown`으로 바꾸고 자동으로 다시 보내지 않는다.
+앱을 시작할 때 `queued`와 `running` 작업을 `interrupted`로 바꾸고, 열린 시도를 `interrupted`로 닫는다. 앱을 켜자마자 지난 작업이 저절로 돌지 않게 하기 위해서다. 다시 실행하면 성공하지 못한 항목만 처리한다. 결과 등록과 성공 기록은 한 트랜잭션이라 두 번 등록되지 않는다. 유료 요청(`paid_call`)이 `submitting`이면 `unknown`으로 바꾸고 자동으로 다시 보내지 않는다.
 
 ### 6.3 미참조 파일 정리
 

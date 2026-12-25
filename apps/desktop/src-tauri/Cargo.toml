@@ -20,6 +20,7 @@ workspace = true
 tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
+studio-adapters.workspace = true
 studio-core.workspace = true
 studio-processing.workspace = true
 studio-storage.workspace = true

@@ -12,13 +12,19 @@ doctest = false
 [lints]
 workspace = true
 
+[features]
+# 시험용 서버. 다른 크레이트의 시험에서도 쓴다.
+mock = []
+
 [dependencies]
 studio-core.workspace = true
 # 직접 쓰지 않는다. zip이 쓸 압축 풀기 구현을 고른다. 없으면 이 크레이트만 따로 빌드할 수 없다.
 flate2 = "1.1.11"
+keyring.workspace = true
 ort.workspace = true
 process-wrap.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 ureq.workspace = true
 zip.workspace = true

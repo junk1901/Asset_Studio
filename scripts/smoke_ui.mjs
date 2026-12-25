@@ -224,6 +224,15 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const saved = JSON.parse(readFileSync(join(temp, "settings.json"), "utf8"));
   check("프로그램과 자원 상한을 확인하고 저장한다", saved.limits.threads === 2 && saved.tools.aseprite.endsWith("fake_tool.exe"));
 
+  // API 키 (REQ-M18-06). 시험에서는 Windows에 저장하지 않고 앱이 켜져 있는 동안만 기억한다.
+  const secret = "smoke-secret-0123456789";
+  await run(`await fill("Retro Diffusion API 키", "짧음"); await press("Retro Diffusion 키 저장"); await see("API 키의 모양이 아닙니다"); await fill("Retro Diffusion API 키", ${JSON.stringify(secret)}); await press("Retro Diffusion 키 저장"); await see("Retro Diffusion: 키를 저장했습니다")`);
+  await shot("services");
+  const holds = (path) => readFileSync(path).includes(secret);
+  const all = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name));
+  check("키가 화면과 파일에 남지 않는다", !(await run(`return document.documentElement.outerHTML.includes(${JSON.stringify(secret)})`)) && !all(temp).filter((p) => !p.includes("webview") && !p.endsWith("library.lock")).some(holds));
+  await run(`await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키")`);
+
   // 배경 제거 (REQ-M18-09). 목록만 보고 닫는다. 승인하지 않았으므로 아무것도 받지 않아야 한다.
   await run(`await press("받을 파일 보기"); await see("BiRefNet lite"); await see("라이선스 MIT"); await see("huggingface.co")`);
   await shot("models");

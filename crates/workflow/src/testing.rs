@@ -25,6 +25,15 @@ impl Env {
         Self { dir, lib, project }
     }
 
+    /// 앱을 껐다 켠 것처럼 라이브러리를 닫고 다시 연다.
+    pub fn reopen(&mut self) {
+        let root = self.lib.root().to_owned();
+        let spare = self.dir.path().join(studio_core::new_id());
+        self.lib = Arc::new(Library::create(&spare).unwrap());
+        self.lib = Arc::new(Library::open(&root).unwrap());
+        self.lib.write(|tx| job::recover(tx)).unwrap();
+    }
+
     pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.dir.path().join(name);
         fs::write(&path, bytes).unwrap();

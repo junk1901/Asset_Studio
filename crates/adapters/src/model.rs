@@ -7,12 +7,12 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use sha2::{Digest, Sha256};
 use studio_core::{AppError, Cancel, ErrorCode, Result};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+
+use crate::http;
 
 #[derive(Debug, Clone)]
 pub struct Remote {
@@ -126,25 +126,15 @@ impl Approved<'_> {
     fn download(&self, part: &Path, cancel: &Cancel) -> Result<()> {
         let file = self.0;
         cancel.check()?;
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::NativeTls)
-            .root_certs(RootCerts::PlatformVerifier)
-            .build();
-        let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            // 시험할 때 쓰는 이 PC의 서버만 예외다.
-            .https_only(!file.url.starts_with("http://127.0.0.1:"))
-            .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_recv_response(Some(Duration::from_secs(60)))
-            .timeout_per_read(Some(Duration::from_secs(60)))
-            .build()
-            .new_agent();
-        let mut body = agent
+        // 내려받는 주소가 저장소로 한 번 더 옮겨 간다.
+        let answer = http::agent(&file.url, 10)
             .get(&file.url)
             .call()
-            .map_err(network)?
-            .into_body()
-            .into_reader();
+            .map_err(network)?;
+        if !answer.status().is_success() {
+            return Err(network(answer.status()));
+        }
+        let mut body = answer.into_body().into_reader();
         let (mut to, mut hash) = (File::create(part)?, Sha256::new());
         let (mut left, mut buffer) = (file.size, vec![0; 1 << 16]);
         loop {
@@ -182,31 +172,11 @@ fn unpack(zip: &Path, member: &str, to: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        net::TcpListener,
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
-    };
+    use crate::mock::Server;
 
-    /// 요청마다 같은 내용을 주고, 받은 요청의 수를 센다.
-    fn server(body: Vec<u8>) -> (String, Arc<AtomicUsize>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/file", listener.local_addr().unwrap());
-        let asked = Arc::new(AtomicUsize::new(0));
-        let count = asked.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                count.fetch_add(1, Ordering::SeqCst);
-                let _ = stream.read(&mut [0; 4096]);
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(&body);
-            }
-        });
-        (url, asked)
+    fn server(body: &[u8]) -> Server {
+        let body = body.to_vec();
+        Server::start(move |_| Some((200, body.clone())))
     }
 
     fn sha(bytes: &[u8]) -> String {
@@ -229,23 +199,19 @@ mod tests {
     fn tc_m18_09_nothing_is_downloaded_before_approval_and_changed_files_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("models");
-        let (url, asked) = server(b"model".to_vec());
-        let file = remote(url.clone(), b"model");
+        let from = server(b"model");
+        let file = remote(from.url.clone(), b"model");
         let none = Cancel::default();
         let mut ok = BTreeSet::new();
         let e = file.approved(&ok).err().unwrap();
         assert_eq!(e.code, ErrorCode::ApprovalNeeded);
-        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        assert_eq!(from.seen().len(), 0);
 
         ok.insert(file.sha256.clone());
         let path = file.approved(&ok).unwrap().fetch(&folder, &none).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"model");
         file.approved(&ok).unwrap().fetch(&folder, &none).unwrap();
-        assert_eq!(
-            asked.load(Ordering::SeqCst),
-            1,
-            "받은 파일은 다시 받지 않는다"
-        );
+        assert_eq!(from.seen().len(), 1, "받은 파일은 다시 받지 않는다");
         verify(&path, &file.sha256).unwrap();
         fs::write(&path, b"modem").unwrap();
         let e = verify(&path, &file.sha256).unwrap_err();
@@ -256,8 +222,8 @@ mod tests {
 
         // 서버가 다른 것을 주면 남기지 않는다. 같은 길이, 짧은 것, 긴 것.
         for other in [&b"MODEL"[..], b"mode", b"model and more"] {
-            let (url, _) = server(other.to_vec());
-            let file = remote(url, b"model");
+            let from = server(other);
+            let file = remote(from.url.clone(), b"model");
             let fresh = dir.path().join(sha(other));
             let e = file
                 .approved(&ok)
@@ -279,10 +245,10 @@ mod tests {
             zip.write_all(text.as_bytes()).unwrap();
         }
         let bytes = zip.finish().unwrap().into_inner();
-        let (url, _) = server(bytes.clone());
+        let from = server(&bytes);
         let file = Remote {
             member: Some("a/lib.dll"),
-            ..remote(url, &bytes)
+            ..remote(from.url.clone(), &bytes)
         };
         let ok = BTreeSet::from([file.sha256.clone()]);
         let approved = file.approved(&ok).unwrap();

@@ -3,12 +3,13 @@ import { useState } from "react";
 import type { Screen } from "./app";
 import type { ModelFile } from "./bindings/ModelFile";
 import type { ResourceLimits } from "./bindings/ResourceLimits";
+import type { ServiceInfo } from "./bindings/ServiceInfo";
 import type { SettingsView } from "./bindings/SettingsView";
 import type { ToolInfo } from "./bindings/ToolInfo";
 import type { ToolKind } from "./bindings/ToolKind";
 import { useAction } from "./data";
 import { ipc } from "./ipc";
-import { fileSize } from "./logic";
+import { fileSize, SERVICE } from "./logic";
 import { Dialog, ErrorBox, TextField } from "./ui";
 
 const TOOL: Record<ToolKind, { name: string; use: string }> = {
@@ -30,6 +31,7 @@ export function SettingsScreen({ notify }: Screen) {
       {data?.tools.map((t) => (
         <Tool key={t.kind} tool={t} />
       ))}
+      <Services notify={notify} />
       {data && <Background files={data.background} notify={notify} />}
       {data && <Limits data={data} notify={notify} />}
     </div>
@@ -71,6 +73,72 @@ function Tool({ tool }: { tool: ToolInfo }) {
         </button>
       </div>
     </section>
+  );
+}
+
+function Services({ notify }: { notify: Screen["notify"] }) {
+  const { data, error } = useQuery({
+    queryKey: ["services"],
+    queryFn: ipc.serviceList,
+  });
+  return (
+    <section className="panel space-y-4">
+      <h2>그림 생성 서비스</h2>
+      <p>
+        키는 Windows 자격 증명 관리자에만 저장합니다. 저장한 키는 화면에 다시
+        보여 주지 않습니다.
+      </p>
+      <ErrorBox error={error} />
+      {data?.map((s) => (
+        <ServiceKey key={s.service} info={s} notify={notify} />
+      ))}
+    </section>
+  );
+}
+
+function ServiceKey(props: { info: ServiceInfo; notify: Screen["notify"] }) {
+  const { service, has_key } = props.info;
+  const [key, setKey] = useState("");
+  const { busy, error, run } = useAction();
+  const name = SERVICE[service];
+  if (has_key)
+    return (
+      <div className="flex items-center gap-3">
+        <p>{name}: 키를 저장했습니다.</p>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => run(() => ipc.serviceKeyRemove(service))}
+        >
+          {name} 키 지우기
+        </button>
+        <ErrorBox error={error} />
+      </div>
+    );
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(async () => {
+          await ipc.serviceKeySave(service, key);
+          setKey("");
+          props.notify(`${name} 키를 저장했습니다`);
+        });
+      }}
+    >
+      <TextField
+        label={`${name} API 키`}
+        type="password"
+        value={key}
+        onChange={setKey}
+      />
+      <ErrorBox error={error} />
+      <button type="submit" className="btn" disabled={busy || !key.trim()}>
+        {name} 키 저장
+      </button>
+    </form>
   );
 }
 

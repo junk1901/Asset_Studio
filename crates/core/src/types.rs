@@ -46,6 +46,17 @@ str_enum!(
         AiGenerated = "ai_generated", Derived = "derived", Unknown = "unknown",
     }
 );
+str_enum!(
+    /// 유료 생성 서비스.
+    Service { RetroDiffusion = "retro_diffusion", PixelLab = "pixellab" }
+);
+str_enum!(
+    /// 유료 요청 하나의 상태. `unknown`이면 사람이 확인하기 전에 다시 보내지 않는다.
+    PaidState {
+        Approved = "approved", Submitting = "submitting", Unknown = "unknown",
+        Running = "running", Succeeded = "succeeded", Failed = "failed",
+    }
+);
 str_enum!(RightsState {
     Unknown = "unknown", ReviewRequired = "review_required",
     Cleared = "cleared", Restricted = "restricted",
