@@ -18,6 +18,7 @@ import {
   parseRows,
   retryLabel,
   rowStatus,
+  sequenceNotes,
   timeAgo,
   withSnap,
 } from "./logic";
@@ -238,6 +239,20 @@ describe("스프라이트 시트", () => {
     });
     expect(gridSize(128, 64, { ...cell, margin: 99 })).toBeNull();
     expect(cellGuess(128, 96)).toEqual({ width: 32, height: 32 });
+  });
+  test("번호가 빠지거나 크기가 다르면 알린다", () => {
+    const rows = (...names: string[]) =>
+      names.map((name) => ({ name, width: 8, height: 8 }));
+    expect(sequenceNotes(rows("walk_01", "walk_02", "walk_03"))).toEqual([]);
+    expect(sequenceNotes(rows("walk_01", "walk_02", "walk_04"))[0]).toContain(
+      ": 3",
+    );
+    expect(sequenceNotes(rows("검1", "방패3"))).toEqual([]);
+    expect(sequenceNotes(rows("검1", "검900"))).toEqual([]);
+    const [a, b] = rows("검", "방패");
+    expect(
+      sequenceNotes([a, { ...b, width: 9 }] as (typeof a)[] as never),
+    ).toHaveLength(1);
   });
   test("줄 이름에서 방향과 프레임 수를 뺄 수 있다", () => {
     expect(parseRows("walk ne 8\n\nidle 4\n공격\n")).toEqual([

@@ -103,7 +103,7 @@ pub fn run_op(
             })?;
             pixel::palette_map(im, palette)?
         }
-        Op::SheetPack(_) | Op::SheetSplit(_) => {
+        Op::SheetPack(_) | Op::SheetSplit(_) | Op::SheetUnfold(_) => {
             return Err(AppError::new(ErrorCode::InvalidInput)
                 .with_detail("시트로 묶거나 나누는 일은 다른 처리와 함께 할 수 없습니다"));
         }

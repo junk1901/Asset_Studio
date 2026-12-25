@@ -1,6 +1,6 @@
 // Rust가 가진 데이터를 화면에 보관하고, 바뀌었을 때 다시 읽는다.
 import { QueryClient, useQuery } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { AppError } from "./bindings/AppError";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { JobEvent } from "./bindings/JobEvent";
@@ -89,4 +89,25 @@ export function useAction() {
     }
   }, []);
   return { busy, error, run };
+}
+
+/** 결과 하나를 만드는 작업을 시작하고, 저장되면 `onSaved`에 새 리비전을 알린다. */
+export function useRevisionJob(onSaved: (revisionId: string) => void) {
+  const [jobId, setJobId] = useState<string | null>(null);
+  const { busy, error, run } = useAction();
+  const item = useItems(jobId).data?.[0];
+  const saved =
+    item?.state === "succeeded" && item.output?.kind === "revision"
+      ? item.output.revision_id
+      : null;
+  useEffect(() => {
+    if (saved) onSaved(saved);
+  }, [saved, onSaved]);
+  const failed = item?.state === "failed";
+  return {
+    working: busy || (jobId !== null && !saved && !failed),
+    error: error ?? (failed ? item.error : null),
+    start: (submit: () => Promise<string>) =>
+      run(async () => setJobId(await submit())),
+  };
 }

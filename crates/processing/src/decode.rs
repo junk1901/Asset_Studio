@@ -5,9 +5,12 @@ use std::{
 };
 
 use image::{
-    DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageError, ImageReader,
-    RgbaImage,
-    codecs::png::{CompressionType, FilterType, PngEncoder},
+    AnimationDecoder, DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageError,
+    ImageReader, RgbaImage,
+    codecs::{
+        gif::GifDecoder,
+        png::{CompressionType, FilterType, PngEncoder},
+    },
 };
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
 use studio_core::{AppError, ErrorCode, Result};
@@ -68,14 +71,18 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
     guard(ErrorCode::DecoderPanic, || decode_inner(bytes, limits))
 }
 
-fn decode_inner(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
-    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+pub(crate) fn budget(limits: &Limits) -> image::Limits {
     let mut budget = image::Limits::default();
     budget.max_image_width = Some(limits.max_side);
     budget.max_image_height = Some(limits.max_side);
     // 16비트 RGBA가 가장 크다. 디코더의 임시 버퍼까지 고려해 두 배를 준다.
     budget.max_alloc = Some(limits.max_pixels.saturating_mul(16));
-    reader.limits(budget);
+    budget
+}
+
+fn decode_inner(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(budget(limits));
     let is_jpeg = reader.format() == Some(image::ImageFormat::Jpeg);
     let mut decoder = reader.into_decoder().map_err(image_error)?;
 
@@ -117,7 +124,7 @@ fn decode_inner(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
     })
 }
 
-fn to_srgb(image: &mut RgbaImage, icc: &[u8]) -> Result<(), String> {
+pub(crate) fn to_srgb(image: &mut RgbaImage, icc: &[u8]) -> Result<(), String> {
     let source = ColorProfile::new_from_slice(icc).map_err(|e| e.to_string())?;
     if source.color_space != DataColorSpace::Rgb {
         return Err(format!("{:?} 프로필", source.color_space));
@@ -166,7 +173,12 @@ fn jpeg_is_complete(bytes: &[u8]) -> bool {
     matches!((last(0xDA), last(0xD9)), (Some(scan), Some(end)) if end > scan)
 }
 
-fn is_animated(bytes: &[u8]) -> bool {
+pub(crate) fn is_animated(bytes: &[u8]) -> bool {
+    if bytes.starts_with(b"GIF8") {
+        // 프레임 수가 머리말에 없어 두 번째 프레임이 있는지 직접 읽어 본다.
+        return GifDecoder::new(Cursor::new(bytes))
+            .is_ok_and(|d| d.into_frames().take(2).filter(Result::is_ok).count() == 2);
+    }
     if bytes.starts_with(b"\x89PNG") {
         // acTL은 반드시 첫 IDAT보다 앞에 온다.
         let mut at = 8;
@@ -184,7 +196,7 @@ fn is_animated(bytes: &[u8]) -> bool {
     bytes.get(8..16) == Some(b"WEBPVP8X") && bytes.get(20).is_some_and(|flags| flags & 2 != 0)
 }
 
-fn image_error(e: ImageError) -> AppError {
+pub(crate) fn image_error(e: ImageError) -> AppError {
     let code = match &e {
         ImageError::Limits(_) => ErrorCode::LimitExceeded,
         ImageError::Unsupported(_) => ErrorCode::FormatUnsupported,

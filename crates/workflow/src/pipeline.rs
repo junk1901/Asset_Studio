@@ -111,7 +111,8 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::CropTrim(_)
             | Op::PaletteMap(_)
             | Op::SheetPack(_)
-            | Op::SheetSplit(_) => size,
+            | Op::SheetSplit(_)
+            | Op::SheetUnfold(_) => size,
         };
         largest = largest.max(image_memory(size));
     }
@@ -150,7 +151,11 @@ pub fn preview(
     for (frame, image) in frames.iter_mut().zip(made) {
         frame.image = image;
     }
-    let (image, meta) = atlas::pack(&frames, &meta.tags, &sheet::regular(&meta))?;
+    let (image, meta) = atlas::pack(
+        &frames,
+        &meta.tags,
+        &sheet::regular(meta.frames.len() as u32, &meta.tags),
+    )?;
     Ok(Preview {
         image,
         sheet: Some(meta),

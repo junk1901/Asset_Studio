@@ -3,4 +3,8 @@ import type { Recipe } from "./Recipe";
 import type { RevisionOrigin } from "./RevisionOrigin";
 import type { RevisionState } from "./RevisionState";
 
-export type Revision = { id: string, asset_id: string, seq: number, parent_id: string | null, origin: RevisionOrigin, state: RevisionState, recipe: Recipe | null, file_name: string, hash: string, format: string, size: number, width: number | null, height: number | null, created_at: number, };
+export type Revision = { id: string, asset_id: string, seq: number, parent_id: string | null, origin: RevisionOrigin, state: RevisionState, recipe: Recipe | null, file_name: string, hash: string, format: string, size: number, width: number | null, height: number | null, 
+/**
+ * 프레임으로 펼칠 수 있는 움직이는 그림인가.
+ */
+animated: boolean, created_at: number, };

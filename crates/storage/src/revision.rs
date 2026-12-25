@@ -8,7 +8,8 @@ use crate::{job::text, project::expect_one};
 
 const SELECT: &str =
     "SELECT r.id, r.asset_id, r.seq, r.parent_id, r.origin, r.state, r.recipe_json, r.created_at,
-       f.rel_path, f.blob_hash, b.format, b.size, m.width, m.height
+       f.rel_path, f.blob_hash, b.format, b.size, m.width, m.height,
+       COALESCE(m.meta_json ->> '$.animated', 0)
      FROM revision r
      JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
      JOIN blob b ON b.hash = f.blob_hash
@@ -40,6 +41,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Revision> {
         size: r.get::<_, i64>(11)? as u64,
         width: r.get(12)?,
         height: r.get(13)?,
+        animated: r.get(14)?,
     })
 }
 

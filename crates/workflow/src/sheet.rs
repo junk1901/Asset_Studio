@@ -2,10 +2,10 @@
 
 use studio_core::{
     AppError, Direction, ErrorCode, JobOutput, MediaKind, Recipe, Result, SheetMeta, SheetPack,
-    SheetSplit, SheetTag, recipe::Op,
+    SheetSplit, SheetTag, SheetUnfold, recipe::Op,
 };
 use studio_processing::{
-    Limits, RgbaImage,
+    Limits, RgbaImage, anim,
     atlas::{self, Frame},
     encode_png,
 };
@@ -208,10 +208,57 @@ pub fn split(
     options: &SheetSplit,
     item: &Item,
 ) -> Result<String> {
-    let parent = lib.read(|c| revision::get(c, revision_id))?;
     let image = pipeline::load_image(lib, revision_id)?;
     let meta = atlas::split(image.dimensions(), options)?;
     let frames = atlas::unpack(&image, &meta)?;
+    let op = Op::SheetSplit(options.clone());
+    attach(
+        lib,
+        project_id,
+        revision_id,
+        op,
+        (&image, &meta, &frames),
+        item,
+    )
+}
+
+/// 펼치는 데 필요한 메모리.
+// ponytail: 프레임 수는 다 읽어야 알 수 있어 상한만큼 잡는다. 한 번에 하나씩 펼치게 된다.
+pub fn unfold_need() -> Amounts {
+    Amounts::memory(Limits::default().max_pixels * 4 * 2)
+}
+
+/// 움직이는 그림의 모든 프레임을 시트로 펼친 새 리비전을 만든다.
+pub fn unfold(lib: &Library, project_id: &str, revision_id: &str, item: &Item) -> Result<String> {
+    let file = lib.read(|c| revision::get(c, revision_id))?;
+    let mut frames = anim::frames(&lib.read_blob(&file.hash)?, &Limits::default())?;
+    let name = stem(&file.file_name);
+    for (i, frame) in frames.iter_mut().enumerate() {
+        frame.name = format!("{name}_{i:03}");
+    }
+    item.cancel.check()?;
+    let (image, meta) = atlas::pack(&frames, &[], &regular(frames.len() as u32, &[]))?;
+    let op = Op::SheetUnfold(SheetUnfold {});
+    attach(
+        lib,
+        project_id,
+        revision_id,
+        op,
+        (&image, &meta, &frames),
+        item,
+    )
+}
+
+/// 시트로 만든 그림을 같은 에셋의 새 리비전으로 저장한다.
+fn attach(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    op: Op,
+    (image, meta, frames): (&RgbaImage, &SheetMeta, &[Frame]),
+    item: &Item,
+) -> Result<String> {
+    let parent = lib.read(|c| revision::get(c, revision_id))?;
     let images: Vec<_> = frames.iter().map(|f| &f.image).collect();
     let preset = lib
         .read(|c| project::get(c, project_id))?
@@ -220,10 +267,10 @@ pub fn split(
         Some(id) => pipeline::check_frames(lib, &images, id)?,
         None => vec![],
     };
-    let recipe = Recipe::single("sheet", Op::SheetSplit(options.clone()), preset);
+    let recipe = Recipe::single("sheet", op, preset);
     let made = Made {
-        image: &image,
-        sheet: Some(&meta),
+        image,
+        sheet: Some(meta),
         file_name: &format!("{}.png", stem(&parent.file_name)),
     };
     save(lib, &made, &findings, item, |tx, saved| {
@@ -242,9 +289,8 @@ pub fn split(
 }
 
 /// 변환한 프레임을 다시 시트로 묶는 방법. 구간의 길이가 모두 같으면 한 줄에 한 구간씩 놓는다.
-pub(crate) fn regular(meta: &SheetMeta) -> SheetPack {
-    let count = meta.frames.len() as u32;
-    let mut lengths = meta.tags.iter().map(|t| t.to - t.from + 1);
+pub(crate) fn regular(count: u32, tags: &[SheetTag]) -> SheetPack {
+    let mut lengths = tags.iter().map(|t| t.to - t.from + 1);
     let first = lengths.next().filter(|n| lengths.all(|m| m == *n));
     let square = (1..).find(|n| n * n >= count).unwrap_or(1);
     SheetPack {
@@ -459,6 +505,36 @@ mod tests {
             1
         );
         assert_eq!(found[0].evidence["frame"], 0);
+    }
+
+    #[test]
+    fn animated_picture_becomes_a_sheet_with_its_own_timing() {
+        let env = Env::new();
+        let bytes = include_bytes!("../../../tests/fixtures/anim/blink.gif");
+        let (_, original) = env.import("깜빡임.gif", bytes, mine());
+        let file = env.lib.read(|c| revision::get(c, &original)).unwrap();
+        assert!(file.animated);
+        let made = unfold(&env.lib, &env.project, &original, &item(&env)).unwrap();
+        let (frames, meta) = load(&env.lib, &made).unwrap();
+        let found: Vec<_> = frames
+            .iter()
+            .map(|f| (f.name.as_str(), f.duration_ms))
+            .collect();
+        assert_eq!(
+            found,
+            [("깜빡임_000", 200), ("깜빡임_001", 100), ("깜빡임_002", 50)]
+        );
+        assert!(meta.unwrap().tags.is_empty());
+        let r = env.lib.read(|c| revision::get(c, &made)).unwrap();
+        assert_eq!(
+            (r.asset_id, r.parent_id, r.animated),
+            (file.asset_id, Some(original), false)
+        );
+
+        // 움직이지 않는 그림은 이유를 알린다.
+        let (_, still) = env.import("정지.png", &Env::picture(3), mine());
+        let e = unfold(&env.lib, &env.project, &still, &item(&env)).unwrap_err();
+        assert!(e.detail.unwrap().contains("프레임이 하나뿐"));
     }
 
     #[test]

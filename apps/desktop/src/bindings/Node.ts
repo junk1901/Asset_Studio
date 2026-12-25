@@ -7,5 +7,6 @@ import type { PixelResize } from "./PixelResize";
 import type { PixelSnap } from "./PixelSnap";
 import type { SheetPack } from "./SheetPack";
 import type { SheetSplit } from "./SheetSplit";
+import type { SheetUnfold } from "./SheetUnfold";
 
-export type Node = { key: string, version: number, inputs: { [key in string]: string }, } & ({ "type": "alpha_clean", "params": AlphaClean } | { "type": "pixel_snap", "params": PixelSnap } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "palette_map", "params": PaletteMap } | { "type": "sheet_pack", "params": SheetPack } | { "type": "sheet_split", "params": SheetSplit });
+export type Node = { key: string, version: number, inputs: { [key in string]: string }, } & ({ "type": "alpha_clean", "params": AlphaClean } | { "type": "pixel_snap", "params": PixelSnap } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "palette_map", "params": PaletteMap } | { "type": "sheet_pack", "params": SheetPack } | { "type": "sheet_split", "params": SheetSplit } | { "type": "sheet_unfold", "params": SheetUnfold });

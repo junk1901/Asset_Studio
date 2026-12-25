@@ -58,6 +58,10 @@ pub enum JobSpec {
         input: PipelineInput,
         options: SheetSplit,
     },
+    SheetUnfold {
+        project_id: String,
+        input: PipelineInput,
+    },
     Graph {
         project_id: String,
         graph: Graph,
@@ -118,13 +122,22 @@ impl JobSpec {
         })
     }
 
+    /// 움직이는 그림을 프레임으로 펼치는 작업.
+    pub fn sheet_unfold(lib: &Library, project_id: &str, revision_id: &str) -> Result<Self> {
+        Ok(Self::SheetUnfold {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+        })
+    }
+
     fn kind(&self) -> JobKind {
         match self {
             Self::Import { .. } => JobKind::Import,
             Self::Pipeline { .. }
             | Self::Graph { .. }
             | Self::SheetPack { .. }
-            | Self::SheetSplit { .. } => JobKind::Pipeline,
+            | Self::SheetSplit { .. }
+            | Self::SheetUnfold { .. } => JobKind::Pipeline,
             Self::Export { .. } => JobKind::Export,
         }
     }
@@ -135,7 +148,8 @@ impl JobSpec {
             Self::Pipeline { project_id, .. }
             | Self::Graph { project_id, .. }
             | Self::SheetPack { project_id, .. }
-            | Self::SheetSplit { project_id, .. } => project_id,
+            | Self::SheetSplit { project_id, .. }
+            | Self::SheetUnfold { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         }
     }
@@ -152,7 +166,9 @@ impl JobSpec {
             Self::Pipeline { inputs, .. } => inputs.iter().map(|i| i.label.clone()).collect(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
             Self::SheetPack { name, .. } => vec![name.clone()],
-            Self::SheetSplit { input, .. } => vec![input.label.clone()],
+            Self::SheetSplit { input, .. } | Self::SheetUnfold { input, .. } => {
+                vec![input.label.clone()]
+            }
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
         }
     }
@@ -168,6 +184,7 @@ impl JobSpec {
                 }),
             Self::SheetPack { inputs, .. } => sheet::need(lib, inputs),
             Self::SheetSplit { input, .. } => sheet::need(lib, std::slice::from_ref(input)),
+            Self::SheetUnfold { .. } => sheet::unfold_need(),
             // 파일을 하나씩 쓰고, 작업에 항목이 하나뿐이라 혼자 실행한다.
             Self::Export { .. } | Self::Graph { .. } => Amounts::memory(0),
         }
@@ -198,6 +215,9 @@ impl JobSpec {
                 input,
                 options,
             } => sheet::split(lib, project_id, &input.revision_id, options, item).map(drop),
+            Self::SheetUnfold { project_id, input } => {
+                sheet::unfold(lib, project_id, &input.revision_id, item).map(drop)
+            }
             Self::Graph { .. } => Err(AppError::new(ErrorCode::Internal)
                 .with_detail("그래프는 항목으로 나눠 실행하지 않습니다")),
         }
