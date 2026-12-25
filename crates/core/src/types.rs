@@ -91,6 +91,10 @@ str_enum!(
     /// `binary`는 투명·불투명 두 단계로, `keep`은 임계값 이상의 투명도를 그대로 둔다.
     AlphaMode { Binary = "binary", Keep = "keep" }
 );
+str_enum!(
+    /// 상업용은 모든 입력의 권리가 확인되어야 내보낼 수 있다.
+    ExportUsage { Commercial = "commercial", NonCommercial = "non_commercial" }
+);
 str_enum!(VerticalAlign { Center = "center", Bottom = "bottom" });
 
 #[cfg(test)]

@@ -116,10 +116,19 @@ pub fn rename(db: &Connection, id: &str, name: &str) -> Result<()> {
     )
 }
 
-pub fn name(db: &Connection, id: &str) -> Result<String> {
-    Ok(
-        db.query_row("SELECT display_name FROM asset WHERE id = ?1", [id], |r| {
-            r.get(0)
-        })?,
-    )
+/// 표시 이름과 분류.
+pub fn label(db: &Connection, id: &str) -> Result<(String, Category)> {
+    Ok(db.query_row(
+        "SELECT display_name, category FROM asset WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, crate::job::text(r, 1)?)),
+    )?)
+}
+
+pub fn in_project(db: &Connection, id: &str, project_id: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM project_asset WHERE asset_id = ?1 AND project_id = ?2)",
+        [id, project_id],
+        |r| r.get(0),
+    )?)
 }

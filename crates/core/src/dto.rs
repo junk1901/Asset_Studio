@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    AppError, Category, Decision, ImportOutcome, JobKind, JobState, NodeState, Recipe,
-    RevisionOrigin, RevisionState, Severity, SourceOrigin, StylePreset, SupportGrade,
+    AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, NodeState, Recipe,
+    RevisionOrigin, RevisionState, Rights, Severity, SourceOrigin, StylePreset, SupportGrade,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -173,4 +173,45 @@ pub struct DecisionRequest {
     pub decision: Decision,
     pub note: String,
     pub waived_rules: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ExportItemRequest {
+    pub revision_id: String,
+    /// 내보낼 폴더 기준 경로. 비우면 분류와 에셋 이름으로 정한다.
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ExportRequest {
+    pub project_id: String,
+    pub target_dir: String,
+    pub usage: ExportUsage,
+    /// 비우면 프로젝트의 승인된 이미지를 모두 내보낸다.
+    pub items: Vec<ExportItemRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExportPlanItem {
+    pub revision_id: String,
+    pub asset_id: String,
+    pub path: String,
+    pub rights: Rights,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExportPlan {
+    /// 사용자가 확인한 내용의 해시. 실행할 때 달라졌으면 다시 확인받는다.
+    pub plan_hash: String,
+    pub items: Vec<ExportPlanItem>,
+    /// 이미 있어서 바뀌는 파일.
+    pub conflicts: Vec<String>,
+    /// 권리 문제로 이 용도로는 내보낼 수 없다.
+    pub blocked: bool,
 }

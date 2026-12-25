@@ -5,6 +5,7 @@ pub mod dto;
 pub mod error;
 pub mod license;
 pub mod palette;
+pub mod path;
 pub mod preset;
 pub mod recipe;
 pub mod types;

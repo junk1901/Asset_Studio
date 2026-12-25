@@ -189,3 +189,33 @@ pub fn record_decision(
         &revision.id,
     )
 }
+
+/// 프로젝트에서 승인된 이미지 리비전. 에셋을 등록한 순서다.
+pub fn approved_images(db: &Connection, project_id: &str) -> Result<Vec<String>> {
+    let mut q = db.prepare(
+        "SELECT r.id FROM revision r
+         JOIN project_asset p ON p.asset_id = r.asset_id AND p.project_id = ?1
+         JOIN asset a ON a.id = r.asset_id AND a.deleted_at IS NULL
+         JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
+         JOIN media_meta m ON m.blob_hash = f.blob_hash AND m.kind = 'image'
+         WHERE r.state = 'approved' ORDER BY a.id",
+    )?;
+    Ok(q.query_map([project_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// 마지막 승인 때 예외로 처리한 규칙.
+pub fn waived_rules(db: &Connection, revision_id: &str) -> Result<Vec<String>> {
+    let json: Option<String> = db
+        .query_row(
+            "SELECT waived_rules_json FROM approval WHERE revision_id = ?1 AND decision = 'approved'
+             ORDER BY id DESC LIMIT 1",
+            [revision_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(json
+        .map(|j| serde_json::from_str(&j))
+        .transpose()?
+        .unwrap_or_default())
+}

@@ -59,7 +59,7 @@ pub fn rights_in(db: &Connection, revision_id: &str) -> Result<Rights> {
         licenses.extend(license::for_asset(db, &asset_id)?);
         if state != RightsState::Cleared {
             problems.push(RightsProblem {
-                asset_name: asset::name(db, &asset_id)?,
+                asset_name: asset::label(db, &asset_id)?.0,
                 asset_id,
                 state,
                 missing,
