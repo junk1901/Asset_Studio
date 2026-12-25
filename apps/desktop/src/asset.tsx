@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import type { Route, Screen } from "./app";
+import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { Decision } from "./bindings/Decision";
 import type { Finding } from "./bindings/Finding";
@@ -162,8 +163,12 @@ function Detail(
     : right?.recipe?.preset_revision_id;
   const spec = presets?.find((p) => p.id === madeWith)?.spec;
   const findings = useQuery({
-    queryKey: ["findings", right?.id],
-    queryFn: () => ipc.revisionFindings(right?.id ?? ""),
+    // 모델은 저장해 둔 결과 대신 지금 프로젝트의 규격으로 새로 검사한다.
+    queryKey: ["findings", right?.id, right?.model && project],
+    queryFn: () =>
+      right?.model
+        ? ipc.modelCheck(right.id, project.id)
+        : ipc.revisionFindings(right?.id ?? ""),
     enabled: right !== undefined,
   });
   const rights = useQuery({
@@ -254,10 +259,12 @@ function Detail(
         )}
       </div>
       <div className="space-y-4">
-        {(image || found.length > 0) && (
+        {(image || right.model || found.length > 0) && (
           <Findings
             findings={found}
-            original={!preview && right.origin === "original"}
+            busy={right.model !== null && findings.isPending}
+            error={findings.error}
+            original={image && !preview && right.origin === "original"}
             onSpot={setSpot}
           />
         )}
@@ -344,15 +351,18 @@ function Detail(
             고치기
           </button>
         </section>
-        {(image || (sound && right.format === "ogg")) && !preview && (
-          <Decide
-            key={`${right.id}${right.state}`}
-            project={project}
-            revision={right}
-            findings={findings.data ?? []}
-            onDecided={props.onDecided}
-          />
-        )}
+        {(image ||
+          (sound && right.format === "ogg") ||
+          (right.model && findings.data)) &&
+          !preview && (
+            <Decide
+              key={`${right.id}${right.state}`}
+              project={project}
+              revision={right}
+              findings={findings.data ?? []}
+              onDecided={props.onDecided}
+            />
+          )}
         {sound && (
           <OggPanel
             key={`ogg${original.id}`}
@@ -507,19 +517,26 @@ function Strip(props: {
   );
 }
 
+const SEVERITY = { error: "오류", warn: "주의", info: "참고" };
+
 function Findings(props: {
   findings: Finding[];
+  busy: boolean;
+  error: AppError | null;
   original: boolean;
   onSpot: (spot: Spot) => void;
 }) {
   return (
     <section className="panel space-y-2">
       <h2>검사</h2>
-      {props.findings.length === 0 && (
+      <ErrorBox error={props.error} />
+      {props.findings.length === 0 && !props.error && (
         <p>
-          {props.original
-            ? "원본은 승인할 때 프로젝트 규격으로 검사합니다."
-            : "문제가 없습니다."}
+          {props.busy
+            ? "검사하고 있습니다."
+            : props.original
+              ? "원본은 승인할 때 프로젝트 규격으로 검사합니다."
+              : "문제가 없습니다."}
         </p>
       )}
       <ul className="space-y-2">
@@ -529,7 +546,7 @@ function Findings(props: {
           return (
             <li key={f.rule_id}>
               <span className={f.severity === "error" ? "text-bad" : ""}>
-                {f.severity === "error" ? "오류" : "주의"}: {f.message}
+                {SEVERITY[f.severity]}: {f.message}
               </span>
               {first && (
                 <button

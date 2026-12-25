@@ -23,6 +23,7 @@ const START: StylePreset = {
   directions: ["S", "SE", "E", "NE", "N", "NW", "W", "SW"],
   anchor: { kind: "ground_center", x: 64, y: 116 },
   animation: { fps: 12, name_pattern: "{asset}_{action}_{dir}_{frame:02}" },
+  max_triangles: null,
 };
 const ANCHOR: Record<AnchorKind, string> = {
   ground_center: "발밑 가운데",
@@ -43,7 +44,10 @@ export const ALPHA = {
 export function presetText(p: StylePreset): string {
   const { canvas: c, anchor: a } = p;
   const palette = p.palette_revision_id ? "팔레트 사용" : "팔레트 없음";
-  return `${c.width} × ${c.height}, 도트 ${p.pixel_size}px, ${palette}, 기준점 (${a.x}, ${a.y})`;
+  const limit = p.max_triangles
+    ? `, 3D 삼각형 ${p.max_triangles.toLocaleString()}개까지`
+    : "";
+  return `${c.width} × ${c.height}, 도트 ${p.pixel_size}px, ${palette}, 기준점 (${a.x}, ${a.y})${limit}`;
 }
 
 export const useProjectPreset = (project: Project) =>
@@ -183,6 +187,18 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
                 }),
               )}
             </div>
+            <TextField
+              label="3D 삼각형 상한"
+              type="number"
+              value={String(spec.max_triangles ?? 0)}
+              onChange={(s) =>
+                setSpec({
+                  ...spec,
+                  max_triangles: Math.max(0, Math.trunc(Number(s))) || null,
+                })
+              }
+              hint="모델 하나의 삼각형 수입니다. 0이면 검사하지 않습니다."
+            />
           </>
         )}
         <ErrorBox error={error ?? presets.error ?? palettes.error} />

@@ -6,6 +6,9 @@ use studio_core::{AppError, Clip, ErrorCode, ModelInfo, Result};
 
 use crate::{guard, links};
 
+mod check;
+pub use check::validate;
+
 /// 이보다 큰 파일은 읽지 않고 보관만 한다.
 pub const MAX_BYTES: u64 = 512 << 20;
 
@@ -33,20 +36,33 @@ pub fn readable(format: &str) -> bool {
 
 /// `read`는 파일에 적힌 이름으로 함께 쓰는 파일을 준다.
 pub fn probe(format: &str, bytes: &[u8], read: Read<'_>) -> Result<ModelInfo> {
+    Ok(open(format, bytes, read, false)?.info)
+}
+
+/// 파일에서 읽은 모델. `shapes`는 검사할 때만 채운다.
+struct Model {
+    info: ModelInfo,
+    span: Span,
+    shapes: Vec<check::Shape>,
+}
+
+fn open(format: &str, bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(AppError::new(ErrorCode::LimitExceeded)
             .with_detail(format!("3D 파일은 {}MB까지 읽습니다", MAX_BYTES >> 20)));
     }
-    let info = guard(ErrorCode::DecoderPanic, || match format {
-        "glb" | "gltf" => gltf_info(bytes, read),
-        _ => ufbx_info(format, bytes, read),
+    let mut model = guard(ErrorCode::DecoderPanic, || match format {
+        "glb" | "gltf" => open_gltf(bytes, read, shapes),
+        _ => open_ufbx(format, bytes, read, shapes),
     })?;
+    let info = &mut model.info;
+    info.size = model.span.size();
     if info.meshes == 0 && info.bones == 0 && info.clips.is_empty() {
         return Err(
             AppError::new(ErrorCode::FormatUnsupported).with_detail("모델이 들어 있지 않습니다")
         );
     }
-    Ok(info)
+    Ok(model)
 }
 
 /// FBX가 가리키는 그림의 이름. 파일 안에 든 그림은 뺀다.
@@ -72,7 +88,8 @@ fn count(n: usize) -> u32 {
     n.try_into().unwrap_or(u32::MAX)
 }
 
-/// 점들을 모두 담는 상자의 크기.
+/// 점들을 모두 담는 상자.
+#[derive(Clone, Default)]
 struct Span(Option<([f32; 3], [f32; 3])>);
 
 impl Span {
@@ -87,7 +104,7 @@ impl Span {
         }
     }
 
-    fn size(self) -> Option<[f32; 3]> {
+    fn size(&self) -> Option<[f32; 3]> {
         self.0.map(|(lo, hi)| [0, 1, 2].map(|i| hi[i] - lo[i]))
     }
 }
@@ -104,7 +121,7 @@ fn limited<'a>() -> ufbx::LoadOpts<'a> {
     }
 }
 
-fn ufbx_info(format: &str, bytes: &[u8], read: Read<'_>) -> Result<ModelInfo> {
+fn open_ufbx(format: &str, bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
     let obj = format == "obj";
     let names = if obj {
         links::links("obj", bytes)
@@ -140,7 +157,7 @@ fn ufbx_info(format: &str, bytes: &[u8], read: Read<'_>) -> Result<ModelInfo> {
         name: a.element.name.to_string(),
         duration_ms: ((a.time_end - a.time_begin) * 1000.0).round() as u32,
     };
-    Ok(ModelInfo {
+    let info = ModelInfo {
         meshes: count(scene.meshes.len()),
         vertices: sum(|m| m.num_vertices),
         faces: sum(|m| m.num_faces),
@@ -153,12 +170,21 @@ fn ufbx_info(format: &str, bytes: &[u8], read: Read<'_>) -> Result<ModelInfo> {
         textures: count(scene.texture_files.len()),
         bones: count(scene.bones.len()),
         clips: scene.anim_stacks.iter().map(|a| clip(a)).collect(),
-        size: ufbx_size(&scene),
+        size: None,
         in_meters: !obj,
+    };
+    Ok(Model {
+        info,
+        span: ufbx_span(&scene).unwrap_or_default(),
+        shapes: if shapes {
+            check::ufbx_shapes(&scene)
+        } else {
+            vec![]
+        },
     })
 }
 
-fn ufbx_size(scene: &ufbx::Scene) -> Option<[f32; 3]> {
+fn ufbx_span(scene: &ufbx::Scene) -> Option<Span> {
     let placed = || {
         scene
             .nodes
@@ -168,7 +194,7 @@ fn ufbx_size(scene: &ufbx::Scene) -> Option<[f32; 3]> {
     if placed().map(|(_, m)| m.num_vertices).sum::<usize>() > MAX_MOVED {
         return None;
     }
-    let mut span = Span(None);
+    let mut span = Span::default();
     for (node, mesh) in placed() {
         for v in mesh.skinned_position.values.iter() {
             let v = match mesh.skinned_is_local {
@@ -178,10 +204,10 @@ fn ufbx_size(scene: &ufbx::Scene) -> Option<[f32; 3]> {
             span.add([v.x as f32, v.y as f32, v.z as f32]);
         }
     }
-    span.size()
+    Some(span)
 }
 
-fn gltf_info(bytes: &[u8], read: Read<'_>) -> Result<ModelInfo> {
+fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
     let bad = |e: gltf::Error| match e {
         gltf::Error::Binary(gltf::binary::Error::Version(_)) => {
             AppError::new(ErrorCode::FormatUnsupported).with_detail(e)
@@ -258,8 +284,20 @@ fn gltf_info(bytes: &[u8], read: Read<'_>) -> Result<ModelInfo> {
             },
         })
         .collect();
-    info.size = buffers.and_then(|b| gltf_size(&doc, &b));
-    Ok(info)
+    let shapes = match &buffers {
+        _ if !shapes => vec![],
+        Some(buffers) => check::gltf_shapes(&doc, buffers)?,
+        None => {
+            return Err(AppError::new(ErrorCode::SidecarMissing)
+                .with_detail("모양이 든 파일(.bin)이 없습니다"));
+        }
+    };
+    let span = buffers.and_then(|b| gltf_span(&doc, &b));
+    Ok(Model {
+        info,
+        span: span.unwrap_or_default(),
+        shapes,
+    })
 }
 
 /// 세로로 읽는 4x4 행렬. glTF와 같다.
@@ -281,7 +319,7 @@ fn moved(m: &Matrix, p: [f32; 3]) -> [f32; 3] {
 }
 
 /// 처음 자세에서 모든 정점을 담는 상자. 정점을 읽지 못하는 메시가 있으면 없다.
-fn gltf_size(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Option<[f32; 3]> {
+fn gltf_span(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Option<Span> {
     // 노드가 서로를 자식으로 둔 잘못된 파일도 있으므로 한 번 지난 노드는 다시 보지 않는다.
     let mut world: Vec<Option<Matrix>> = vec![None; doc.nodes().len()];
     let scene = doc.default_scene().or_else(|| doc.scenes().next())?;
@@ -299,7 +337,7 @@ fn gltf_size(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Option<[f32; 3]> {
     }
 
     let data = |b: gltf::Buffer<'_>| buffers.get(b.index()).map(Vec::as_slice);
-    let (mut span, mut budget) = (Span(None), MAX_MOVED);
+    let (mut span, mut budget) = (Span::default(), MAX_MOVED);
     for (mesh, skin, here) in placed {
         // 뼈로 움직이는 메시는 노드의 자리를 무시하고 뼈만 따른다.
         let pose: Option<Vec<Matrix>> = skin.map(|skin| {
@@ -332,7 +370,7 @@ fn gltf_size(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Option<[f32; 3]> {
             }
         }
     }
-    span.size()
+    Some(span)
 }
 
 /// 뼈의 움직임을 가중치대로 섞는다.
@@ -351,7 +389,7 @@ fn bent(pose: &[Matrix], p: [f32; 3], joints: [u16; 4], weights: [f32; 4]) -> [f
 #[cfg(test)]
 mod tests {
     use super::*;
-    use studio_core::{Clip, ErrorCode};
+    use studio_core::{Category, Clip, ErrorCode};
 
     fn file(name: &str) -> Vec<u8> {
         std::fs::read(format!("../../tests/fixtures/model/{name}")).unwrap()
@@ -560,11 +598,12 @@ mod tests {
                 for value in [0, 0x7F, 0xFF] {
                     let mut bytes = whole.clone();
                     bytes[i] = value;
-                    if let Err(e) = probe(format, &bytes, &beside) {
+                    let found = validate(format, &bytes, &beside, Category::Character, Some(9));
+                    if let Err(e) = found {
                         assert_ne!(e.code, ErrorCode::Internal, "{name} {i}");
                     }
                 }
-                let _ = probe(format, &whole[..i], &beside);
+                let _ = validate(format, &whole[..i], &beside, Category::Prop, None);
             }
         }
     }

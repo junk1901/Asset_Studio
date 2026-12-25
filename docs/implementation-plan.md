@@ -1,6 +1,6 @@
 # 구현 계획
 
-- 기준일: 2026-12-25 · 상태: **1단계 완료(2026-12-25). 2단계는 코드를 마쳤고, 유료 생성 서비스는 사용자가 키를 넣으면 실물로 확인한다. 3A단계는 T3A-01을 구현했다.**
+- 기준일: 2026-12-25 · 상태: **1단계 완료(2026-12-25). 2단계는 코드를 마쳤고, 유료 생성 서비스는 사용자가 키를 넣으면 실물로 확인한다. 3A단계는 T3A-01과 T3A-02를 구현했다.**
 - 요구사항 140개, 작업 78개(보류한 API 연동 포함). 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
 
 ## 1. 순서를 정한 기준
@@ -104,7 +104,7 @@ npm run typecheck && npm run lint && npm test && npm run build
 
 ### 3A단계 — 3D→2D
 
-T3A-01을 구현했고 결과는 [phase3.md](verification/phase3.md)에 있다. Blender로 잰 값과 비교하는 일은 T3A-03에서 한다.
+T3A-01과 T3A-02를 구현했고 결과는 [phase3.md](verification/phase3.md)에 있다. Blender로 잰 값과 비교하는 일은 T3A-03에서 한다.
 
 | 작업 | 내용 | 선행 | 산출물 | 규모 | 요구사항 |
 |---|---|---|---|---|---|

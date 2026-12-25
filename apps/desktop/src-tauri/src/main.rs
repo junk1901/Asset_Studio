@@ -118,6 +118,7 @@ fn main() {
             commands::sound_ogg,
             commands::svg_raster,
             commands::revision_findings,
+            commands::model_check,
             commands::revision_compare,
             commands::revision_decide,
             commands::job_list,

@@ -6,7 +6,7 @@ use studio_core::{
 };
 use studio_storage::{Library, project, revision};
 
-use crate::pipeline;
+use crate::{model, pipeline};
 
 pub fn decide(lib: &Library, request: &DecisionRequest) -> Result<Revision> {
     use RevisionState::{Approved, Draft, InReview, Rejected, Superseded};
@@ -46,6 +46,10 @@ fn check_before_approval(
     request: &DecisionRequest,
 ) -> Result<Vec<String>> {
     lib.read_blob(&target.hash)?;
+    if target.model.is_some() {
+        let findings = model::check(lib, &target.id, &request.project_id)?;
+        lib.write(|tx| revision::set_findings(tx, &target.id, &findings))?;
+    }
     // 변환 결과는 만들 때 검사했다. 원본은 지금 이 프로젝트의 규격으로 검사한다.
     if target.origin == RevisionOrigin::Original && target.width.is_some() {
         let preset = lib
@@ -84,8 +88,13 @@ fn check_before_approval(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Env;
-    use studio_core::{Recipe, SourceOrigin};
+    use crate::{Item, import::import_file, testing::Env};
+    use std::fs;
+    use studio_core::{
+        Category, ExportItemRequest, ExportRequest, ExportUsage, ImportOptions, Recipe,
+        SourceOrigin, StylePreset,
+    };
+    use studio_storage::preset;
 
     fn request(env: &Env, id: &str, decision: Decision) -> DecisionRequest {
         DecisionRequest {
@@ -157,6 +166,95 @@ mod tests {
             waived, r#"["palette.outside","size.canvas"]"#,
             "실제로 어긴 규칙만 남긴다"
         );
+    }
+
+    #[test]
+    fn tc_m20_06_models_that_break_the_rules_cannot_be_exported() {
+        let env = Env::new();
+        let robot = |name: &str| fs::read(format!("../../tests/fixtures/model/{name}")).unwrap();
+        let source = || Env::source(SourceOrigin::SelfMade);
+        let (_, id) = env.import("robot.glb", &robot("robot.glb"), source());
+        let approve = |id: &str, waived: &[&str]| {
+            let mut r = request(&env, id, Decision::Approved);
+            r.waived_rules = waived.iter().map(|w| (*w).to_owned()).collect();
+            r.note = "시험".into();
+            decide(&env.lib, &r)
+        };
+        let found = || env.lib.read(|c| revision::findings(c, &id)).unwrap();
+
+        // 규격을 정하지 않아도 모양은 검사한다.
+        assert_eq!(model::check(&env.lib, &id, &env.project).unwrap(), []);
+        let preset = StylePreset {
+            max_triangles: Some(20),
+            ..Default::default()
+        };
+        env.lib
+            .write(|tx| {
+                let p = preset::save(tx, "작은 모델", &preset)?;
+                project::set_preset(tx, &env.project, Some(&p.id))
+            })
+            .unwrap();
+        let e = approve(&id, &[]).unwrap_err();
+        assert_eq!(
+            (e.code, e.detail.as_deref()),
+            (ErrorCode::ApprovalBlocked, Some("mesh.poly_limit"))
+        );
+        assert_eq!(found()[0].rule_id, "mesh.poly_limit");
+        let export = ExportRequest {
+            project_id: env.project.clone(),
+            target_dir: env.dir.path().to_string_lossy().into(),
+            usage: ExportUsage::NonCommercial,
+            items: vec![ExportItemRequest {
+                revision_id: id.clone(),
+                path: None,
+            }],
+        };
+        let e = crate::export::plan(&env.lib, &export).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotApproved);
+        let done = approve(&id, &["mesh.poly_limit"]).unwrap();
+        assert_eq!(done.state, RevisionState::Approved);
+
+        // 함께 쓰는 파일이 없어 검사하지 못하면 통과가 아니다.
+        let (_, alone) = env.import("robot.gltf", &robot("robot.gltf"), source());
+        let found = model::check(&env.lib, &alone, &env.project).unwrap();
+        assert_eq!(found[0].rule_id, "check.failed");
+        let e = approve(&alone, &["mesh.poly_limit"]).unwrap_err();
+        assert_eq!(e.detail.as_deref(), Some("check.failed"));
+    }
+
+    #[test]
+    fn a_model_is_checked_with_the_files_kept_beside_it() {
+        let env = Env::new();
+        let robot = |name: &str| fs::read(format!("../../tests/fixtures/model/{name}")).unwrap();
+        fs::create_dir(env.dir.path().join("그림")).unwrap();
+        let text = String::from_utf8(robot("robot.gltf")).unwrap();
+        let text = text.replace("robot.bin", "%EA%B7%B8%EB%A6%BC/robot.bin");
+        env.file("그림/robot.bin", &robot("robot.bin"));
+        env.file("robot.png", &robot("robot.png"));
+        env.file("robot.gltf", text.as_bytes());
+        let unit = crate::bundle::scan(vec![env.dir.path().join("robot.gltf")]).remove(0);
+        assert_eq!(unit.with.len(), 0, "파일 하나만 고르면 옆의 파일은 모른다");
+        let zip = env.file(
+            "로봇.zip",
+            &crate::bundle::tests::zip(&[
+                ("가/robot.gltf", text.as_bytes()),
+                ("가/그림/robot.bin", &robot("robot.bin")),
+                ("가/robot.png", &robot("robot.png")),
+            ]),
+        );
+        let options = ImportOptions {
+            project_id: env.project.clone(),
+            category: Category::Character,
+            source: Env::source(SourceOrigin::SelfMade),
+            keep_unreadable: true,
+        };
+        let unit = crate::bundle::scan(vec![zip]).remove(0);
+        let done = import_file(&env.lib, &unit, &options, None, &Item::default()).unwrap();
+        let asset = done.asset_id.unwrap();
+        let id = env.lib.read(|c| revision::list(c, &asset)).unwrap()[0]
+            .id
+            .clone();
+        assert_eq!(model::check(&env.lib, &id, &env.project).unwrap(), []);
     }
 
     #[test]

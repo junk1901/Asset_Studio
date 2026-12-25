@@ -167,6 +167,8 @@ export const ipc = {
 
   revisionFindings: (revisionId: string) =>
     call<Finding[]>("revision_findings", { revisionId }),
+  modelCheck: (revisionId: string, projectId: string) =>
+    call<Finding[]>("model_check", { revisionId, projectId }),
   revisionCompare: (a: string, b: string) =>
     call<Comparison>("revision_compare", { a, b }),
   revisionDecide: (request: DecisionRequest) =>

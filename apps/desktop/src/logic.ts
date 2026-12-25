@@ -198,8 +198,9 @@ export function audioText(a: AudioInfo): string {
 
 export function rowStatus(r: AssetRow): string {
   if (isPalette(r.format)) return "팔레트";
-  if (isModel(r.format)) return "3D 모델";
-  if (!isImage(r) && !isSoundRow(r)) return "보관만";
+  const model = isModel(r.format);
+  if (model && r.state === "draft") return "3D 모델";
+  if (!model && !isImage(r) && !isSoundRow(r)) return "보관만";
   if (r.state !== "approved" || r.rights === "cleared") return STATE[r.state];
   const rights = r.rights === "restricted" ? "사용 제한" : "권리 확인 필요";
   return `${STATE.approved}, ${rights}`;

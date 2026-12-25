@@ -20,6 +20,9 @@ pub struct StylePreset {
     pub directions: Vec<Direction>,
     pub anchor: Anchor,
     pub animation: Animation,
+    /// 3D 모델 하나의 삼각형 상한. 없으면 검사하지 않는다.
+    #[serde(default)]
+    pub max_triangles: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -119,6 +122,7 @@ impl Default for StylePreset {
                 fps: 12,
                 name_pattern: "{asset}_{action}_{dir}_{frame:02}".into(),
             },
+            max_triangles: None,
         }
     }
 }
@@ -151,6 +155,11 @@ impl StylePreset {
             p > 0 && w.is_multiple_of(p) && h.is_multiple_of(p),
             "pixel_size",
             "캔버스 크기를 나누어떨어지게 해야 합니다",
+        )?;
+        check(
+            self.max_triangles != Some(0),
+            "max_triangles",
+            "1 이상이어야 합니다",
         )?;
         let c = &self.camera;
         check(

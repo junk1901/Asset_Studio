@@ -331,15 +331,20 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
 
   // 3D 모델 (REQ-M07-01)
   pick(...["robot.gltf", "robot.bin", "robot.png"].map((f) => join(process.cwd(), "tests/fixtures/model", f)));
-  await run(`await press("가져오기"); await press("파일 고르기"); await see("robot.gltf 외 2개"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await see("3D 모델"); await openTile("robot"); await heading("robot"); await see("가로 1m, 높이 1.7m, 깊이 1m"); await see("walk 1.2초")`);
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("robot.gltf 외 2개"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await see("3D 모델"); await openTile("robot"); await heading("robot"); await see("가로 1m, 높이 1.7m, 깊이 1m"); await see("walk 1.2초"); await see("문제가 없습니다.")`);
   await shot("model");
   check("3D 모델의 크기와 애니메이션을 보여 준다", true);
 
   // 규격
-  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64")`);
+  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64"); await fill("3D 삼각형 상한", "20")`);
   await shot("preset-dialog");
   await run(`await press("이 규격 쓰기"); await see("작은 캐릭터: 64 × 64")`);
   check("새 규격을 만들어 쓴다", true);
+
+  // 규격을 어긴 3D 모델은 예외 사유가 있어야 승인된다. (REQ-M07-02, REQ-M20-06)
+  await run(`await press("라이브러리"); await openTile("robot"); await heading("robot"); await see("오류: 삼각형이 24개로 상한 20개보다 많습니다"); await see("오류를 고치거나 예외로 허용해야 승인할 수 있습니다.")`);
+  await shot("model-check");
+  check("규격을 어긴 모델은 승인할 수 없다", await run(`return !button("승인")`));
 
   // 규격에 맞지 않는 원본은 예외 사유가 있어야 승인된다.
   await run(`await press("라이브러리"); await openTile("예제 0"); await heading("예제 0"); await press("승인"); await see("예외로 허용")`);
