@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use studio_core::{
     AppError, AssetDetail, AssetFilter, AssetPage, AssetRow, Category, ErrorCode, MediaKind,
-    Result, RevisionState, RightsState, SourceInfo, new_id, now_ms,
+    Result, RevisionState, RightsState, SourceInfo, SourceOrigin, new_id, now_ms,
 };
 
 use crate::{job::text, license, revision};
@@ -63,7 +63,52 @@ pub fn find_original(db: &Connection, project_id: &str, hash: &str) -> Result<Op
 
 /// 에셋, 출처, 첫 리비전을 함께 만들고 에셋 ID를 돌려준다. 권리 상태는 출처로 정한다.
 pub fn insert_original(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
-    let (asset_id, revision_id, now) = (new_id(), new_id(), now_ms());
+    let (asset_id, revision_id) = (insert(db, n)?, new_id());
+    db.execute(
+        "INSERT INTO revision(id, asset_id, seq, origin, created_at) VALUES (?1, ?2, 1, 'original', ?3)",
+        params![revision_id, asset_id, now_ms()],
+    )?;
+    db.execute(
+        "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, 'primary', ?2, ?3)",
+        params![revision_id, n.file_name, n.hash],
+    )?;
+    license::refresh(db, &asset_id)?;
+    Ok(asset_id)
+}
+
+/// 다른 에셋으로 만든 새 에셋. 리비전은 `add`가 돌려받은 에셋 ID로 추가한다.
+pub fn insert_derived(
+    db: &Connection,
+    project_id: &str,
+    category: Category,
+    name: &str,
+    add: impl FnOnce(&str) -> Result<String>,
+) -> Result<String> {
+    let asset_id = insert(
+        db,
+        &NewOriginal {
+            project_id,
+            category,
+            file_name: name,
+            hash: "",
+            source: &SourceInfo {
+                origin: SourceOrigin::Derived,
+                url: None,
+                creator: None,
+                tool: None,
+                tool_version: None,
+            },
+            original_path: "",
+            detail: serde_json::json!({}),
+        },
+    )?;
+    let revision_id = add(&asset_id)?;
+    license::refresh(db, &asset_id)?;
+    Ok(revision_id)
+}
+
+fn insert(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
+    let (asset_id, now) = (new_id(), now_ms());
     let stem = n
         .file_name
         .rsplit_once('.')
@@ -95,18 +140,9 @@ pub fn insert_original(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
         ],
     )?;
     db.execute(
-        "INSERT INTO revision(id, asset_id, seq, origin, created_at) VALUES (?1, ?2, 1, 'original', ?3)",
-        params![revision_id, asset_id, now],
-    )?;
-    db.execute(
-        "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, 'primary', ?2, ?3)",
-        params![revision_id, n.file_name, n.hash],
-    )?;
-    db.execute(
         "INSERT INTO project_asset(project_id, asset_id, added_at) VALUES (?1, ?2, ?3)",
         params![n.project_id, asset_id, now],
     )?;
-    license::refresh(db, &asset_id)?;
     Ok(asset_id)
 }
 
@@ -140,7 +176,9 @@ pub fn in_project(db: &Connection, id: &str, project_id: &str) -> Result<bool> {
 
 const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.created_at,
        r.seq, r.id, r.state, b.format, m.width, m.height,
-       (SELECT id FROM revision o WHERE o.asset_id = a.id AND o.seq = 1)
+       (SELECT id FROM revision o WHERE o.asset_id = a.id
+          AND (o.recipe_json IS NULL OR o.recipe_json ->> '$.nodes[0].type' LIKE 'sheet!_%' ESCAPE '!')
+        ORDER BY o.seq DESC LIMIT 1)
      FROM asset a
      JOIN revision r ON r.asset_id = a.id
        AND r.seq = (SELECT max(seq) FROM revision x WHERE x.asset_id = a.id)
@@ -161,7 +199,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<AssetRow> {
         format: r.get(8)?,
         width: r.get(9)?,
         height: r.get(10)?,
-        original_id: r.get(11)?,
+        base_id: r.get(11)?,
     })
 }
 
@@ -367,7 +405,7 @@ mod tests {
             (Some("C:/원본"), &["creator".to_owned()][..])
         );
         assert_eq!((d.revisions.len(), d.licenses.len()), (1, 0));
-        assert_eq!(d.row.original_id, d.revisions[0].id);
+        assert_eq!(d.row.base_id, d.revisions[0].id);
         assert_eq!(d.source, lib.read(|c| license::source(c, &id)).unwrap());
         assert_eq!(
             lib.read(|c| detail(c, "없음")).unwrap_err().code,

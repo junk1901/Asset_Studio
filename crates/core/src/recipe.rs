@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    AlphaMode, AnchorKind, AppError, ErrorCode, Result, ScaleMethod, StylePreset, VerticalAlign,
+    AlphaMode, AnchorKind, AppError, Direction, ErrorCode, Result, ScaleMethod, StylePreset,
+    VerticalAlign,
 };
 
 /// 결과를 다시 만드는 데 필요한 처리 순서. 결과 리비전과 함께 저장한다.
@@ -36,6 +37,15 @@ pub struct Tool {
     pub version: String,
 }
 
+impl Tool {
+    fn native() -> Self {
+        Self {
+            kind: "native".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+        }
+    }
+}
+
 /// 처리 하나. 결과가 달라지게 고치면 노드 버전을 올린다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "params", rename_all = "snake_case")]
@@ -47,6 +57,10 @@ pub enum Op {
     PixelResize(PixelResize),
     Pad(Pad),
     PaletteMap(PaletteMap),
+    /// 여러 그림을 받으므로 다른 처리와 이을 수 없다.
+    SheetPack(SheetPack),
+    /// 그림은 그대로 두고 프레임의 자리만 정한다.
+    SheetSplit(SheetSplit),
 }
 
 macro_rules! params {
@@ -67,6 +81,17 @@ params! {
     PixelResize { method: ScaleMethod, width: u32, height: u32, fit: Fit, align: VerticalAlign }
     Pad { left: u32, top: u32, right: u32, bottom: u32 }
     PaletteMap { space: ColorSpace, palette_revision_id: String }
+    /// 프레임을 시트 한 장에 놓는다. `columns`가 있으면 같은 크기의 칸에 순서대로, 없으면 투명한
+    /// 가장자리를 자르고 빈틈없이 놓는다. `extrude`는 옆 프레임이 비치지 않도록 가장자리 색을 늘리는
+    /// 폭이다. `duration_ms`는 시간이 없는 그림 한 장을 보여 줄 시간이다.
+    SheetPack { columns: Option<u32>, margin: u32, spacing: u32, extrude: u32, max_side: u32,
+        duration_ms: u32 }
+    /// 시트를 같은 크기의 칸으로 나눈다. `rows`가 있으면 줄마다 동작과 방향의 이름을 붙인다.
+    SheetSplit {
+        width: u32, height: u32, margin: u32, spacing: u32, duration_ms: u32, rows: Vec<SheetRow>,
+    }
+    /// 시트의 한 줄. `frames`는 앞에서부터 쓰는 칸의 수이고, 없으면 줄 전체를 쓴다.
+    SheetRow { action: String, direction: Option<Direction>, frames: Option<u32> }
 }
 
 crate::types::str_enum!(
@@ -79,6 +104,21 @@ crate::types::str_enum!(ColorSpace { Oklab = "oklab" });
 const INPUT: &str = "$input";
 
 impl Recipe {
+    /// 처리 하나로 된 레시피.
+    pub fn single(key: &str, op: Op, preset_revision_id: Option<String>) -> Self {
+        Self {
+            schema_version: 1,
+            preset_revision_id,
+            nodes: vec![Node {
+                key: key.into(),
+                op,
+                version: 1,
+                inputs: [("image".into(), INPUT.into())].into(),
+            }],
+            tools: vec![Tool::native()],
+        }
+    }
+
     /// 프리셋 규격에 맞추는 기본 변환(P01).
     pub fn from_preset(preset_revision_id: &str, p: &StylePreset) -> Self {
         // 도트 단위로 작게 만든 뒤 마지막에 정수배로 키운다.
@@ -158,10 +198,7 @@ impl Recipe {
             schema_version: 1,
             preset_revision_id: Some(preset_revision_id.into()),
             nodes,
-            tools: vec![Tool {
-                kind: "native".into(),
-                version: env!("CARGO_PKG_VERSION").into(),
-            }],
+            tools: vec![Tool::native()],
         }
     }
 

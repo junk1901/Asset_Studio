@@ -2,6 +2,7 @@
 import type { AppError } from "./bindings/AppError";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Category } from "./bindings/Category";
+import type { Direction } from "./bindings/Direction";
 import type { Finding } from "./bindings/Finding";
 import type { ImportOutcome } from "./bindings/ImportOutcome";
 import type { Job } from "./bindings/Job";
@@ -11,8 +12,10 @@ import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
 import type { Recipe } from "./bindings/Recipe";
+import type { Revision } from "./bindings/Revision";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
+import type { SheetRow } from "./bindings/SheetRow";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
 import type { UserAction } from "./bindings/UserAction";
 
@@ -202,6 +205,62 @@ export function withSnap(
       return { ...n, inputs };
     }),
   };
+}
+
+/** 변환을 시작할 리비전. 원본이거나, 프레임으로 나누거나 묶은 시트다. */
+export function baseOf(revisions: Revision[], from: Revision): Revision {
+  if (!from.recipe || from.recipe.nodes[0]?.type.startsWith("sheet_"))
+    return from;
+  const parent = revisions.find((r) => r.id === from.parent_id);
+  return parent ? baseOf(revisions, parent) : from;
+}
+
+export const squareColumns = (n: number) => Math.ceil(Math.sqrt(n));
+
+/** 정사각형 칸으로 나누어떨어지는 가장 큰 크기. */
+export function cellGuess(width: number, height: number) {
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+  const side = gcd(width, height);
+  return { width: side, height: side };
+}
+
+/** 시트의 칸 수. 나누어떨어지지 않으면 null이다. */
+export function gridSize(
+  width: number,
+  height: number,
+  cell: { width: number; height: number; margin: number; spacing: number },
+): { columns: number; lines: number } | null {
+  const cells = (side: number, one: number) => {
+    const n =
+      (side - cell.margin * 2 + cell.spacing) / (one + cell.spacing || 1);
+    return one > 0 && n >= 1 && Number.isInteger(n) ? n : 0;
+  };
+  const [columns, lines] = [
+    cells(width, cell.width),
+    cells(height, cell.height),
+  ];
+  return columns && lines ? { columns, lines } : null;
+}
+
+const DIRECTIONS: Direction[] = ["S", "SE", "E", "NE", "N", "NW", "W", "SW"];
+/** `동작 방향 프레임수`를 한 줄에 하나씩 읽는다. 잘못되면 이유를 돌려준다. */
+export function parseRows(text: string): SheetRow[] | string {
+  const rows: SheetRow[] = [];
+  for (const line of text.split("\n").filter((l) => l.trim())) {
+    const words = line.trim().split(/\s+/);
+    const last = words.at(-1) ?? "";
+    const frames =
+      words.length > 1 && /^\d+$/.test(last) ? Number(words.pop()) : null;
+    const direction =
+      words.length > 1
+        ? DIRECTIONS.find((d) => d === words[1]?.toUpperCase())
+        : undefined;
+    const [action] = words;
+    if (!action || words.length > (direction ? 2 : 1))
+      return `"${line.trim()}"을 읽을 수 없습니다. 방향은 ${DIRECTIONS.join(", ")} 중 하나입니다.`;
+    rows.push({ action, direction: direction ?? null, frames });
+  }
+  return rows;
 }
 
 export const ZOOMS = [1, 2, 4, 8, 16];

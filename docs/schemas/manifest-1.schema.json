@@ -30,6 +30,29 @@
   "$defs": {
     "id": { "type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" },
     "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "rect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "integer", "minimum": 0 },
+        "y": { "type": "integer", "minimum": 0 },
+        "w": { "type": "integer", "minimum": 1 },
+        "h": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "rect", "source", "size", "duration_ms"],
+      "properties": {
+        "name": { "type": "string" },
+        "rect": { "$ref": "#/$defs/rect" },
+        "source": { "$ref": "#/$defs/rect" },
+        "size": { "type": "array", "minItems": 2, "items": { "type": "integer", "minimum": 1 } },
+        "duration_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
     "item": {
       "type": "object",
       "additionalProperties": false,
@@ -66,6 +89,28 @@
           ]
         },
         "waived_rules": { "type": "array", "items": { "type": "string" } },
+        "sheet": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["data", "frames", "tags"],
+          "properties": {
+            "data": { "type": "string", "pattern": "\\.json$" },
+            "frames": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/frame" } },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "from", "to"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "from": { "type": "integer", "minimum": 0 },
+                  "to": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
         "rights": {
           "type": "object",
           "additionalProperties": false,

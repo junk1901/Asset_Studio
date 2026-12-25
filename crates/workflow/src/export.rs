@@ -19,12 +19,12 @@ use studio_core::{
     ExportUsage, JobOutput, Notice, Result, Revision, RevisionState, RightsState, new_id,
     path::{WORK_PREFIX, check_relative, safe_file_name},
 };
-use studio_processing::encode_png;
+use studio_processing::{atlas::AseSheet, encode_png};
 use studio_storage::{
     Library, Source, asset, export, preset, project, revision, rusqlite::Connection,
 };
 
-use crate::{Item, license::rights_in, pipeline::load_image};
+use crate::{Item, license::rights_in, pipeline::load_image, sheet};
 
 pub const MANIFEST: &str = "asset-studio-manifest.json";
 pub const NOTICES: &str = "third-party-notices.txt";
@@ -46,7 +46,8 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
     let has_notices = items.iter().any(|i| !i.rights.notices.is_empty());
     let paths = items
         .iter()
-        .map(|i| i.path.as_str())
+        .flat_map(|i| [Some(i.path.as_str()), i.sheet_path.as_deref()])
+        .flatten()
         .chain([MANIFEST])
         .chain(has_notices.then_some(NOTICES));
     let (mut conflicts, mut existing) = (vec![], vec![]);
@@ -133,12 +134,21 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
                         .unwrap_or_default()
                 }
             };
+            let sheet_path = revision::sheet(db, &r.id)?
+                .map(|_| format!("{}.json", &path[..path.len() - ".png".len()]));
+            if sheet_path
+                .as_deref()
+                .is_some_and(|p| p.eq_ignore_ascii_case(MANIFEST))
+            {
+                return Err(path_error(format!("{path}: 앱이 쓰는 이름입니다")));
+            }
             let rights = rights_in(db, &r.id)?;
             Ok(ExportPlanItem {
                 revision_id: r.id,
                 asset_id: r.asset_id,
                 asset_name: name,
                 path,
+                sheet_path,
                 rights,
             })
         })
@@ -262,8 +272,14 @@ fn run_with(
                 let exported: Vec<_> = plan
                     .items
                     .iter()
-                    .zip(&work.moves.files)
-                    .map(|(i, f)| export::ExportedFile { revision_id: &i.revision_id, path: &f.path, hash: &f.hash })
+                    .flat_map(|i| {
+                        let mine = |f: &&Move| f.path == i.path || Some(&f.path) == i.sheet_path.as_ref();
+                        work.moves.files.iter().filter(mine).map(|f| export::ExportedFile {
+                            revision_id: &i.revision_id,
+                            path: &f.path,
+                            hash: &f.hash,
+                        })
+                    })
                     .collect();
                 export::record(tx, &run, &exported)
             },
@@ -292,10 +308,29 @@ fn write_item(
     let image = load_image(lib, &i.revision_id)?;
     let png = encode_png(&image)?;
     let hash = work.add(&i.path, &png)?;
+    let sheet = sheet::meta(lib, &i.revision_id)?;
+    if let (Some(meta), Some(path)) = (&sheet, &i.sheet_path) {
+        let name = i.path.rsplit('/').next().unwrap_or_default();
+        let ase = AseSheet::new(meta, name, image.dimensions());
+        work.add(path, &serde_json::to_vec_pretty(&ase)?)?;
+    }
+    // 기준점은 프레임 안의 자리다. 프레임의 크기가 서로 다르면 정할 수 없다.
+    let size = match &sheet {
+        Some(meta) => {
+            let mut sizes = meta.frames.iter().map(|f| (f.width, f.height));
+            let first = sizes.next().unwrap_or_default();
+            if sizes.all(|s| s == first) {
+                first
+            } else {
+                (0, 0)
+            }
+        }
+        None => image.dimensions(),
+    };
     let (anchor, waived) = lib.read(|c| {
         let r = revision::get(c, &i.revision_id)?;
         Ok((
-            anchor(c, &r, &request.project_id, image.dimensions())?,
+            anchor(c, &r, &request.project_id, size)?,
             revision::waived_rules(c, &r.id)?,
         ))
     })?;
@@ -303,7 +338,7 @@ fn write_item(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    Ok(json!({
+    let mut entry = json!({
         "path": i.path,
         "asset_id": i.asset_id,
         "revision_id": i.revision_id,
@@ -318,7 +353,18 @@ fn write_item(
             "license_ids": i.rights.license_ids,
             "problems": i.rights.problems,
         },
-    }))
+    });
+    if let Some(meta) = &sheet {
+        entry["sheet"] = json!({
+            "data": i.sheet_path,
+            "frames": meta.frames.iter().map(|f| json!({
+                "name": f.name, "rect": f.rect, "source": f.source,
+                "size": [f.width, f.height], "duration_ms": f.duration_ms,
+            })).collect::<Vec<_>>(),
+            "tags": meta.tags,
+        });
+    }
+    Ok(entry)
 }
 
 /// 결과를 만든 프리셋의 기준점. 크기가 프리셋과 다른 이미지에는 기준점이 없다.

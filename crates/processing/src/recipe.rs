@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use image::RgbaImage;
+use rayon::prelude::*;
 use studio_core::{
-    AppError, Cancel, ErrorCode, Recipe, Result,
+    AppError, Cancel, ErrorCode, Recipe, Rect, Result,
     palette::Color,
     recipe::{Fit, Op},
 };
@@ -16,13 +17,58 @@ pub fn run_recipe(
     palettes: &HashMap<String, Vec<Color>>,
     cancel: &Cancel,
 ) -> Result<RgbaImage> {
+    let mut made = run_frames(recipe, vec![input.clone()], palettes, cancel)?;
+    Ok(made.remove(0))
+}
+
+/// 한 동작의 프레임을 모두 같은 방식으로 처리한다. 프레임마다 다르게 자르면 그림이 떨리므로 모든
+/// 프레임이 들어가는 자리로 함께 자른다.
+pub fn run_frames(
+    recipe: &Recipe,
+    mut frames: Vec<RgbaImage>,
+    palettes: &HashMap<String, Vec<Color>>,
+    cancel: &Cancel,
+) -> Result<Vec<RgbaImage>> {
     recipe.validate()?;
-    let mut im = input.clone();
     for node in &recipe.nodes {
         cancel.check()?;
-        im = run_op(&node.op, &im, palettes)?;
+        let together = match &node.op {
+            Op::CropTrim(_) if frames.len() > 1 => shared_bounds(&frames)?,
+            _ => None,
+        };
+        frames = frames
+            .par_iter()
+            .map(|im| {
+                cancel.check()?;
+                match together {
+                    Some(rect) => pixel::crop(im, rect),
+                    None => run_op(&node.op, im, palettes),
+                }
+            })
+            .collect::<Result<_>>()?;
     }
-    Ok(im)
+    Ok(frames)
+}
+
+/// 어느 프레임에서든 보이는 픽셀을 모두 담는 자리.
+fn shared_bounds(frames: &[RgbaImage]) -> Result<Option<Rect>> {
+    if frames
+        .iter()
+        .any(|f| f.dimensions() != frames[0].dimensions())
+    {
+        return Err(AppError::new(ErrorCode::InvalidInput)
+            .with_detail("프레임의 크기가 서로 달라 함께 변환할 수 없습니다"));
+    }
+    let all = frames.iter().filter_map(|f| pixel::trim(f).map(|t| t.1));
+    Ok(all.reduce(|a, b| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect {
+            x,
+            y,
+            w: (a.x + a.w).max(b.x + b.w) - x,
+            h: (a.y + a.h).max(b.y + b.h) - y,
+        }
+    }))
 }
 
 /// 처리 하나를 실행한다.
@@ -56,6 +102,10 @@ pub fn run_op(
                 AppError::new(ErrorCode::NotFound).with_detail(&p.palette_revision_id)
             })?;
             pixel::palette_map(im, palette)?
+        }
+        Op::SheetPack(_) | Op::SheetSplit(_) => {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("시트로 묶거나 나누는 일은 다른 처리와 함께 할 수 없습니다"));
         }
     })
 }
@@ -156,6 +206,27 @@ mod tests {
             dots.enumerate_pixels()
                 .all(|(x, y, p)| p == dots.get_pixel(x / 4 * 4, y / 4 * 4))
         );
+    }
+
+    #[test]
+    fn frames_are_cropped_together() {
+        // 오른쪽으로 걸어가는 점. 따로 자르면 모두 같은 자리에 놓인다.
+        let walk = |at: u32| {
+            RgbaImage::from_fn(64, 64, |x, y| {
+                if x / 8 == at && y / 8 == 4 {
+                    Rgba([200, 30, 30, 255])
+                } else {
+                    Rgba([0; 4])
+                }
+            })
+        };
+        let recipe = Recipe::from_preset("p", &StylePreset::default());
+        let run = |frames| run_frames(&recipe, frames, &HashMap::new(), &Cancel::default());
+        let made = run((0..4).map(walk).collect()).unwrap();
+        let left: Vec<_> = made.iter().map(|f| pixel::trim(f).unwrap().1.x).collect();
+        assert!(left.is_sorted() && left[0] < left[3], "{left:?}");
+        assert!(made.iter().all(|f| f.dimensions() == (128, 128)));
+        assert!(run(vec![walk(0), RgbaImage::new(9, 9)]).is_err());
     }
 
     #[test]

@@ -14,6 +14,7 @@ import { useAction, useItems, usePresets } from "./data";
 import { ipc, previewUrl, thumbUrl } from "./ipc";
 import {
   approvalProblem,
+  baseOf,
   CATEGORY,
   fileSize,
   isImage,
@@ -27,6 +28,7 @@ import {
   withSnap,
 } from "./logic";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
+import { SheetPanel } from "./sheet";
 import { SourceDialog } from "./source";
 import {
   CheckBox,
@@ -162,6 +164,7 @@ function Detail(
   if (!right || !original) return null;
 
   const image = isImage(right);
+  const base = baseOf(revisions, right);
   const rightShown = preview
     ? {
         url: previewUrl(preview.id),
@@ -187,7 +190,7 @@ function Detail(
       <div className="space-y-4">
         {image ? (
           <Compare
-            left={preview ? shown(original) : left ? shown(left) : null}
+            left={preview ? shown(base) : left ? shown(left) : null}
             right={rightShown}
             diff={preview ? undefined : diff.data}
             anchor={fits ? spec.anchor : null}
@@ -214,8 +217,8 @@ function Detail(
           <Settings
             key={right.id}
             project={project}
-            original={original}
-            from={right.recipe}
+            base={base}
+            from={right.id === base.id ? null : right.recipe}
             onPreview={(p) => {
               setSpot(null);
               setPreview(p);
@@ -301,6 +304,14 @@ function Detail(
             revision={right}
             findings={findings.data ?? []}
             onDecided={props.onDecided}
+          />
+        )}
+        {image && !preview && (
+          <SheetPanel
+            key={`sheet${right.id}`}
+            project={project}
+            revision={right}
+            onSaved={pick}
           />
         )}
         <section className="panel space-y-1">
@@ -521,15 +532,16 @@ const FIT: Record<Fit, string> = {
   original: "크기 유지",
 };
 
-/** 원본에서 다시 변환한다. 저장하기 전에는 아무것도 남지 않는다. */
+/** `base`에서 다시 변환한다. 저장하기 전에는 아무것도 남지 않는다. */
 function Settings(props: {
   project: Project;
-  original: Revision;
+  /** 원본이거나, 프레임으로 나눈 시트. */
+  base: Revision;
   from: Recipe | null;
   onPreview: (preview: PreviewInfo | null) => void;
   onSaved: (revisionId: string) => void;
 }) {
-  const { project, original, onSaved } = props;
+  const { project, base, onSaved } = props;
   const preset = project.preset_revision_id;
   const start = useQuery({
     queryKey: ["recipe", preset],
@@ -665,7 +677,7 @@ function Settings(props: {
           disabled={working}
           onClick={() =>
             run(async () =>
-              props.onPreview(await ipc.pipelinePreview(original.id, recipe)),
+              props.onPreview(await ipc.pipelinePreview(base.id, recipe)),
             )
           }
         >
@@ -677,15 +689,17 @@ function Settings(props: {
           disabled={working}
           onClick={() =>
             run(async () =>
-              setJobId(
-                await ipc.pipelineRun(project.id, [original.id], recipe),
-              ),
+              setJobId(await ipc.pipelineRun(project.id, [base.id], recipe)),
             )
           }
         >
           새 결과로 저장
         </button>
-        <span className="text-soft">항상 원본에서 다시 변환합니다.</span>
+        <span className="text-soft">
+          {base.recipe
+            ? "항상 프레임으로 나눈 시트에서 다시 변환합니다."
+            : "항상 원본에서 다시 변환합니다."}
+        </span>
       </div>
     </section>
   );

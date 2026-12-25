@@ -82,10 +82,11 @@ pub fn evaluate(source: &SourceInfo, licenses: &[License]) -> (RightsState, Vec<
     };
     let no_creator = blank(source.creator.as_deref());
     if licenses.is_empty() {
-        if source.origin == SourceOrigin::SelfMade {
-            need(no_creator, "creator");
-        } else {
-            need(true, "license");
+        match source.origin {
+            SourceOrigin::SelfMade => need(no_creator, "creator"),
+            // 바탕이 된 에셋의 권리를 따로 따진다.
+            SourceOrigin::Derived => {}
+            _ => need(true, "license"),
         }
     }
     for License { terms: t, .. } in licenses {
@@ -192,8 +193,9 @@ mod tests {
 
     #[test]
     fn state_table() {
-        use SourceOrigin::{AiGenerated, SelfMade, Store};
-        let origins = SourceOrigin::ALL.iter().filter(|o| **o != SelfMade);
+        use SourceOrigin::{AiGenerated, Derived, SelfMade, Store};
+        let known = [SelfMade, Derived];
+        let origins = SourceOrigin::ALL.iter().filter(|o| !known.contains(o));
         for origin in origins {
             assert_eq!(
                 evaluate(&source(*origin, Some("나")), &[]).0,
@@ -205,6 +207,8 @@ mod tests {
             evaluate(&source(SelfMade, Some("나")), &[]),
             (Cleared, vec![])
         );
+        // 앱이 만든 에셋은 바탕이 된 에셋의 상태를 함께 보고 정한다(`storage::license::refresh`).
+        assert_eq!(evaluate(&source(Derived, None), &[]), (Cleared, vec![]));
         assert_eq!(
             evaluate(&source(SelfMade, None), &[]),
             (Unknown, vec!["creator".into()])

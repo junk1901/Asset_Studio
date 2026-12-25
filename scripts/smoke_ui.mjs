@@ -146,6 +146,20 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("저장"); await see("상업용으로 쓸 수 있음")`);
   check("출처를 채우면 권리가 확인된다", true);
 
+  // 시트로 묶기 (REQ-M12-01)
+  await run(`await press("목록"); await press("선택 해제"); (await tile("예제 1")).click(); (await tile("예제 2")).click(); await press("시트로 묶기"); await fill("새 에셋 이름", "예제 모음"); await fill("한 줄의 칸 수", "2")`);
+  await shot("sheet-pack");
+  await run(`await press("시트 만들기"); await see("시트로 묶습니다"); await openTile("예제 모음"); await heading("예제 모음"); await see("2개, 한 프레임 128 × 128")`);
+  check("고른 그림을 시트 한 장으로 묶는다", true);
+  await shot("sheet");
+  // 다시 나누기 (REQ-M12-02)
+  await run(`await press("다시 나누기"); await fill("줄마다 붙일 이름", "walk 북쪽 2"); await see("읽을 수 없습니다"); await fill("줄마다 붙일 이름", "walk N 2"); await see("2칸씩 1줄로 나눕니다")`);
+  await shot("sheet-split");
+  await run(`await press("나누기"); await see("walk_N: 1~2번")`);
+  check("줄마다 이름을 붙여 프레임으로 나눈다", true);
+  await run(`await press("새 결과로 저장"); await see("3번 결과"); await see("256 × 128"); await see("walk_N: 1~2번")`);
+  check("시트를 변환해도 프레임이 남는다", true);
+
   // 규격
   await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64")`);
   await shot("preset-dialog");

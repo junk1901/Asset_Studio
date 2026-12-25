@@ -99,7 +99,7 @@ Asset_Studio/
 | 가져오기 | `pick_files`, `import_start` |
 | 에셋 | `asset_list`(필터, 커서), `asset_get`, `asset_rename` |
 | 권리 | `source_set`, `license_list`, `license_add`, `license_attach`, `license_detach`, `rights_get` |
-| 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run` |
+| 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run`, `sheet_info`, `sheet_pack`, `sheet_split` |
 | 검토 | `revision_findings`, `revision_compare`(차이 수와 차이 그림), `revision_decide` |
 | 작업 | `job_list`, `job_items`, `job_cancel`, `job_retry`, `job_subscribe`(진행 채널) |
 | 내보내기 | `export_pick`, `export_plan`, `export_run`(계획 해시, 덮어쓰기 확인) |

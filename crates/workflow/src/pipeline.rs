@@ -4,23 +4,25 @@ use std::collections::HashMap;
 
 use serde_json::json;
 use studio_core::{
-    AppError, Cancel, DiffStats, ErrorCode, Finding, JobOutput, MediaKind, Recipe, Result,
-    ScaleMethod, Severity,
+    AppError, Cancel, DiffStats, ErrorCode, Finding, Recipe, Result, ScaleMethod, Severity,
+    SheetMeta,
     palette::{self, Color},
     recipe::Op,
 };
 use studio_processing::{
-    Limits, RgbaImage, check_image, contrast_memory, decode, dimensions, encode_png, guard,
-    image_memory, pixel, run_recipe,
+    Limits, RgbaImage, atlas, check_image, contrast_memory, decode, dimensions, guard,
+    image_memory, pixel, run_frames,
 };
-use studio_storage::{Library, Source, asset, preset, revision};
+use studio_storage::{Library, preset, revision};
 
-use crate::{Item, scheduler::Amounts};
+use crate::{Item, scheduler::Amounts, sheet};
 
 /// 저장하지 않은 변환 결과.
 #[derive(Debug)]
 pub struct Preview {
     pub image: RgbaImage,
+    /// 시트를 변환했으면 새로 놓은 프레임의 자리.
+    pub sheet: Option<SheetMeta>,
     pub findings: Vec<Finding>,
 }
 
@@ -37,8 +39,13 @@ pub fn load_palette(lib: &Library, revision_id: &str) -> Result<Vec<Color>> {
     palette::parse(&lib.read_blob(&file.hash)?, format)
 }
 
-/// 프리셋 규격으로 이미지를 검사한다. 검사가 실패하면 통과로 보지 않고 오류로 남긴다.
-pub fn check(lib: &Library, image: &RgbaImage, preset_revision_id: &str) -> Result<Vec<Finding>> {
+/// 프리셋 규격으로 프레임을 모두 검사한다. 검사가 실패하면 통과로 보지 않고 오류로 남긴다. 프레임이
+/// 여럿이면 같은 문제는 처음 나온 프레임의 번호와 함께 한 번만 알린다.
+pub fn check_frames(
+    lib: &Library,
+    images: &[&RgbaImage],
+    preset_revision_id: &str,
+) -> Result<Vec<Finding>> {
     let spec = lib.read(|c| preset::get(c, preset_revision_id))?.spec;
     let palette = spec
         .palette_revision_id
@@ -46,7 +53,21 @@ pub fn check(lib: &Library, image: &RgbaImage, preset_revision_id: &str) -> Resu
         .map(|id| load_palette(lib, id))
         .transpose()?;
     Ok(guard(ErrorCode::Internal, || {
-        Ok(check_image(image, &spec, palette.as_deref()))
+        let mut found: Vec<Finding> = vec![];
+        for (frame, image) in images.iter().enumerate() {
+            for mut f in check_image(image, &spec, palette.as_deref()) {
+                if found.iter().any(|old| old.rule_id == f.rule_id) {
+                    continue;
+                }
+                if images.len() > 1 {
+                    f.message = format!("{}번 프레임: {}", frame + 1, f.message);
+                    // 위치는 프레임 안의 자리라 시트에서 바로 찾아갈 수 없다.
+                    f.evidence = json!({ "frame": frame, "in_frame": f.evidence });
+                }
+                found.push(f);
+            }
+        }
+        Ok(found)
     })
     .unwrap_or_else(|e| {
         vec![Finding {
@@ -85,7 +106,12 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
                 size.0.saturating_add(p.left).saturating_add(p.right),
                 size.1.saturating_add(p.top).saturating_add(p.bottom),
             ),
-            Op::AlphaClean(_) | Op::PixelSnap(_) | Op::CropTrim(_) | Op::PaletteMap(_) => size,
+            Op::AlphaClean(_)
+            | Op::PixelSnap(_)
+            | Op::CropTrim(_)
+            | Op::PaletteMap(_)
+            | Op::SheetPack(_)
+            | Op::SheetSplit(_) => size,
         };
         largest = largest.max(image_memory(size));
     }
@@ -100,63 +126,63 @@ pub fn preview(
     recipe: &Recipe,
     cancel: &Cancel,
 ) -> Result<Preview> {
-    let input = load_image(lib, revision_id)?;
+    let (mut frames, meta) = sheet::load(lib, revision_id)?;
     let palettes: HashMap<_, _> = recipe
         .palettes()
         .map(|id| Ok((id.to_owned(), load_palette(lib, id)?)))
         .collect::<Result<_>>()?;
-    let image = run_recipe(recipe, &input, &palettes, cancel)?;
+    let images = frames
+        .iter_mut()
+        .map(|f| std::mem::take(&mut f.image))
+        .collect();
+    let mut made = run_frames(recipe, images, &palettes, cancel)?;
     let findings = match &recipe.preset_revision_id {
-        Some(id) => check(lib, &image, id)?,
+        Some(id) => check_frames(lib, &made.iter().collect::<Vec<_>>(), id)?,
         None => vec![],
     };
-    Ok(Preview { image, findings })
+    let Some(meta) = meta else {
+        return Ok(Preview {
+            image: made.remove(0),
+            sheet: None,
+            findings,
+        });
+    };
+    for (frame, image) in frames.iter_mut().zip(made) {
+        frame.image = image;
+    }
+    let (image, meta) = atlas::pack(&frames, &meta.tags, &sheet::regular(&meta))?;
+    Ok(Preview {
+        image,
+        sheet: Some(meta),
+        findings,
+    })
 }
 
 /// 결과를 새 리비전으로 저장하고 그 ID를 돌려준다. 작업 기록 없이는 부를 수 없다.
 pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Result<String> {
-    let attempt = item
-        .attempt
-        .as_ref()
-        .ok_or_else(|| AppError::new(ErrorCode::Internal).with_detail("작업 기록이 없습니다"))?;
     let parent = lib.read(|c| revision::get(c, revision_id))?;
-    let Preview { image, findings } = preview(lib, revision_id, recipe, &item.cancel)?;
-    let png = encode_png(&image)?;
-    let media = asset::MediaMeta {
-        kind: MediaKind::Image,
-        width: Some(image.width()),
-        height: Some(image.height()),
-        meta: json!({ "schema_version": 1, "source_color": "Rgba8", "icc_profile": false,
-                      "has_transparency": image.pixels().any(|p| p.0[3] < 255) }),
-    };
+    let shown = preview(lib, revision_id, recipe, &item.cancel)?;
     let stem = parent
         .file_name
         .rsplit_once('.')
         .map_or(parent.file_name.as_str(), |(stem, _)| stem);
-    let file_name = format!("{stem}.png");
-    let staged = lib.stage(item.job_id.as_deref(), &[Source::Bytes(&png)], &item.cancel)?;
-    item.wait_turn()?;
-    staged.commit(&["png"], |tx, files| {
-        let hash = &files[0].hash;
-        asset::insert_media(tx, hash, &media)?;
-        let id = revision::insert_derived(
-            tx,
-            &revision::NewDerived {
-                parent: &parent,
-                recipe,
-                node_run_id: &attempt.node_id,
-                file_name: &file_name,
-                hash,
-            },
-        )?;
-        revision::set_findings(tx, &id, &findings)?;
-        item.succeed(
-            tx,
-            &JobOutput::Revision {
-                revision_id: id.clone(),
-            },
-        )?;
-        Ok(id)
+    let made = sheet::Made {
+        image: &shown.image,
+        sheet: shown.sheet.as_ref(),
+        file_name: &format!("{stem}.png"),
+    };
+    sheet::save(lib, &made, &shown.findings, item, |tx, saved| {
+        let new = revision::NewDerived {
+            asset_id: &parent.asset_id,
+            parent_id: Some(&parent.id),
+            inputs: &[&parent.id],
+            recipe,
+            node_run_id: saved.node_run_id,
+            file_name: saved.file_name,
+            hash: saved.hash,
+            sheet: saved.sheet,
+        };
+        revision::insert_derived(tx, &new)
     })
 }
 

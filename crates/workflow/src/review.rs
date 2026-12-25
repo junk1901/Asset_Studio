@@ -52,7 +52,9 @@ fn check_before_approval(
             .read(|c| project::get(c, &request.project_id))?
             .preset_revision_id;
         let findings = match preset {
-            Some(id) => pipeline::check(lib, &pipeline::load_image(lib, &target.id)?, &id)?,
+            Some(id) => {
+                pipeline::check_frames(lib, &[&pipeline::load_image(lib, &target.id)?], &id)?
+            }
             None => vec![],
         };
         lib.write(|tx| revision::set_findings(tx, &target.id, &findings))?;
