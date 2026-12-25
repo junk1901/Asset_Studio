@@ -3,7 +3,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AppError, Category, ImportOutcome, SourceOrigin, StylePreset, SupportGrade};
+use crate::{
+    AppError, Category, ImportOutcome, JobKind, JobState, NodeState, SourceOrigin, StylePreset,
+    SupportGrade,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -56,6 +59,16 @@ pub struct ImportReport {
     pub error: Option<AppError>,
 }
 
+impl ImportReport {
+    /// 등록하지 않은 파일이면 그 이유를 오류로 돌려준다.
+    pub fn error_if_rejected(self) -> crate::Result<()> {
+        match (self.outcome, self.error) {
+            (ImportOutcome::Rejected, Some(e)) => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// 두 이미지의 차이.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -79,4 +92,41 @@ pub struct PresetRevision {
     pub seq: u32,
     pub spec: StylePreset,
     pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Job {
+    pub id: String,
+    pub kind: JobKind,
+    pub state: JobState,
+    pub project_id: Option<String>,
+    pub total: u32,
+    pub succeeded: u32,
+    pub failed: u32,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+/// 작업 안의 항목 하나. 가져오기라면 파일 하나다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct JobItem {
+    pub key: String,
+    pub label: String,
+    pub state: NodeState,
+    pub attempts: u32,
+    /// 마지막 시도의 오류.
+    pub error: Option<AppError>,
+}
+
+/// 화면에 보내는 진행 상황. 놓쳐도 `Job`을 다시 조회하면 된다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct JobEvent {
+    pub job_id: String,
+    pub state: JobState,
+    /// 끝난 항목 수. 실패한 항목도 센다.
+    pub done: u32,
+    pub total: u32,
 }
