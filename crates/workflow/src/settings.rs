@@ -46,9 +46,9 @@ impl Settings {
         found
     }
 
-    /// 확인하고 저장한다. 쓰는 중에 꺼져도 옛 파일이 남도록 새 파일을 만들어 바꾼다.
+    /// 확인하고 저장한다. 고른 프로그램은 나중에 지워졌을 수 있으므로 고를 때만 확인한다. 쓰는 중에 꺼져도 옛 파일이 남도록 새 파일을 만들어 바꾼다.
     pub fn save(&self, file: &Path) -> Result<()> {
-        self.check()?;
+        self.check_limits()?;
         if let Some(folder) = file.parent() {
             fs::create_dir_all(folder)?;
         }
@@ -59,11 +59,6 @@ impl Settings {
         let new = file.with_extension("json.new");
         fs::write(&new, serde_json::to_vec_pretty(&all)?)?;
         Ok(fs::rename(new, file)?)
-    }
-
-    fn check(&self) -> Result<()> {
-        self.check_limits()?;
-        self.tools.values().try_for_each(|exe| check_exe(exe))
     }
 
     fn check_limits(&self) -> Result<()> {
@@ -138,10 +133,6 @@ mod tests {
         assert_eq!(good.amounts().threads, 1);
         assert_eq!(good.amounts().memory, 4 << 30);
 
-        let with_tool = |exe: &str| Settings {
-            tools: HashMap::from([(ToolKind::Aseprite, exe.into())]),
-            ..good.clone()
-        };
         let with_threads = |n| Settings {
             limits: ResourceLimits {
                 threads: Some(n),
@@ -149,18 +140,33 @@ mod tests {
             },
             ..good.clone()
         };
-        for bad in [
-            with_tool(r"C:\없음\Aseprite.exe"),
-            with_tool("Aseprite.exe"),
-            with_threads(0),
-            with_threads(u32::MAX),
-        ] {
+        for bad in [with_threads(0), with_threads(u32::MAX)] {
             assert!(bad.save(&file).is_err(), "{bad:?}");
+        }
+        for exe in [r"C:\없음\Aseprite.exe", "Aseprite.exe"] {
+            let mut all = good.clone();
+            let e = all.choose_tool(ToolKind::Aseprite, exe.into());
+            assert!(e.is_err(), "{exe}");
+            assert_eq!(all, good);
         }
         let minus = r#"{ "threads": -1, "memory_gb": null }"#;
         assert!(serde_json::from_str::<ResourceLimits>(minus).is_err());
         let kept = Settings::load(&file);
         assert_eq!((kept.library, kept.limits), (good.library, good.limits));
+    }
+
+    #[test]
+    fn other_settings_are_saved_after_a_chosen_program_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let all = Settings {
+            library: Some(r"D:\새 폴더".into()),
+            tools: HashMap::from([(ToolKind::Aseprite, r"C:\지운 것\Aseprite.exe".into())]),
+            ..Default::default()
+        };
+        all.save(&file).unwrap();
+        assert_eq!(Settings::load(&file).library, all.library);
+        assert!(all.tool(ToolKind::Aseprite).problem.is_some());
     }
 
     #[test]
