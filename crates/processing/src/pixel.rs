@@ -7,7 +7,7 @@ use studio_core::{
     AlphaMode, AppError, DiffStats, ErrorCode, Rect, Result, ScaleMethod, VerticalAlign,
 };
 
-use crate::{Limits, contrast::resize_contrast};
+use crate::{Limits, contrast::resize_contrast, mode::resize_mode};
 
 fn invalid(detail: impl ToString) -> AppError {
     AppError::new(ErrorCode::InvalidInput).with_detail(detail)
@@ -36,10 +36,11 @@ pub fn resize_nearest(im: &RgbaImage, w: u32, h: u32) -> Result<RgbaImage> {
 /// `method`로 줄인다. 어느 한쪽이라도 커지면 늘 가장 가까운 픽셀을 쓴다.
 pub fn resize(im: &RgbaImage, w: u32, h: u32, method: ScaleMethod) -> Result<RgbaImage> {
     let (iw, ih) = im.dimensions();
-    if method == ScaleMethod::Contrast && w <= iw && h <= ih && (w, h) != (iw, ih) {
-        resize_contrast(im, w, h)
-    } else {
-        resize_nearest(im, w, h)
+    let smaller = w <= iw && h <= ih && (w, h) != (iw, ih);
+    match method {
+        ScaleMethod::Mode if smaller => resize_mode(im, w, h),
+        ScaleMethod::Contrast if smaller => resize_contrast(im, w, h),
+        _ => resize_nearest(im, w, h),
     }
 }
 

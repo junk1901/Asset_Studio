@@ -104,6 +104,9 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("snap");
   await run(`await fill("칸 크기 (비우면 자동)", "2.5"); await press("미리보기"); await see("미리보기(저장 안 됨)"); await tick("가짜 도트")`);
   check("칸 크기를 직접 적으면 맞춘다", true);
+  await run(`await fill("줄이는 방법", "가장 많은 색 (점이 덜 남음)"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
+  check("가장 많은 색으로 줄인 미리보기가 보인다", true);
+  await shot("mode");
   await run(`await fill("줄이는 방법", "대비 살리기 (가는 윤곽선 유지)"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
   check("대비를 살려 줄인 미리보기가 보인다", true);
   await shot("contrast");

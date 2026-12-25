@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn contrast_is_used_only_when_shrinking() {
+    fn other_methods_are_used_only_when_shrinking() {
         let im = RgbaImage::from_fn(200, 200, |x, y| {
             Rgba([if x % 9 < 2 { 10 } else { 220 }, (y / 2) as u8, 120, 255])
         });
@@ -228,14 +228,16 @@ mod tests {
             let recipe = Recipe::from_preset("p", &preset);
             run_recipe(&recipe, &im, &HashMap::new(), &Cancel::default()).unwrap()
         };
-        let made = run(ScaleMethod::Contrast, 1);
-        assert!(made != run(ScaleMethod::Nearest, 1));
-        // 도트를 키우는 마지막 단계는 픽셀을 그대로 반복한다.
-        let dots = run(ScaleMethod::Contrast, 4);
-        assert!(
-            dots.enumerate_pixels()
-                .all(|(x, y, p)| p == dots.get_pixel(x / 4 * 4, y / 4 * 4))
-        );
+        for method in [ScaleMethod::Mode, ScaleMethod::Contrast] {
+            let made = run(method, 1);
+            assert!(made != run(ScaleMethod::Nearest, 1));
+            // 도트를 키우는 마지막 단계는 픽셀을 그대로 반복한다.
+            let dots = run(method, 4);
+            assert!(
+                dots.enumerate_pixels()
+                    .all(|(x, y, p)| p == dots.get_pixel(x / 4 * 4, y / 4 * 4))
+            );
+        }
     }
 
     #[test]

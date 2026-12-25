@@ -31,6 +31,7 @@ const ANCHOR: Record<AnchorKind, string> = {
 };
 export const SCALE: Record<ScaleMethod, string> = {
   nearest: "가장 가까운 픽셀 (빠름)",
+  mode: "가장 많은 색 (점이 덜 남음)",
   contrast: "대비 살리기 (가는 윤곽선 유지)",
 };
 export const ALPHA = {
