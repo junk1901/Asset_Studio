@@ -328,6 +328,8 @@ pub struct AssetDetail {
     pub missing: Vec<String>,
     /// 최신이 먼저다.
     pub revisions: Vec<Revision>,
+    /// 이 앱에서 유료 서비스로 만들었을 때만 있다.
+    pub generated: Option<Generated>,
 }
 
 /// 사용자가 고른 파일. 경로 대신 토큰을 넘겨 화면이 임의 경로를 만들지 못하게 한다.
@@ -401,6 +403,17 @@ pub struct GenerateRequest {
     pub height: u32,
     pub transparent: bool,
     pub seed: Option<u32>,
+}
+
+/// 무료로 확인한 비용. 100만분의 1달러 단위다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct GeneratePrice {
+    #[ts(type = "number")]
+    pub micros: u64,
+    /// 계정에 남은 돈. 알려 주지 않는 서비스도 있다.
+    #[ts(type = "number | null")]
+    pub balance: Option<u64>,
 }
 
 /// 에셋을 만들 때 보낸 유료 요청. 금액은 100만분의 1달러 단위다.

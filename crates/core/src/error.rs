@@ -85,7 +85,7 @@ error_codes! {
     ToolFailed = "TOOL_FAILED", "외부 프로그램이 일을 끝내지 못했습니다", [Retry, OpenSettings];
     ToolTimeout = "TOOL_TIMEOUT", "외부 프로그램이 너무 오래 걸려 멈췄습니다", [Retry];
     ApprovalNeeded = "APPROVAL_NEEDED", "먼저 승인해야 하는 일입니다", [OpenSettings];
-    NetworkFailed = "NETWORK_FAILED", "인터넷에서 받지 못했습니다", [Retry];
+    NetworkFailed = "NETWORK_FAILED", "서버와 연결하지 못했습니다", [Retry];
     HashMismatch = "HASH_MISMATCH", "파일이 등록된 것과 달라 쓰지 않았습니다", [Retry];
     ModelMissing = "MODEL_MISSING", "필요한 모델을 아직 받지 않았습니다", [OpenSettings];
     ModelFailed = "MODEL_FAILED", "모델을 실행하지 못했습니다", [Retry];
@@ -94,7 +94,7 @@ error_codes! {
     BalanceLow = "BALANCE_LOW", "서비스 계정의 잔액이 모자랍니다", [Refresh];
     ServiceRefused = "SERVICE_REFUSED", "서비스가 요청을 처리하지 않았습니다", [EditInput];
     PriceChanged = "PRICE_CHANGED", "승인한 금액보다 비싸져 보내지 않았습니다", [Refresh];
-    PaymentUnknown = "PAYMENT_UNKNOWN", "확인 필요: 요청이 접수되었는지 알 수 없습니다", [OpenLog];
+    PaymentUnknown = "PAYMENT_UNKNOWN", "확인 필요: 요금이 나갔을 수 있어 다시 보내지 않았습니다. 서비스 사이트의 사용 내역을 확인해 주세요", [OpenLog];
     Cancelled = "CANCELLED", "작업을 취소했습니다", [Retry];
     Interrupted = "INTERRUPTED", "앱이 종료되어 작업이 중단되었습니다", [Retry];
     FileBusy = "FILE_BUSY", "다른 프로그램이 파일을 사용하고 있습니다", [Retry];

@@ -5,8 +5,25 @@
 // STUDIO_SHOTS에 폴더를 주면 화면 사진을 남긴다.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { check, png, sleep, withApp } from "./app_driver.mjs";
+
+// 유료 서비스인 척하는 서버. 응답은 공식 문서의 예시를 따른다.
+const orders = { free: 0, paid: 0 };
+const fake = createServer(async (q, a) => {
+  let body = "";
+  for await (const part of q) body += part;
+  const reply = (v) => a.end(JSON.stringify(v));
+  if (q.method === "GET") return reply({ status: "succeeded", result: { balance_cost: 0.05, model: "rd_lite", remaining_balance: 9.45, base64_images: [png(32).toString("base64")] } });
+  if (JSON.parse(body).check_cost) {
+    orders.free++;
+    return reply({ balance_cost: 0.05, model: "check_cost", base64_images: [], remaining_balance: 9.5 });
+  }
+  orders.paid++;
+  reply({ status: "accepted", task_id: "t1" });
+});
+await new Promise((r) => fake.listen(0, "127.0.0.1", r));
 
 await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const key = async (name, code) => {
@@ -232,7 +249,16 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const holds = (path) => readFileSync(path).includes(secret);
   const all = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name));
   check("키가 화면과 파일에 남지 않는다", !(await run(`return document.documentElement.outerHTML.includes(${JSON.stringify(secret)})`)) && !all(temp).filter((p) => !p.includes("webview") && !p.endsWith("library.lock")).some(holds));
-  await run(`await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키")`);
+
+  // 유료 생성 (REQ-M18-04, REQ-M18-11). 시험용 서버로만 보낸다.
+  await run(`await press("그림 생성"); await heading("그림 생성"); await fill("설명", "blue knight"); await press("비용 확인하기"); await see("$0.05가 듭니다"); await see("남은 돈: $9.50")`);
+  await shot("generate");
+  await run(`await fill("너비", "64"); await wait("비용이 사라짐", () => !document.body.innerText.includes("$0.05"))`);
+  check("비용을 보고 내용을 바꾸면 다시 확인해야 한다", orders.free === 1 && orders.paid === 0, orders);
+  await run(`await press("비용 확인하기"); await press("$0.05 쓰고 만들기"); await press("에셋 열기"); await heading("blue knight"); await see("Retro Diffusion, rd_lite"); await see("설명: blue knight"); await see("비용: $0.05")`);
+  await shot("generated");
+  check("승인한 뒤에 한 번만 보내고 비용을 남긴다", orders.paid === 1, orders);
+  await run(`await press("설정"); await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키"); await press("그림 생성"); await see("API 키가 필요합니다"); await press("설정에서 넣기")`);
 
   // 배경 제거 (REQ-M18-09). 목록만 보고 닫는다. 승인하지 않았으므로 아무것도 받지 않아야 한다.
   await run(`await press("받을 파일 보기"); await see("BiRefNet lite"); await see("라이선스 MIT"); await see("huggingface.co")`);
@@ -279,4 +305,4 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   }
   check("규격을 바꿔도 지난 결과의 기준점은 그대로다", await run(`return !!document.querySelector('[title="기준점 (64, 116)"]')`));
   check("화면 오류와 막힌 요청이 없다", problems.length === 0, problems);
-});
+}, { testServer: `http://127.0.0.1:${fake.address().port}` });

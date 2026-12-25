@@ -17,6 +17,7 @@ studio-processing = { path = "crates/processing" }
 studio-workflow = { path = "crates/workflow" }
 
 aseprite-loader = "0.4.2"
+base64 = "0.23.1"
 blake3 = "1.8.9"
 encoding_rs = "=0.8.35"
 gif = "0.14.2"

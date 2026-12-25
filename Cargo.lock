@@ -3851,6 +3851,7 @@ dependencies = [
 name = "studio-adapters"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "flate2",
  "keyring",
  "ort",
@@ -3905,6 +3906,7 @@ dependencies = [
 name = "studio-workflow"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "blake3",
  "encoding_rs",
  "rayon",

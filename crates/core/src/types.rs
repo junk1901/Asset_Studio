@@ -74,6 +74,7 @@ str_enum!(
 );
 str_enum!(JobKind {
     Import = "import", Pipeline = "pipeline", Export = "export", Maintenance = "maintenance",
+    Generate = "generate",
 });
 str_enum!(JobState {
     Queued = "queued", Running = "running", AwaitingReview = "awaiting_review",

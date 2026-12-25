@@ -13,18 +13,19 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use studio_adapters::model;
+use studio_adapters::{model, provider::Services};
 use studio_core::{
-    AppError, Cancel, ErrorCode, ExportRequest, ImportOptions, Job, JobEvent, JobItem, JobKind,
-    JobOutput, JobState, NodeState, Recipe, Result, SheetPack, SheetSplit, ToolInfo,
+    AppError, Cancel, Category, ErrorCode, ExportRequest, GenerateRequest, ImportOptions, Job,
+    JobEvent, JobItem, JobKind, JobOutput, JobState, NodeState, Recipe, Result, SheetPack,
+    SheetSplit, ToolInfo,
 };
 use studio_processing::{Limits, image_memory};
-use studio_storage::{Library, job, revision};
+use studio_storage::{Library, job, paid, revision};
 
 use crate::{
     Item,
     bundle::Unit,
-    export,
+    export, generate,
     graph::{self, Graph, PixelNodes},
     import::{self, import_file},
     matte::{self, ModelFiles},
@@ -84,6 +85,14 @@ pub enum JobSpec {
         inputs: Vec<PipelineInput>,
         /// 이 PC에서 찾은 파일. 화면에서 받지 않는다.
         files: ModelFiles,
+    },
+    /// 유료 서비스로 그림 한 장을 만든다.
+    Generate {
+        project_id: String,
+        category: Category,
+        request: GenerateRequest,
+        /// 사용자가 보고 승인한 금액. 이보다 비싸면 보내지 않는다.
+        approved_micros: u64,
     },
     /// 배경 제거에 필요한 파일을 받는다. 승인한 해시가 아니면 요청하지 않는다.
     Download {
@@ -220,6 +229,7 @@ impl JobSpec {
             | Self::SvgRaster { .. }
             | Self::RemoveBackground { .. } => JobKind::Pipeline,
             Self::Download { .. } => JobKind::Maintenance,
+            Self::Generate { .. } => JobKind::Generate,
             Self::Export { .. } => JobKind::Export,
         }
     }
@@ -235,6 +245,7 @@ impl JobSpec {
             | Self::SheetUnfold { project_id, .. }
             | Self::SheetAseprite { project_id, .. }
             | Self::SvgRaster { project_id, .. }
+            | Self::Generate { project_id, .. }
             | Self::RemoveBackground { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         })
@@ -248,6 +259,7 @@ impl JobSpec {
             }
             Self::Download { .. } => model::background().map(|f| f.name.to_owned()).into(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
+            Self::Generate { request, .. } => vec![generate::title(&request.prompt)],
             Self::SheetPack { name, .. } => vec![name.clone()],
             Self::SheetSplit { input, .. }
             | Self::SheetUnfold { input, .. }
@@ -273,7 +285,7 @@ impl JobSpec {
             Self::SheetUnfold { .. } | Self::SheetAseprite { .. } => sheet::unfold_need(),
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             Self::RemoveBackground { .. } => matte::need(),
-            Self::Download { .. } => Amounts {
+            Self::Download { .. } | Self::Generate { .. } => Amounts {
                 network: 1,
                 ..Amounts::memory(0)
             },
@@ -283,7 +295,7 @@ impl JobSpec {
     }
 
     /// 항목 하나를 실행한다. 결과를 등록할 때 `item.succeed`를 같은 트랜잭션에서 부른다.
-    fn run(&self, lib: &Library, index: usize, item: &Item) -> Result<()> {
+    fn run(&self, lib: &Library, services: &Services, index: usize, item: &Item) -> Result<()> {
         match self {
             Self::Import { units, options } => {
                 import_file(lib, &units[index], options, item)?.error_if_rejected()
@@ -325,6 +337,15 @@ impl JobSpec {
                 inputs,
                 files,
             } => matte::remove(lib, project_id, &inputs[index].revision_id, files, item).map(drop),
+            Self::Generate {
+                project_id,
+                category,
+                request,
+                ..
+            } => {
+                let provider = services.connect(request.service)?;
+                generate::run(lib, &*provider, (project_id, *category), request, item).map(drop)
+            }
             Self::Download { folder, approved } => {
                 let file = &model::background()[index];
                 file.approved(approved)?.fetch(folder, &item.cancel)?;
@@ -356,6 +377,7 @@ type Sink = Box<dyn Fn(JobEvent) + Send + Sync>;
 
 struct Shared {
     lib: Arc<Library>,
+    services: Arc<Services>,
     scheduler: Scheduler,
     cancels: Mutex<HashMap<String, Cancel>>,
     closing: AtomicBool,
@@ -371,15 +393,18 @@ pub struct Jobs {
 }
 
 impl Jobs {
+    /// 유료 서비스에 연결하지 않는다.
     pub fn start(
         lib: Arc<Library>,
         sink: impl Fn(JobEvent) + Send + Sync + 'static,
     ) -> Result<Self> {
-        Self::start_with(lib, Amounts::limits(), sink)
+        let offline = Services::testing("");
+        Self::start_with(lib, offline.into(), Amounts::limits(), sink)
     }
 
     pub fn start_with(
         lib: Arc<Library>,
+        services: Arc<Services>,
         limits: Amounts,
         sink: impl Fn(JobEvent) + Send + Sync + 'static,
     ) -> Result<Self> {
@@ -394,6 +419,7 @@ impl Jobs {
             .build_global();
         let shared = Arc::new(Shared {
             lib,
+            services,
             scheduler: Scheduler::new(limits),
             cancels: Mutex::default(),
             closing: AtomicBool::new(false),
@@ -439,9 +465,18 @@ impl Jobs {
                 .lib
                 .write(|tx| job::create_graph(tx, project_id, &json, g.rows()))?
         } else {
-            self.shared
-                .lib
-                .write(|tx| job::create(tx, spec.kind(), spec.project_id(), &json, labels.len()))?
+            self.shared.lib.write(|tx| {
+                let id = job::create(tx, spec.kind(), spec.project_id(), &json, labels.len())?;
+                if let JobSpec::Generate {
+                    request,
+                    approved_micros,
+                    ..
+                } = spec
+                {
+                    paid::approve(tx, &job::nodes(tx, &id)?[0].id, request, *approved_micros)?;
+                }
+                Ok(id)
+            })?
         };
         self.enqueue(&id)?;
         Ok(id)
@@ -576,7 +611,7 @@ impl Shared {
             )?
             .state
         } else {
-            run_items(context, id, &spec, nodes, &mut tick)?
+            run_items(context, &self.services, id, &spec, nodes, &mut tick)?
         };
         // 앱을 닫는 중이면 기록을 그대로 두고 다음 시작 때 복구한다.
         if state == JobState::Cancelled && self.closing.load(Ordering::Relaxed) {
@@ -598,6 +633,7 @@ impl Shared {
 /// 서로 상관없는 항목을 상한 안에서 동시에 실행한다.
 fn run_items(
     context: Context<'_>,
+    services: &Services,
     job_id: &str,
     spec: &JobSpec,
     nodes: Vec<job::Node>,
@@ -622,7 +658,7 @@ fn run_items(
                     cancel: context.cancel.clone(),
                     turn: Some(turn.clone()),
                 };
-                spec.run(context.lib, node.index, &item)
+                spec.run(context.lib, services, node.index, &item)
             })
         },
         |ended, queue| {
@@ -665,10 +701,13 @@ impl Throttle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
     use std::{
         fs,
         path::{Path, PathBuf},
     };
+    use studio_adapters::{mock::Server, provider::Secret};
+    use studio_core::Service;
     use studio_core::{Category, ImportOutcome, JobOutput, SourceInfo, SourceOrigin};
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::project;
@@ -997,7 +1036,13 @@ mod tests {
             memory: 1,
             ..Amounts::limits()
         };
-        let jobs = Jobs::start_with(lib.clone(), limits, move |e| drop(tx.send(e))).unwrap();
+        let jobs = Jobs::start_with(
+            lib.clone(),
+            Services::testing("").into(),
+            limits,
+            move |e| drop(tx.send(e)),
+        )
+        .unwrap();
         jobs.submit(&env.spec(env.pictures(10))).unwrap();
         assert_eq!(wait(&rx).state, JobState::Succeeded);
         assert_eq!(count(&lib, "asset"), 10);
@@ -1187,5 +1232,92 @@ mod tests {
         jobs.submit(&env.spec(env.pictures(30))).unwrap();
         let e = wait(&rx);
         assert_eq!((e.state, e.done, e.total), (JobState::Succeeded, 30, 30));
+    }
+
+    /// 응답은 공식 문서의 예시를 옮긴 것이다. 진짜 서비스에서 받은 것이 아니다.
+    #[test]
+    fn tc_m18_11_retro_diffusion_from_approval_to_asset() {
+        let env = Env::new();
+        let picture = base64::prelude::BASE64_STANDARD.encode(crate::testing::Env::picture(9));
+        let service = Server::start(move |r| {
+            let text = match r.line.as_str() {
+                "POST /inferences" if r.body.contains("check_cost") => {
+                    r#"{"balance_cost":0.05,"model":"check_cost","base64_images":[],"remaining_balance":9.5}"#.into()
+                }
+                "POST /inferences" if r.body.contains("나쁜") => {
+                    r#"{"status":"accepted","task_id":"bad"}"#.into()
+                }
+                "POST /inferences" => r#"{"status":"accepted","task_id":"good"}"#.into(),
+                "GET /inferences/tasks/bad" => {
+                    r#"{"status":"failed","error":{"code":"generation_failed","message":"no"}}"#.into()
+                }
+                _ => format!(
+                    r#"{{"status":"succeeded","result":{{"balance_cost":0.05,"base64_images":["{picture}"],"model":"rd_lite","remaining_balance":9.45}}}}"#
+                ),
+            };
+            Some((200, text.into_bytes()))
+        });
+        let services = Arc::new(Services::testing(&service.url));
+        let key = Secret::new("rdpk-test-0123").unwrap();
+        services.keys.set(Service::RetroDiffusion, key).unwrap();
+        let lib = env.open();
+        let (tx, rx) = mpsc::channel();
+        let jobs = Jobs::start_with(lib.clone(), services, Amounts::limits(), move |e| {
+            drop(tx.send(e))
+        })
+        .unwrap();
+        let spec = |prompt: &str, approved_micros| JobSpec::Generate {
+            project_id: env.project.clone(),
+            category: Category::Character,
+            request: GenerateRequest {
+                service: Service::RetroDiffusion,
+                style: "rd_lite__default".into(),
+                prompt: prompt.into(),
+                width: 32,
+                height: 32,
+                transparent: true,
+                seed: None,
+            },
+            approved_micros,
+        };
+        let paid = || {
+            let all = service.seen();
+            all.iter()
+                .filter(|r| r.line == "POST /inferences" && !r.body.contains("check_cost"))
+                .count()
+        };
+        // 승인한 금액이 견적보다 적으면 보내지 않는다.
+        jobs.submit(&spec("기사", 49_999)).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Failed);
+        assert_eq!(paid(), 0);
+
+        let id = jobs.submit(&spec("기사", 50_000)).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Succeeded);
+        assert_eq!(paid(), 1);
+        let item = jobs.items(&id).unwrap().remove(0);
+        let Some(JobOutput::Import(report)) = item.output else {
+            panic!("{item:?}")
+        };
+        let asset = report.asset_id.unwrap();
+        let made = lib
+            .read(|c| studio_storage::asset::detail(c, &asset))
+            .unwrap();
+        let made = made.generated.unwrap();
+        assert_eq!(
+            (made.request.prompt.as_str(), made.model.as_str()),
+            ("기사", "rd_lite")
+        );
+        assert_eq!(
+            (made.approved_micros, made.spent_micros),
+            (50_000, Some(50_000))
+        );
+
+        // 서비스가 실패를 알리면 다시 눌러도 새 승인 없이 보내지 않는다.
+        let id = jobs.submit(&spec("나쁜 기사", 50_000)).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Failed);
+        jobs.retry(&id).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Failed);
+        assert_eq!(paid(), 2);
+        assert_eq!(count(&lib, "asset"), 1);
     }
 }

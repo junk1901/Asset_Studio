@@ -130,7 +130,7 @@ pub fn background_download(s: S, approved: Vec<String>) -> Result<String> {
 pub fn service_list(s: S) -> Vec<ServiceInfo> {
     let one = |service: &Service| ServiceInfo {
         service: *service,
-        has_key: s.keys.get(*service).is_ok(),
+        has_key: s.services.keys.get(*service).is_ok(),
     };
     Service::ALL.iter().map(one).collect()
 }
@@ -138,12 +138,36 @@ pub fn service_list(s: S) -> Vec<ServiceInfo> {
 /// 키는 Windows 자격 증명에만 둔다. 화면으로 다시 보내지 않는다.
 #[tauri::command(async)]
 pub fn service_key_save(s: S, service: Service, key: String) -> Result<()> {
-    s.keys.set(service, Secret::new(&key)?)
+    s.services.keys.set(service, Secret::new(&key)?)
 }
 
 #[tauri::command(async)]
 pub fn service_key_remove(s: S, service: Service) -> Result<()> {
-    s.keys.remove(service)
+    s.services.keys.remove(service)
+}
+
+/// 무료로 비용을 묻는다. 아무것도 만들지 않는다.
+#[tauri::command(async)]
+pub fn generate_price(s: S, request: GenerateRequest) -> Result<GeneratePrice> {
+    s.services.connect(request.service)?.price(&request)
+}
+
+/// 사용자가 이 금액을 보고 승인했을 때만 부른다.
+#[tauri::command(async)]
+pub fn generate_start(
+    s: S,
+    project_id: String,
+    category: Category,
+    request: GenerateRequest,
+    approved_micros: u64,
+) -> Result<String> {
+    s.services.connect(request.service)?;
+    s.jobs()?.submit(&JobSpec::Generate {
+        project_id,
+        category,
+        request,
+        approved_micros,
+    })
 }
 
 // ---- 프로젝트

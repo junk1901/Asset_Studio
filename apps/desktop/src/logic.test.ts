@@ -14,6 +14,7 @@ import {
   hints,
   jobStatus,
   jobTitle,
+  money,
   mostUseful,
   moveFocus,
   parseRows,
@@ -340,4 +341,14 @@ test("줄이 많으면 볼 필요가 있는 것을 먼저 남긴다", () => {
   expect(mostUseful(3, 5, () => false)).toEqual([0, 1, 2]);
   expect(mostUseful(10, 3, (i) => i >= 8)).toEqual([0, 8, 9]);
   expect(mostUseful(10, 3, (i) => i >= 2)).toEqual([2, 3, 4]);
+});
+
+test("돈은 센트 아래 자리까지 보여 준다", () => {
+  expect([50_000, 7_930, 1_000_000, 0, 12_345_678].map(money)).toEqual([
+    "$0.05",
+    "$0.00793",
+    "$1.00",
+    "$0.00",
+    "$12.345678",
+  ]);
 });

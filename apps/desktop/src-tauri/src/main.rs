@@ -66,6 +66,8 @@ fn main() {
             commands::service_list,
             commands::service_key_save,
             commands::service_key_remove,
+            commands::generate_price,
+            commands::generate_start,
             commands::background_download,
             commands::background_remove,
             commands::tool_pick,

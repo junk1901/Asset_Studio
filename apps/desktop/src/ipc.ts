@@ -5,12 +5,15 @@ import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetPage } from "./bindings/AssetPage";
+import type { Category } from "./bindings/Category";
 import type { Comparison } from "./bindings/Comparison";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
 import type { ExportItemRequest } from "./bindings/ExportItemRequest";
 import type { ExportPlan } from "./bindings/ExportPlan";
 import type { ExportUsage } from "./bindings/ExportUsage";
 import type { Finding } from "./bindings/Finding";
+import type { GeneratePrice } from "./bindings/GeneratePrice";
+import type { GenerateRequest } from "./bindings/GenerateRequest";
 import type { ImportOptions } from "./bindings/ImportOptions";
 import type { Job } from "./bindings/Job";
 import type { JobEvent } from "./bindings/JobEvent";
@@ -101,6 +104,20 @@ export const ipc = {
     call<null>("service_key_save", { service, key }),
   serviceKeyRemove: (service: Service) =>
     call<null>("service_key_remove", { service }),
+  generatePrice: (request: GenerateRequest) =>
+    call<GeneratePrice>("generate_price", { request }),
+  generateStart: (
+    projectId: string,
+    category: Category,
+    request: GenerateRequest,
+    approvedMicros: number,
+  ) =>
+    call<string>("generate_start", {
+      projectId,
+      category,
+      request,
+      approvedMicros,
+    }),
   toolPick: (kind: ToolKind) => call<null>("tool_pick", { kind }),
   toolReset: (kind: ToolKind) => call<null>("tool_reset", { kind }),
   tagList: () => call<string[]>("tag_list"),
