@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useState } from "react";
+import { Fragment, lazy, Suspense, useState } from "react";
 import type { Route, Screen } from "./app";
 import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
@@ -18,6 +18,7 @@ import {
   approvalProblem,
   baseOf,
   CATEGORY,
+  drawable,
   fileSize,
   isAse,
   isImage,
@@ -29,6 +30,8 @@ import {
   money,
   ORIGIN,
   openErrors,
+  type Place,
+  placesOf,
   RIGHTS,
   rowStatus,
   STATE,
@@ -150,6 +153,8 @@ function Detail(
   const [rightId, setRight] = useState(revisions[0]?.id);
   const [preview, setPreview] = useState<PreviewInfo | null>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
+  /** 3D 화면에서 짚어 보는 검사 규칙. */
+  const [marked, setMarked] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [tagging, setTagging] = useState(false);
   const right = revisions.find((r) => r.id === rightId) ?? revisions[0];
@@ -206,9 +211,11 @@ function Detail(
   const pick = (id: string) => {
     setPreview(null);
     setSpot(null);
+    setMarked(null);
     setRight(id);
   };
   const found = preview?.findings ?? findings.data ?? [];
+  const marks = placesOf(found.find((f) => f.rule_id === marked));
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_18rem] items-start gap-4">
@@ -225,7 +232,7 @@ function Detail(
         ) : sound ? (
           <SoundView revision={right} />
         ) : right.model ? (
-          <ModelView revision={right} model={right.model} />
+          <ModelView revision={right} model={right.model} places={marks} />
         ) : (
           <p className="panel">
             {isPalette(right.format)
@@ -266,6 +273,8 @@ function Detail(
             error={findings.error}
             original={image && !preview && right.origin === "original"}
             onSpot={setSpot}
+            marked={marked}
+            onMark={setMarked}
           />
         )}
         <section className="panel space-y-2">
@@ -525,6 +534,8 @@ function Findings(props: {
   error: AppError | null;
   original: boolean;
   onSpot: (spot: Spot) => void;
+  marked: string | null;
+  onMark: (rule: string | null) => void;
 }) {
   return (
     <section className="panel space-y-2">
@@ -543,6 +554,8 @@ function Findings(props: {
         {props.findings.map((f) => {
           const first = f.evidence.first as [number, number] | undefined;
           const count = f.evidence.count as number | undefined;
+          const places = placesOf(f).length;
+          const on = props.marked === f.rule_id;
           return (
             <li key={f.rule_id}>
               <span className={f.severity === "error" ? "text-bad" : ""}>
@@ -555,6 +568,16 @@ function Findings(props: {
                   onClick={() => props.onSpot({ x: first[0], y: first[1] })}
                 >
                   {count?.toLocaleString()}픽셀, 첫 위치 ({first.join(", ")})
+                </button>
+              )}
+              {places > 0 && (
+                <button
+                  type="button"
+                  className="link block"
+                  aria-pressed={on}
+                  onClick={() => props.onMark(on ? null : f.rule_id)}
+                >
+                  {on ? "표시 지우기" : "모양에서 보기"}
                 </button>
               )}
             </li>
@@ -924,22 +947,40 @@ function Settings(props: {
   );
 }
 
-/** 3D 파일에 적힌 정보. 모델을 돌려 보는 화면은 아직 없다. */
-function ModelView(props: { revision: Revision; model: ModelInfo }) {
+const Viewer = lazy(() => import("./viewer"));
+
+/** 3D 모델의 모양과 파일에 적힌 정보. */
+function ModelView(props: {
+  revision: Revision;
+  model: ModelInfo;
+  places: Place[];
+}) {
   return (
-    <section className="panel space-y-2">
-      <h2>{props.revision.file_name}</h2>
-      <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-y-1 select-text">
-        {modelFacts(props.model).map(([name, value]) => (
-          <Fragment key={name}>
-            <dt className="text-soft">{name}</dt>
-            <dd className="break-words">{value}</dd>
-          </Fragment>
-        ))}
-      </dl>
-      <p className="text-soft">
-        {props.revision.format.toUpperCase()}, {fileSize(props.revision.size)}
-      </p>
-    </section>
+    <>
+      {drawable(props.revision) ? (
+        <Suspense>
+          <Viewer revision={props.revision} places={props.places} />
+        </Suspense>
+      ) : (
+        <p className="panel">
+          OBJ와 FBX는 100MB까지만 모양을 보여 줍니다. 정보와 검사 결과는 아래와
+          오른쪽에 있습니다.
+        </p>
+      )}
+      <section className="panel space-y-2">
+        <h2>{props.revision.file_name}</h2>
+        <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-y-1 select-text">
+          {modelFacts(props.model).map(([name, value]) => (
+            <Fragment key={name}>
+              <dt className="text-soft">{name}</dt>
+              <dd className="break-words">{value}</dd>
+            </Fragment>
+          ))}
+        </dl>
+        <p className="text-soft">
+          {props.revision.format.toUpperCase()}, {fileSize(props.revision.size)}
+        </p>
+      </section>
+    </>
   );
 }

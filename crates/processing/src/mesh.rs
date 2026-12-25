@@ -173,18 +173,20 @@ fn open_ufbx(format: &str, bytes: &[u8], read: Read<'_>, shapes: bool) -> Result
         size: None,
         in_meters: !obj,
     };
+    let mut shapes = if shapes {
+        check::ufbx_shapes(&scene)
+    } else {
+        vec![]
+    };
     Ok(Model {
         info,
-        span: ufbx_span(&scene).unwrap_or_default(),
-        shapes: if shapes {
-            check::ufbx_shapes(&scene)
-        } else {
-            vec![]
-        },
+        span: ufbx_span(&scene, &mut shapes).unwrap_or_default(),
+        shapes,
     })
 }
 
-fn ufbx_span(scene: &ufbx::Scene) -> Option<Span> {
+/// 모든 정점을 담는 상자. 지나는 길에 `shapes`의 정점이 놓인 자리도 적는다.
+fn ufbx_span(scene: &ufbx::Scene, shapes: &mut [check::Shape]) -> Option<Span> {
     let placed = || {
         scene
             .nodes
@@ -196,12 +198,19 @@ fn ufbx_span(scene: &ufbx::Scene) -> Option<Span> {
     }
     let mut span = Span::default();
     for (node, mesh) in placed() {
+        let mut shape = shapes
+            .get_mut(mesh.element.typed_id as usize)
+            .filter(|s| s.placed.is_empty());
         for v in mesh.skinned_position.values.iter() {
             let v = match mesh.skinned_is_local {
                 true => ufbx::transform_position(&node.geometry_to_world, *v),
                 false => *v,
             };
-            span.add([v.x as f32, v.y as f32, v.z as f32]);
+            let v = [v.x as f32, v.y as f32, v.z as f32];
+            span.add(v);
+            if let Some(shape) = &mut shape {
+                shape.placed.push(v);
+            }
         }
     }
     Some(span)
@@ -284,7 +293,7 @@ fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
             },
         })
         .collect();
-    let shapes = match &buffers {
+    let mut shapes = match &buffers {
         _ if !shapes => vec![],
         Some(buffers) => check::gltf_shapes(&doc, buffers)?,
         None => {
@@ -292,7 +301,7 @@ fn open_gltf(bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Model> {
                 .with_detail("모양이 든 파일(.bin)이 없습니다"));
         }
     };
-    let span = buffers.and_then(|b| gltf_span(&doc, &b));
+    let span = buffers.and_then(|b| gltf_span(&doc, &b, &mut shapes));
     Ok(Model {
         info,
         span: span.unwrap_or_default(),
@@ -319,7 +328,12 @@ fn moved(m: &Matrix, p: [f32; 3]) -> [f32; 3] {
 }
 
 /// 처음 자세에서 모든 정점을 담는 상자. 정점을 읽지 못하는 메시가 있으면 없다.
-fn gltf_span(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Option<Span> {
+/// 지나는 길에 `shapes`의 정점이 놓인 자리도 적는다.
+fn gltf_span(
+    doc: &gltf::Document,
+    buffers: &[Vec<u8>],
+    shapes: &mut [check::Shape],
+) -> Option<Span> {
     // 노드가 서로를 자식으로 둔 잘못된 파일도 있으므로 한 번 지난 노드는 다시 보지 않는다.
     let mut world: Vec<Option<Matrix>> = vec![None; doc.nodes().len()];
     let scene = doc.default_scene().or_else(|| doc.scenes().next())?;
@@ -351,6 +365,7 @@ fn gltf_span(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Option<Span> {
                 .map(|(j, inverse)| mul(&world[j.index()].unwrap_or(STILL), &inverse))
                 .collect()
         });
+        let mut shape = shapes.get_mut(mesh.index()).filter(|s| s.placed.is_empty());
         for p in mesh.primitives() {
             let Some(points) = p.get(&Semantic::Positions) else {
                 continue;
@@ -359,14 +374,22 @@ fn gltf_span(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Option<Span> {
             let reader = p.reader(data);
             let points = reader.read_positions()?;
             let weights = reader.read_joints(0).zip(reader.read_weights(0));
+            // 검사할 때도 점과 선은 건너뛴다. 순서가 어긋나면 엉뚱한 자리를 짚는다.
+            let mut shape = shape.as_mut().filter(|_| check::has_faces(p.mode()));
+            let mut add = |at| {
+                span.add(at);
+                if let Some(shape) = &mut shape {
+                    shape.placed.push(at);
+                }
+            };
             match (&pose, weights) {
                 (Some(pose), Some((joints, weights))) => {
                     let each = joints.into_u16().zip(weights.into_f32());
                     for (p, (joints, weights)) in points.zip(each) {
-                        span.add(bent(pose, p, joints, weights));
+                        add(bent(pose, p, joints, weights));
                     }
                 }
-                _ => points.for_each(|p| span.add(moved(&here, p))),
+                _ => points.for_each(|p| add(moved(&here, p))),
             }
         }
     }
@@ -507,7 +530,7 @@ mod tests {
         // 가슴뼈를 50cm 올리면 몸통이 늘어난다. 메시의 정점은 그대로다.
         let gltf = edited("[0,80,0]", "[0,130,0]");
         let fbx = String::from_utf8(file("robot-text.fbx")).unwrap();
-        let line = "\"Lcl Translation\", \"\", \"A\", 0.0, 0.0, ";
+        let line = "\"Lcl Translation\", \"\", \"A\",0.0,0.0,";
         let raised = fbx.replace(&format!("{line}80.0"), &format!("{line}130.0"));
         assert_ne!(raised, fbx);
         for (format, bytes) in [("gltf", gltf), ("fbx", raised.into_bytes())] {

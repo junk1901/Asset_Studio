@@ -5,11 +5,13 @@ import type { Job } from "./bindings/Job";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
+import { modelUrl } from "./ipc";
 import {
   approvalProblem,
   audioText,
   baseOf,
   cellGuess,
+  drawable,
   errorAt,
   fitZoom,
   gridSize,
@@ -441,4 +443,25 @@ describe("3D 모델의 정보", () => {
     const materials = Array.from({ length: 30 }, (_, i) => `m${i}`);
     expect(facts({ materials }).재질).toMatch(/^30개: m0, .*m19 외 10개$/);
   });
+});
+
+test("큰 OBJ와 FBX는 그리지 않는다", () => {
+  const drawn = (format: string, mb: number) =>
+    drawable({ format, size: mb * 1024 * 1024 });
+  expect(drawn("obj", 100)).toBe(true);
+  expect(drawn("obj", 101)).toBe(false);
+  expect(drawn("fbx", 101)).toBe(false);
+  expect(drawn("glb", 500)).toBe(true);
+});
+
+test("모델과 함께 쓰는 파일의 이름을 주소로 바꾼다", () => {
+  const base = "http://model.localhost/r/";
+  expect(modelUrl("r")).toBe(base);
+  expect(modelUrl("r", "../tex\\나 무%.png")).toBe(
+    `${base}..%2Ftex%5C%EB%82%98%20%EB%AC%B4%25.png`,
+  );
+  // glTF에는 이미 바뀐 이름이 적혀 있다.
+  expect(modelUrl("r", "../tex/나%20무.png", true)).toBe(
+    `${base}..%2Ftex%2F%EB%82%98%20%EB%AC%B4.png`,
+  );
 });

@@ -140,7 +140,8 @@ def fbx_tree():
     for _, m, *_ in (BODY, BASE):
         material[m] = add("Material", m, "Material", "", [node("ShadingModel", "lambert"), props(("DiffuseColor", "Color", "", "A", 0.4, 0.5, 0.6))])
     texture = add("Texture", "그림", "Texture", "", [node("FileName", "C:\\work\\robot.png"), node("RelativeFilename", "robot.png")])
-    links.append(("OP", texture, material["나무"], "DiffuseColor"))
+    video = add("Video", "그림", "Video", "Clip", [node("Type", "Clip"), node("Filename", "C:\\work\\robot.png"), node("RelativeFilename", "robot.png")])
+    links += [("OP", texture, material["나무"], "DiffuseColor"), ("OO", video, texture)]
     geometry = []
     for box in (BODY, BASE):
         flat = [i if n < 3 else -i - 1 for q in QUADS for n, i in enumerate(q)]
@@ -206,8 +207,9 @@ def fbx_text(tree, depth=0):
             v = values[0]
             out += [f"{tab}{name}: *{len(v)} {{", f"{tab}\ta: " + ",".join(map(repr, v)), f"{tab}}}"]
             continue
-        line = f"{tab}{name}: " + ", ".join(map(show, values))
-        out += [line + " {"] + fbx_text(kids, depth + 1) + [tab + "}"] if kids or name in ("Properties70",) else [line]
+        line = f"{tab}{name}: " + ", ".join(map(show, values[:4]))
+        line += "".join("," + show(v) for v in values[4:])  # 실제 FBX처럼 값 사이는 띄우지 않는다
+        out += [line + " {"] + fbx_text(kids, depth + 1) + [tab + "}"] if kids or name == "Properties70" or len(values) > 1 and isinstance(values[1], tuple) else [line]
     return out
 
 

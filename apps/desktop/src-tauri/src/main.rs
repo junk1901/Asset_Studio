@@ -50,6 +50,24 @@ fn main() {
                 });
             });
         })
+        .register_asynchronous_uri_scheme_protocol("model", |cx, request, reply| {
+            let app = cx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let found = app
+                    .state::<App>()
+                    .library()
+                    .and_then(|lib| studio_workflow::serve::model(&lib, request.uri().path()));
+                let mut sent = match found {
+                    Ok(file) => respond(200, file.mime, "no-store", file.bytes),
+                    Err(_) => respond(404, "text/plain", "no-store", vec![]),
+                };
+                // 화면 코드가 내용을 읽으려면 허락이 있어야 한다. 이 주소는 앱 안에서만 열린다.
+                let anyone = HeaderValue::from_static("*");
+                sent.headers_mut()
+                    .insert("access-control-allow-origin", anyone);
+                reply.respond(sent);
+            });
+        })
         .register_uri_scheme_protocol("preview", |cx, request| {
             let id = request.uri().path().trim_start_matches('/').to_owned();
             match cx.app_handle().state::<App>().preview(&id) {

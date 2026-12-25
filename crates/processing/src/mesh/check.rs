@@ -21,6 +21,8 @@ const NEAR: f64 = 1e-5;
 const TINY: f64 = 0.01;
 /// 검사할 정점과 면 모서리의 상한. 실제 내용 없이 큰 수만 적은 파일을 막는다.
 const MAX_CORNERS: usize = 1 << 26;
+/// 화면에서 짚어 줄 자리의 상한. 규칙마다 센다.
+const MAX_SPOTS: usize = 1000;
 /// 사람의 키로 볼 수 있는 범위(m).
 const HEIGHT: std::ops::RangeInclusive<f32> = 0.5..=3.0;
 /// 발이 바닥에서 이만큼 떨어져도 된다. 키에 대한 비율이다.
@@ -31,6 +33,8 @@ const FLOOR: f32 = 0.02;
 pub(super) struct Shape {
     name: String,
     points: Vec<[f32; 3]>,
+    /// 모델을 처음 자세로 놓았을 때 `points`가 있는 자리(m, Y축이 위). 여러 번 놓은 메시는 처음 것이다.
+    pub(super) placed: Vec<[f32; 3]>,
     /// 면마다 `points`의 번호를 차례로 잇는다.
     corners: Vec<u32>,
     /// 면이 끝나는 `corners`의 자리.
@@ -42,8 +46,12 @@ pub(super) struct Shape {
     uv_outside: usize,
 }
 
-/// 메시마다 찾은 곳의 수. 순서가 `RULES`와 같다.
-type Counts = [usize; RULES.len()];
+/// 한 규칙으로 찾은 수와, 화면에서 짚어 줄 `Shape::points`의 번호.
+#[derive(Default)]
+struct Found(usize, Vec<u32>);
+
+/// 메시마다 찾은 것. 순서가 `RULES`와 같다.
+type Counts = [Found; RULES.len()];
 
 const RULES: [(&str, Severity, &str); 11] = [
     (
@@ -96,13 +104,22 @@ pub fn validate(
             .unzip::<_, _, Vec<_>, Vec<_>>())
     })?;
     for (i, (rule, severity, what)) in RULES.into_iter().enumerate() {
-        let total: usize = counts.iter().map(|c: &Counts| c[i]).sum();
+        let total: usize = counts.iter().map(|c: &Counts| c[i].0).sum();
         if total == 0 {
             continue;
         }
-        let bad = model.shapes.iter().zip(&counts).filter(|(_, c)| c[i] > 0);
+        let bad = model.shapes.iter().zip(&counts).filter(|(_, c)| c[i].0 > 0);
         let names: Vec<_> = bad.map(|(s, _)| s.name.as_str()).collect();
         let mut evidence = json!({ "count": total, "meshes": &names[..names.len().min(20)] });
+        let spots = model.shapes.iter().zip(&counts).flat_map(|(s, c)| {
+            let ids = c[i].1.iter();
+            ids.filter_map(|id| s.placed.get(*id as usize))
+        });
+        let spots = spots.filter(|p| p.iter().all(|v| v.is_finite()));
+        let spots: Vec<_> = spots.take(MAX_SPOTS).collect();
+        if !spots.is_empty() {
+            evidence["spots"] = json!(spots);
+        }
         if rule == "mesh.boundary" {
             evidence["edges"] = edges.iter().sum::<usize>().into();
         }
@@ -204,6 +221,11 @@ fn outside(uv: [f32; 2]) -> bool {
     uv.iter().any(|v| !(-0.001..=1.001).contains(v))
 }
 
+pub(super) fn has_faces(mode: Mode) -> bool {
+    use Mode::{TriangleFan, TriangleStrip, Triangles};
+    matches!(mode, Triangles | TriangleStrip | TriangleFan)
+}
+
 pub(super) fn gltf_shapes(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Result<Vec<Shape>> {
     let data = |b: gltf::Buffer<'_>| buffers.get(b.index()).map(Vec::as_slice);
     let broken = || AppError::new(ErrorCode::FileTruncated);
@@ -224,11 +246,10 @@ pub(super) fn gltf_shapes(doc: &gltf::Document, buffers: &[Vec<u8>]) -> Result<V
             let Some(points) = p.get(&Semantic::Positions) else {
                 continue;
             };
-            let step = match p.mode() {
-                Mode::Triangles => 3,
-                Mode::TriangleStrip | Mode::TriangleFan => 1,
-                _ => continue,
-            };
+            if !has_faces(p.mode()) {
+                continue;
+            }
+            let step = if p.mode() == Mode::Triangles { 3 } else { 1 };
             let used = p.indices().map_or(points.count(), |a| a.count());
             spend(points.count())?;
             spend(used.saturating_mul(3 / step))?;
@@ -317,30 +338,35 @@ impl Groups {
     }
 }
 
+/// 합친 정점의 자리와, 거기 있던 첫 정점의 원래 번호.
+type Welded = ([f64; 3], u32);
+
 /// 좌표를 쓸 수 없는 정점.
 const BAD: u32 = u32::MAX;
 
-/// 가까운 정점을 합친다. 정점마다 새 번호를, 그리고 새 번호의 자리와 겹친 정점의 수를 돌려준다.
+/// 가까운 정점을 합친다. 정점마다 새 번호를, 그리고 새 번호의 자리와 원래 번호, 겹친 정점을 돌려준다.
 /// 정점을 나누는 형식에서는 자리가 똑같은 것은 세지 않는다.
 fn weld(
     points: &[[f32; 3]],
     splits: bool,
     lo: [f64; 3],
     near: f64,
-) -> (Vec<u32>, Vec<[f64; 3]>, usize) {
+) -> (Vec<u32>, Vec<Welded>, Vec<u32>) {
     // 칸을 크게 잡아 대부분 한 칸만 본다. 한 칸의 점들은 서로 `near`보다 멀어 얼마 되지 않는다.
     let cell = near * 8.0;
     let mut cells: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
     let mut seen: HashMap<[u32; 3], u32> = HashMap::new();
-    let (mut out, mut doubled): (Vec<[f64; 3]>, _) = (vec![], 0);
-    let mut find = |p: &[f32; 3]| {
+    let (mut out, mut doubled): (Vec<Welded>, _) = (vec![], vec![]);
+    let mut find = |(own, p): (u32, &[f32; 3])| {
         if p.iter().any(|v| !v.is_finite()) {
             return BAD;
         }
         // 0과 -0은 같은 자리다.
         let bits = p.map(|v| (v + 0.0).to_bits());
         if let Some(id) = seen.get(&bits) {
-            doubled += usize::from(!splits);
+            if !splits {
+                doubled.push(own);
+            }
             return *id;
         }
         let p = p.map(f64::from);
@@ -351,18 +377,18 @@ fn weld(
             for y in from[1]..=to[1] {
                 for z in from[2]..=to[2] {
                     let there = cells.get(&[x, y, z]).into_iter().flatten();
-                    let close = |i: &&u32| length(sub(out[**i as usize], p)) <= near;
+                    let close = |i: &&u32| length(sub(out[**i as usize].0, p)) <= near;
                     id = id.or(there.copied().find(|i| close(&i)));
                 }
             }
         }
         let id = match id {
             Some(id) => {
-                doubled += 1;
+                doubled.push(own);
                 id
             }
             None => {
-                out.push(p);
+                out.push((p, own));
                 let id = out.len() as u32 - 1;
                 cells.entry(at(0.0)).or_default().push(id);
                 id
@@ -371,7 +397,7 @@ fn weld(
         seen.insert(bits, id);
         id
     };
-    let ids = points.iter().map(&mut find).collect();
+    let ids = (0..).zip(points).map(&mut find).collect();
     (ids, out, doubled)
 }
 
@@ -408,22 +434,24 @@ fn inspect(shape: &Shape) -> (Counts, usize) {
     let diagonal = length(sub(hi, lo));
     let near = diagonal * NEAR;
     let (ids, points, doubled) = weld(&shape.points, shape.splits, lo, near);
-    let at = |i: u32| sub(points[i as usize], lo);
+    let at = |i: u32| sub(points[i as usize].0, lo);
 
     // 남길 면. 합친 뒤에도 정점이 셋 이상이고 같은 정점을 두 번 지나지 않는다.
-    let (mut corners, mut faces, mut degenerate) = (vec![], vec![], 0);
+    let (mut corners, mut faces, mut degenerate) = (vec![], vec![], vec![]);
     // 조각마다의 부피는 면마다 구한 값을 나중에 모은다.
     let mut volumes = vec![];
     let mut start = 0;
     for &end in &shape.ends {
         let face = &shape.corners[start..end];
         start = end;
+        // 없는 정점만 쓰는 면은 짚어 줄 자리가 없다. `placed`에서 찾지 못해 빠진다.
+        let first_id = face[0];
         let mut face: Vec<u32> = face
             .iter()
             .map(|i| ids.get(*i as usize).copied().unwrap_or(BAD))
             .collect();
         if face.contains(&BAD) {
-            degenerate += 1;
+            degenerate.push(first_id);
             continue;
         }
         let whole = face.len();
@@ -435,7 +463,7 @@ fn inspect(shape: &Shape) -> (Counts, usize) {
         each.sort_unstable();
         each.dedup();
         if face.len() < 3 || each.len() < face.len() {
-            degenerate += 1;
+            degenerate.push(first_id);
             continue;
         }
         let (mut normal, mut longest, mut volume) = ([0.0; 3], 0.0_f64, 0.0);
@@ -449,7 +477,7 @@ fn inspect(shape: &Shape) -> (Counts, usize) {
         }
         // 삼각형이라면 높이가 `near`보다 낮은 것이다.
         if face.len() < whole || length(normal) <= near * longest {
-            degenerate += 1;
+            degenerate.push(first_id);
         }
         let from = corners.len() as u32;
         corners.extend(face);
@@ -477,7 +505,8 @@ fn inspect(shape: &Shape) -> (Counts, usize) {
     let mut fans = Groups::new(corners.len());
     let mut rims = Groups::new(points.len());
     let mut open = vec![false; points.len()];
-    let (mut crowded, mut turned, mut rim) = (0, 0, vec![]);
+    // 모서리는 양 끝을 이어 적는다.
+    let (mut crowded, mut turned, mut rim) = (vec![], vec![], vec![]);
     for group in edges.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
         let (a, b, at_a, at_b, _) = group[0];
         for (_, _, x, y, _) in &group[1..] {
@@ -489,11 +518,11 @@ fn inspect(shape: &Shape) -> (Counts, usize) {
         match group.len() {
             1 => {
                 rims.join(a, b);
-                rim.push(a);
+                rim.extend([a, b]);
             }
             2 if forward == 1 => continue,
-            2 => turned += 1,
-            _ => crowded += 1,
+            2 => turned.extend([a, b]),
+            _ => crowded.extend([a, b]),
         }
         open[pieces.root(a) as usize] = true;
     }
@@ -507,7 +536,7 @@ fn inspect(shape: &Shape) -> (Counts, usize) {
     let pinched = touching
         .chunk_by(|a, b| a.0 == b.0)
         .filter(|g| g.len() > 1)
-        .count();
+        .map(|g| g[0].0);
 
     let mut parts: HashMap<u32, (Span, f64)> = HashMap::new();
     for (&(from, to), volume) in faces.iter().zip(volumes) {
@@ -519,26 +548,47 @@ fn inspect(shape: &Shape) -> (Counts, usize) {
             part.0.add(at(i).map(|v| v as f32));
         }
     }
-    let inverted =
-        |(root, (_, volume)): &(&u32, &(Span, f64))| !open[**root as usize] && *volume < 0.0;
-    let tiny = |(span, _): &&(Span, f64)| {
+    let mut parts: Vec<_> = parts.into_iter().collect();
+    parts.sort_unstable_by_key(|(root, _)| *root);
+    let pieces_where = |keep: &dyn Fn(u32, &Span, f64) -> bool| {
+        let kept = parts.iter().filter(|(root, (s, v))| keep(*root, s, *v));
+        kept.map(|(root, _)| *root).collect::<Vec<_>>()
+    };
+    let inverted = pieces_where(&|root, _, volume| !open[root as usize] && volume < 0.0);
+    let tiny = pieces_where(&|_, span, _| {
         let size = span.size().unwrap_or_default().map(f64::from);
         length(size) < diagonal * TINY
+    });
+    let apart = if parts.len() > 1 {
+        pieces_where(&|_, _, _| true)
+    } else {
+        vec![]
     };
+
+    let holes = rims.count(rim.iter().copied());
+    let open_edges = rim.len() / 2;
+    // 합친 번호를 원래 번호로 되돌린다.
+    let first = |ids: Vec<u32>| {
+        let mut ids: Vec<_> = ids.into_iter().map(|i| points[i as usize].1).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    let each = |ids: Vec<u32>| Found(ids.len(), first(ids));
     let counts = [
-        crowded,
-        pinched,
-        rims.count(rim.iter().copied()),
-        turned,
-        parts.iter().filter(inverted).count(),
-        doubled,
-        degenerate,
-        if parts.len() > 1 { parts.len() } else { 0 },
-        parts.values().filter(tiny).count(),
-        usize::from(shape.uv_missing),
-        shape.uv_outside,
+        Found(crowded.len() / 2, first(crowded)),
+        each(pinched.collect()),
+        Found(holes, first(rim)),
+        Found(turned.len() / 2, first(turned)),
+        each(inverted),
+        Found(doubled.len(), doubled),
+        Found(degenerate.len(), degenerate),
+        each(apart),
+        each(tiny),
+        Found(usize::from(shape.uv_missing), vec![]),
+        Found(shape.uv_outside, vec![]),
     ];
-    (counts, rim.len())
+    (counts, open_edges)
 }
 
 #[cfg(test)]
@@ -807,6 +857,60 @@ mod tests {
     }
 
     #[test]
+    fn places_are_where_the_viewer_draws_them() {
+        let spots = |found: &[Finding], rule: &str| {
+            let f = found.iter().find(|f| f.rule_id == rule).unwrap();
+            serde_json::from_value::<Vec<[f32; 3]>>(f.evidence["spots"].clone()).unwrap()
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3);
+        // 몸통의 마지막 면을 빼면 네 귀퉁이가 열린다. glTF는 cm와 뼈를, FBX는 cm와 Z축을 거친다.
+        let gltf = gltf(|v| v["accessors"][5]["count"] = json!(30));
+        let text = String::from_utf8(file("robot-text.fbx")).unwrap();
+        let fbx = text.replacen(",1,5,7,-4", "", 1);
+        let fbx = fbx.replacen("PolygonVertexIndex: *24", "PolygonVertexIndex: *20", 1);
+        assert_ne!(fbx, text);
+        for (format, bytes) in [("gltf", gltf), ("fbx", fbx.into_bytes())] {
+            let found = validate(format, &bytes, &beside, Category::Prop, None).unwrap();
+            let spots = spots(&found, "mesh.boundary");
+            assert_eq!(spots.len(), 4, "{format}");
+            for want in [
+                [-0.3, 0.1, 0.2],
+                [0.3, 0.1, 0.2],
+                [0.3, 1.7, 0.2],
+                [-0.3, 1.7, 0.2],
+            ] {
+                assert!(spots.iter().any(|s| near(*s, want)), "{format} {spots:?}");
+            }
+        }
+
+        let mut split = cube([0.0; 3], 0);
+        split.0.push([1e-6, 0.0, 0.0]);
+        split.1[0][0] = 8;
+        assert_eq!(
+            spots(&prop(split), "mesh.duplicate_vertex"),
+            [[1e-6, 0.0, 0.0]]
+        );
+        // 앞에 겹친 정점이 있으면 합친 번호와 파일의 번호가 어긋난다.
+        let mut shifted = cube([0.0; 3], 1);
+        shifted.0.insert(0, [0.0; 3]);
+        shifted.1[0][0] = 0;
+        shifted.1.pop();
+        let rim = spots(&prop(shifted), "mesh.boundary");
+        assert!(rim.len() == 4 && rim.iter().all(|p| p[2] == 1.0), "{rim:?}");
+        let mut flat = cube([0.0; 3], 0);
+        for i in 0..1500 {
+            let at = f64::from(i) * 10.0;
+            let first = flat.0.len();
+            flat.0
+                .extend([[at, 5.0, 0.0], [at, 6.0, 0.0], [at, 5.0, 1.0]]);
+            flat.1.push(vec![first, first + 1, first + 2]);
+        }
+        let found = prop(flat);
+        assert_eq!(spots(&found, "mesh.boundary").len(), MAX_SPOTS);
+        assert_eq!(found[0].evidence["count"], 1500, "수는 끝까지 센다");
+    }
+
+    #[test]
     fn close_vertices_are_joined_across_cells() {
         let points = [
             [7.6, 0.0, 0.0],
@@ -818,8 +922,12 @@ mod tests {
         ];
         let (ids, kept, doubled) = weld(&points, true, [0.0; 3], 1.0);
         assert_eq!(ids, [0, 0, 1, 2, 2, BAD]);
-        assert_eq!((kept.len(), doubled), (3, 1), "0과 -0은 똑같은 자리다");
-        assert_eq!(weld(&points, false, [0.0; 3], 1.0).2, 2);
+        assert_eq!(
+            (kept.len(), doubled.len()),
+            (3, 1),
+            "0과 -0은 똑같은 자리다"
+        );
+        assert_eq!(weld(&points, false, [0.0; 3], 1.0).2.len(), 2);
     }
 
     /// 사면체의 네 점과 `parts`(그리는 방식, 정점이 시작하는 자리, 번호)로 만든 메시를 검사한다.
@@ -871,5 +979,12 @@ mod tests {
         let parts: &[(u32, u32, &[u16])] =
             &[(4, 1, &[0, 1, 2]), (4, 0, &[0, 2, 1, 2, 0, 3, 0, 1, 3])];
         assert_eq!(tetrahedron(parts), []);
+        // 앞에 든 선은 검사하지 않는다. 그 점을 세면 엉뚱한 자리를 짚는다.
+        let parts: &[(u32, u32, &[u16])] = &[(1, 1, &[0, 1]), (4, 0, &[0, 2, 1])];
+        let spots = &tetrahedron(parts)[0].evidence["spots"];
+        assert_eq!(
+            *spots,
+            json!([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        );
     }
 }

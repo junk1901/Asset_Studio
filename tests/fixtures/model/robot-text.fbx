@@ -7,33 +7,38 @@ FBXHeaderExtension:  {
 GlobalSettings:  {
 	Version: 1000
 	Properties70:  {
-		P: "UpAxis", "int", "Integer", "", 2
-		P: "UpAxisSign", "int", "Integer", "", 1
-		P: "FrontAxis", "int", "Integer", "", 1
-		P: "FrontAxisSign", "int", "Integer", "", -1
-		P: "CoordAxis", "int", "Integer", "", 0
-		P: "CoordAxisSign", "int", "Integer", "", 1
-		P: "UnitScaleFactor", "double", "Number", "", 1.0
+		P: "UpAxis", "int", "Integer", "",2
+		P: "UpAxisSign", "int", "Integer", "",1
+		P: "FrontAxis", "int", "Integer", "",1
+		P: "FrontAxisSign", "int", "Integer", "",-1
+		P: "CoordAxis", "int", "Integer", "",0
+		P: "CoordAxisSign", "int", "Integer", "",1
+		P: "UnitScaleFactor", "double", "Number", "",1.0
 	}
 }
 Objects:  {
 	Material: 1000, "Material::몸", "" {
 		ShadingModel: "lambert"
 		Properties70:  {
-			P: "DiffuseColor", "Color", "", "A", 0.4, 0.5, 0.6
+			P: "DiffuseColor", "Color", "", "A",0.4,0.5,0.6
 		}
 	}
 	Material: 1001, "Material::나무", "" {
 		ShadingModel: "lambert"
 		Properties70:  {
-			P: "DiffuseColor", "Color", "", "A", 0.4, 0.5, 0.6
+			P: "DiffuseColor", "Color", "", "A",0.4,0.5,0.6
 		}
 	}
 	Texture: 1002, "Texture::그림", "" {
 		FileName: "C:\work\robot.png"
 		RelativeFilename: "robot.png"
 	}
-	Geometry: 1003, "Geometry::몸통", "Mesh" {
+	Video: 1003, "Video::그림", "Clip" {
+		Type: "Clip"
+		Filename: "C:\work\robot.png"
+		RelativeFilename: "robot.png"
+	}
+	Geometry: 1004, "Geometry::몸통", "Mesh" {
 		Vertices: *24 {
 			a: -30.0,20.0,10.0,-30.0,-20.0,10.0,-30.0,20.0,170.0,-30.0,-20.0,170.0,30.0,20.0,10.0,30.0,-20.0,10.0,30.0,20.0,170.0,30.0,-20.0,170.0
 		}
@@ -67,10 +72,10 @@ Objects:  {
 			}
 		}
 	}
-	Model: 1004, "Model::몸통", "Mesh" {
+	Model: 1005, "Model::몸통", "Mesh" {
 		Version: 232
 	}
-	Geometry: 1005, "Geometry::받침", "Mesh" {
+	Geometry: 1006, "Geometry::받침", "Mesh" {
 		Vertices: *24 {
 			a: -50.0,50.0,0.0,-50.0,-50.0,0.0,-50.0,50.0,10.0,-50.0,-50.0,10.0,50.0,50.0,0.0,50.0,-50.0,0.0,50.0,50.0,10.0,50.0,-50.0,10.0
 		}
@@ -104,20 +109,21 @@ Objects:  {
 			}
 		}
 	}
-	Model: 1006, "Model::받침", "Mesh" {
+	Model: 1007, "Model::받침", "Mesh" {
 		Version: 232
 	}
-	Deformer: 1007, "Deformer::", "Skin"
-	Model: 1008, "Model::허리", "LimbNode" {
+	Deformer: 1008, "Deformer::", "Skin" {
+	}
+	Model: 1009, "Model::허리", "LimbNode" {
 		Version: 232
 		Properties70:  {
-			P: "Lcl Translation", "Lcl Translation", "", "A", 0.0, 0.0, 10.0
+			P: "Lcl Translation", "Lcl Translation", "", "A",0.0,0.0,10.0
 		}
 	}
-	NodeAttribute: 1009, "NodeAttribute::허리", "LimbNode" {
+	NodeAttribute: 1010, "NodeAttribute::허리", "LimbNode" {
 		TypeFlags: "Skeleton"
 	}
-	Deformer: 1010, "SubDeformer::허리", "Cluster" {
+	Deformer: 1011, "SubDeformer::허리", "Cluster" {
 		Indexes: *4 {
 			a: 0,1,4,5
 		}
@@ -131,16 +137,16 @@ Objects:  {
 			a: 1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,10.0,1.0
 		}
 	}
-	Model: 1011, "Model::가슴", "LimbNode" {
+	Model: 1012, "Model::가슴", "LimbNode" {
 		Version: 232
 		Properties70:  {
-			P: "Lcl Translation", "Lcl Translation", "", "A", 0.0, 0.0, 80.0
+			P: "Lcl Translation", "Lcl Translation", "", "A",0.0,0.0,80.0
 		}
 	}
-	NodeAttribute: 1012, "NodeAttribute::가슴", "LimbNode" {
+	NodeAttribute: 1013, "NodeAttribute::가슴", "LimbNode" {
 		TypeFlags: "Skeleton"
 	}
-	Deformer: 1013, "SubDeformer::가슴", "Cluster" {
+	Deformer: 1014, "SubDeformer::가슴", "Cluster" {
 		Indexes: *4 {
 			a: 2,3,6,7
 		}
@@ -154,21 +160,22 @@ Objects:  {
 			a: 1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,90.0,1.0
 		}
 	}
-	AnimationStack: 1014, "AnimStack::idle", "" {
+	AnimationStack: 1015, "AnimStack::idle", "" {
 		Properties70:  {
-			P: "LocalStart", "KTime", "Time", "", 0
-			P: "LocalStop", "KTime", "Time", "", 23093079000
-			P: "ReferenceStart", "KTime", "Time", "", 0
-			P: "ReferenceStop", "KTime", "Time", "", 23093079000
+			P: "LocalStart", "KTime", "Time", "",0
+			P: "LocalStop", "KTime", "Time", "",23093079000
+			P: "ReferenceStart", "KTime", "Time", "",0
+			P: "ReferenceStop", "KTime", "Time", "",23093079000
 		}
 	}
-	AnimationLayer: 1015, "AnimLayer::BaseLayer", ""
-	AnimationCurveNode: 1016, "AnimCurveNode::R", "" {
+	AnimationLayer: 1016, "AnimLayer::BaseLayer", "" {
+	}
+	AnimationCurveNode: 1017, "AnimCurveNode::R", "" {
 		Properties70:  {
-			P: "d|Z", "Number", "", "A", 0.0
+			P: "d|Z", "Number", "", "A",0.0
 		}
 	}
-	AnimationCurve: 1017, "AnimCurve::", "" {
+	AnimationCurve: 1018, "AnimCurve::", "" {
 		Default: 0.0
 		KeyVer: 4008
 		KeyTime: *2 {
@@ -187,21 +194,22 @@ Objects:  {
 			a: 2
 		}
 	}
-	AnimationStack: 1018, "AnimStack::walk", "" {
+	AnimationStack: 1019, "AnimStack::walk", "" {
 		Properties70:  {
-			P: "LocalStart", "KTime", "Time", "", 0
-			P: "LocalStop", "KTime", "Time", "", 55423389600
-			P: "ReferenceStart", "KTime", "Time", "", 0
-			P: "ReferenceStop", "KTime", "Time", "", 55423389600
+			P: "LocalStart", "KTime", "Time", "",0
+			P: "LocalStop", "KTime", "Time", "",55423389600
+			P: "ReferenceStart", "KTime", "Time", "",0
+			P: "ReferenceStop", "KTime", "Time", "",55423389600
 		}
 	}
-	AnimationLayer: 1019, "AnimLayer::BaseLayer", ""
-	AnimationCurveNode: 1020, "AnimCurveNode::R", "" {
+	AnimationLayer: 1020, "AnimLayer::BaseLayer", "" {
+	}
+	AnimationCurveNode: 1021, "AnimCurveNode::R", "" {
 		Properties70:  {
-			P: "d|Z", "Number", "", "A", 0.0
+			P: "d|Z", "Number", "", "A",0.0
 		}
 	}
-	AnimationCurve: 1021, "AnimCurve::", "" {
+	AnimationCurve: 1022, "AnimCurve::", "" {
 		Default: 0.0
 		KeyVer: 4008
 		KeyTime: *2 {
@@ -223,27 +231,28 @@ Objects:  {
 }
 Connections:  {
 	C: "OP", 1002, 1001, "DiffuseColor"
-	C: "OO", 1004, 0
-	C: "OO", 1003, 1004
-	C: "OO", 1000, 1004
-	C: "OO", 1006, 0
-	C: "OO", 1005, 1006
-	C: "OO", 1001, 1006
-	C: "OO", 1007, 1003
-	C: "OO", 1008, 0
-	C: "OO", 1009, 1008
-	C: "OO", 1010, 1007
-	C: "OO", 1008, 1010
+	C: "OO", 1003, 1002
+	C: "OO", 1005, 0
+	C: "OO", 1004, 1005
+	C: "OO", 1000, 1005
+	C: "OO", 1007, 0
+	C: "OO", 1006, 1007
+	C: "OO", 1001, 1007
+	C: "OO", 1008, 1004
+	C: "OO", 1009, 0
+	C: "OO", 1010, 1009
 	C: "OO", 1011, 1008
-	C: "OO", 1012, 1011
-	C: "OO", 1013, 1007
-	C: "OO", 1011, 1013
-	C: "OO", 1015, 1014
+	C: "OO", 1009, 1011
+	C: "OO", 1012, 1009
+	C: "OO", 1013, 1012
+	C: "OO", 1014, 1008
+	C: "OO", 1012, 1014
 	C: "OO", 1016, 1015
-	C: "OP", 1016, 1011, "Lcl Rotation"
-	C: "OP", 1017, 1016, "d|Z"
-	C: "OO", 1019, 1018
+	C: "OO", 1017, 1016
+	C: "OP", 1017, 1012, "Lcl Rotation"
+	C: "OP", 1018, 1017, "d|Z"
 	C: "OO", 1020, 1019
-	C: "OP", 1020, 1011, "Lcl Rotation"
-	C: "OP", 1021, 1020, "d|Z"
+	C: "OO", 1021, 1020
+	C: "OP", 1021, 1012, "Lcl Rotation"
+	C: "OP", 1022, 1021, "d|Z"
 }

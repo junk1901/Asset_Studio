@@ -196,4 +196,14 @@ export const thumbUrl = (revisionId: string, size: 128 | 256 | 512 | "full") =>
   `http://thumb.localhost/${revisionId}/${size}`;
 export const soundUrl = (revisionId: string) =>
   `http://sound.localhost/${revisionId}`;
+/**
+ * 3D 모델이나, `name`을 주면 모델과 함께 보관한 파일의 주소. 이름의 `/`는 주소의 칸이 아니다.
+ * glTF에 적힌 이름은 이미 `%20`처럼 바뀌어 있다.
+ */
+export const modelUrl = (revisionId: string, name = "", escaped = false) =>
+  `http://model.localhost/${revisionId}/${
+    escaped
+      ? name.replace(/[^%\w.-]/gu, encodeURIComponent)
+      : encodeURIComponent(name)
+  }`;
 export const previewUrl = (id: string) => `http://preview.localhost/${id}`;

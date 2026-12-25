@@ -335,6 +335,38 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("model");
   check("3D 모델의 크기와 애니메이션을 보여 준다", true);
 
+  // 모델을 돌려 본다. (TC-M07-09)
+  const drawn = `const view = () => document.querySelector("[data-size]");
+    // 지금 그려진 그림을 256칸 너비로 줄인 것
+    const look = () => {
+      const from = view().querySelector("canvas"), to = new OffscreenCanvas(256, 128).getContext("2d");
+      to.drawImage(from, 0, 0, 256, 128);
+      return to.getImageData(0, 0, 256, 128).data;
+    };
+    // 빈 곳인지 아닌지가 다른 칸의 비율
+    const apart = (a, b) => { let n = 0; for (let i = 3; i < a.length; i += 4) n += (a[i] > 127) !== (b[i] > 127); return n / (a.length / 4); };
+    await wait("모양", () => view()?.dataset.size);
+    await new Promise((r) => setTimeout(r, 500));`;
+  const robot = await run(`${drawn} window.first = look(); const p = first; let brown = 0;
+    for (let i = 0; i < p.length; i += 4) brown += p[i + 3] > 200 && p[i] > p[i + 2] * 1.8;
+    return { size: view().dataset.size, brown, filled: apart(p, new Uint8ClampedArray(p.length)) }`);
+  check("TC-M07-09 모델이 실제 크기로 그려진다", robot.size === "1.000 1.700 1.000" && robot.filled > 0.05, robot);
+  check("함께 둔 그림이 입혀진다", robot.brown > 200, robot);
+  const mid = await run(`const b = document.querySelector("[data-size]").getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }`);
+  const mouse = (type, x, y, more) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 1, ...more });
+  await mouse("mousePressed", mid.x, mid.y, { clickCount: 1 });
+  await mouse("mouseMoved", mid.x + 120, mid.y + 30);
+  await mouse("mouseReleased", mid.x + 120, mid.y + 30, { clickCount: 1 });
+  const turned = await run(`${drawn} window.second = look(); return apart(first, second)`);
+  await mouse("mouseWheel", mid.x, mid.y, { button: "none", buttons: 0, deltaX: 0, deltaY: -300 });
+  const near = await run(`${drawn} return apart(second, look())`);
+  await shot("model-turned");
+  await run(`document.querySelector("[data-size]").focus()`);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37, modifiers: 8 });
+  const back = await run(`${drawn} const before = look(); await press("확대"); const zoomed = apart(before, look()); await press("처음 위치로"); return { zoomed, home: apart(first, look()) }`);
+  check("모델을 돌리고 확대하고 처음으로 되돌린다", turned > 0.01 && near > 0.01 && back.zoomed > 0.01 && back.home === 0, { turned, near, back });
+  check("모델을 닫으면 GPU 자원을 놓는다", await run(`const gl = document.querySelector("[data-size] canvas").getContext("webgl2"); const open = gl.isContextLost(); await press("목록"); await tile("robot"); return !open && gl.isContextLost()`));
+
   // 규격
   await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64"); await fill("3D 삼각형 상한", "20")`);
   await shot("preset-dialog");
@@ -352,6 +384,33 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`all("section label input[type=checkbox]").filter((c) => c.labels[0].innerText.includes("예외로 허용")).forEach((c) => c.click());
     await fill("사유", "참고용 원본"); await press("승인"); await see("지금 상태: 승인됨")`);
   check("예외와 사유를 적으면 승인된다", true);
+
+  // 같은 로봇이면 형식이 달라도 같은 크기와 방향으로 보인다. FBX는 cm 단위에 Z축이 위다.
+  const models = join(process.cwd(), "tests/fixtures/model");
+  const holed = readFileSync(join(models, "robot-text.fbx"), "utf8").replace(",1,5,7,-4", "").replace("PolygonVertexIndex: *24", "PolygonVertexIndex: *20");
+  writeFileSync(join(temp, "구멍.fbx"), holed);
+  for (const [name, ...others] of [["robot.glb"], ["robot.fbx", "robot.png"], ["robot.obj", "robot.mtl", "robot.png"]]) {
+    const title = name.replace(".", " ");
+    const main = join(temp, `${title}.${name.slice(-3)}`);
+    copyFileSync(join(models, name), main);
+    for (const f of others) copyFileSync(join(models, f), join(temp, f));
+    pick(main, ...others.map((f) => join(temp, f)));
+    await run(`await press("가져오기"); await press("파일 고르기"); await see("${title}"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("${title}"); await heading("${title}")`);
+    const same = await run(`${drawn} const now = look(); let brown = 0; for (let i = 0; i < now.length; i += 4) brown += now[i + 3] > 200 && now[i] > now[i + 2] * 1.8; return { size: view().dataset.size, apart: apart(first, now), brown }`);
+    await shot(`model-${name.slice(-3)}`);
+    check(`${name}도 glTF와 같은 모양으로 보인다`, same.size === "1.000 1.700 1.000" && same.apart < 0.01 && same.brown > 200, same);
+  }
+  pick(join(temp, "구멍.fbx"));
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("구멍"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("구멍"); await heading("구멍"); await see("구멍이나 열린 가장자리 1개")`);
+  const spots = await run(`${drawn} const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += Math.abs(a[i] - b[i]) > 20; return n; };
+    const plain = look(); await press("모양에서 보기"); await wait("표시", () => button("표시 지우기")); await new Promise((r) => setTimeout(r, 100)); return differ(plain, look())`);
+  await shot("model-spots");
+  const cleared = await run(`${drawn} const with_ = look(); await press("표시 지우기"); await wait("지움", () => button("모양에서 보기")); await new Promise((r) => setTimeout(r, 100)); let n = 0; const b = look(); for (let i = 0; i < b.length; i++) n += Math.abs(b[i] - with_[i]) > 20; return n`);
+  check("검사에서 찾은 구멍을 모양에서 짚어 준다", spots > 10 && cleared > 10, { spots, cleared });
+  // 그림을 일부러 함께 넣지 않았다. 그림이 없어도 모양은 보인다.
+  const lost = problems.findIndex((p) => p.includes("404") && p.endsWith("/robot.png"));
+  check("그림이 빠진 모델도 새까맣지 않게 보인다", lost >= 0 && (await run(`${drawn} const p = look(); let blue = 0; for (let i = 0; i < p.length; i += 4) blue += p[i + 3] > 200 && p[i + 2] > 120; return blue`)) > 1000);
+  problems.splice(lost, 1);
 
   for (const theme of ["light", "dark"]) {
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
