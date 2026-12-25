@@ -4,7 +4,15 @@ import type { License } from "./License";
 import type { Revision } from "./Revision";
 import type { SourceInfo } from "./SourceInfo";
 
-export type AssetDetail = { row: AssetRow, source: SourceInfo, original_path: string | null, licenses: Array<License>, 
+export type AssetDetail = { row: AssetRow, source: SourceInfo, original_path: string | null, 
+/**
+ * 원본과 함께 보관한 파일의 상대 경로.
+ */
+files: Array<string>, 
+/**
+ * 원본이 가리키지만 가져올 때 없었던 파일.
+ */
+missing_files: Array<string>, licenses: Array<License>, 
 /**
  * 권리를 확인하는 데 빠진 항목.
  */

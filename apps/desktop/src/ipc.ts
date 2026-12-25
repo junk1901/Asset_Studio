@@ -73,6 +73,9 @@ export const ipc = {
     call<Project>("project_update", { id, change }),
 
   pickFiles: () => call<Picked | null>("pick_files"),
+  /** 가져올 것을 고른다. 폴더와 ZIP은 안에 든 것이 하나씩 나온다. */
+  pickImport: (folder: boolean) =>
+    call<Picked | null>("pick_import", { folder }),
   importStart: (token: string, options: ImportOptions) =>
     call<string>("import_start", { token, options }),
 

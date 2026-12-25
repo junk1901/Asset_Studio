@@ -51,7 +51,7 @@ impl Env {
         };
         let r = import_file(
             &self.lib,
-            &self.file(name, bytes),
+            &self.file(name, bytes).into(),
             &options,
             &Item::default(),
         )
@@ -177,6 +177,8 @@ fn make_demo_library() {
                     },
                     file_name: &format!("대량 {i:05}.png"),
                     hash: &hash,
+                    with: &[],
+                    sheet: None,
                     source: &Env::source(SourceOrigin::Unknown),
                     original_path: "",
                     detail: serde_json::json!({}),

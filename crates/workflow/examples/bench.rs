@@ -100,7 +100,7 @@ fn main() -> Result<()> {
     };
     time("가져오기", &mut || {
         run(&JobSpec::Import {
-            paths: paths.clone(),
+            units: paths.iter().cloned().map(Into::into).collect(),
             options: ImportOptions {
                 project_id: project_id.clone(),
                 category: Category::Character,

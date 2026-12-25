@@ -7,7 +7,11 @@ use std::{
 
 use studio_core::{AppError, ErrorCode, JobEvent, Picked, Result, new_id};
 use studio_storage::Library;
-use studio_workflow::{import::long_path, jobs::Jobs};
+use studio_workflow::{
+    bundle::{self, Unit},
+    import::long_path,
+    jobs::Jobs,
+};
 use tauri::{AppHandle, Manager, ipc::Channel};
 
 /// 웹 화면에는 넘기지 않는, 앱이 떠 있는 동안의 상태.
@@ -17,6 +21,7 @@ pub struct App {
     /// 마지막으로 라이브러리를 여는 데 실패한 이유.
     problem: Mutex<Option<AppError>>,
     picked: Mutex<HashMap<String, Vec<PathBuf>>>,
+    units: Mutex<HashMap<String, Vec<Unit>>>,
     previews: Mutex<VecDeque<(String, Vec<u8>)>>,
     listener: Arc<Mutex<Option<Channel<JobEvent>>>>,
 }
@@ -43,6 +48,7 @@ impl App {
             open: Mutex::default(),
             problem: Mutex::default(),
             picked: Mutex::default(),
+            units: Mutex::default(),
             previews: Mutex::default(),
             listener: Arc::default(),
         };
@@ -150,11 +156,23 @@ impl App {
         Picked { token, names }
     }
 
+    /// 고른 파일, 폴더, ZIP에서 가져올 것을 찾아 보관한다. 폴더가 크면 오래 걸린다.
+    pub fn remember_units(&self, paths: Vec<PathBuf>) -> Picked {
+        let units = bundle::scan(paths.into_iter().map(long_path).collect());
+        let names = units.iter().map(|u| u.label.clone()).collect();
+        let token = new_id();
+        lock(&self.units).insert(token.clone(), units);
+        Picked { token, names }
+    }
+
+    pub fn units(&self, token: &str) -> Result<Vec<Unit>> {
+        let found = lock(&self.units).get(token).cloned();
+        found.ok_or_else(pick_again)
+    }
+
     pub fn paths(&self, token: &str) -> Result<Vec<PathBuf>> {
         let found = lock(&self.picked).get(token).cloned();
-        found.ok_or_else(|| {
-            AppError::new(ErrorCode::NotFound).with_detail("파일을 다시 골라 주세요")
-        })
+        found.ok_or_else(pick_again)
     }
 
     pub fn path(&self, token: &str) -> Result<PathBuf> {
@@ -180,6 +198,10 @@ impl App {
             .find(|(i, _)| i == id)
             .map(|(_, png)| png.clone())
     }
+}
+
+fn pick_again() -> AppError {
+    AppError::new(ErrorCode::NotFound).with_detail("파일을 다시 골라 주세요")
 }
 
 fn not_open() -> AppError {

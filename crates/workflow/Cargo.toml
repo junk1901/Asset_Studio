@@ -17,11 +17,13 @@ studio-core.workspace = true
 studio-processing.workspace = true
 studio-storage.workspace = true
 blake3.workspace = true
+encoding_rs.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tracing.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

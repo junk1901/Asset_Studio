@@ -233,9 +233,16 @@ mod tests {
         );
 
         let path = env.file("b.png", &png);
-        assert_eq!(crate::import::need(&path).memory, file + 100 * 160 * 16);
+        assert_eq!(
+            crate::import::need(&path.clone().into()).memory,
+            file + 100 * 160 * 16
+        );
         let path = env.file("영상.mp4", &[0; 5000]);
-        assert_eq!(crate::import::need(&path).memory, 0, "복사만 한다");
+        assert_eq!(
+            crate::import::need(&path.clone().into()).memory,
+            0,
+            "복사만 한다"
+        );
     }
 
     #[test]

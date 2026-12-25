@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{Cursor, Read},
+    io::{BufRead, BufReader, Cursor, Read, Seek},
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
 };
@@ -58,16 +58,22 @@ pub fn image_memory((width, height): (u32, u32)) -> u64 {
 
 /// 파일의 머리말만 읽어 이미지 크기를 알아낸다. 이미지가 아니거나 너무 커서 거부할 파일이면 `None`이다.
 pub fn dimensions(path: &Path, limits: &Limits) -> Option<(u32, u32)> {
+    dimensions_in(BufReader::new(File::open(path).ok()?), limits)
+}
+
+pub fn dimensions_in(mut from: impl BufRead + Seek, limits: &Limits) -> Option<(u32, u32)> {
     let size = guard(ErrorCode::DecoderPanic, || {
         let mut head = vec![];
-        File::open(path)?.take(64).read_to_end(&mut head)?;
+        from.by_ref().take(64).read_to_end(&mut head)?;
         if let Some(size) = layered::header_size(&head) {
             return Ok(size);
         }
         if svg::looks_like(&head) {
-            return svg::natural_size(&std::fs::read(path)?, limits);
+            from.read_to_end(&mut head)?;
+            return svg::natural_size(&head, limits);
         }
-        ImageReader::open(path)?
+        from.rewind()?;
+        ImageReader::new(from)
             .with_guessed_format()?
             .into_dimensions()
             .map_err(image_error)

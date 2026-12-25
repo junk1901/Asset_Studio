@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::Read,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
 };
 
@@ -9,12 +9,18 @@ use studio_core::{
     MediaKind, Result, SupportGrade,
 };
 use studio_processing::{
-    Limits, Probe, dimensions, image_memory,
+    Limits, Probe,
+    atlas::read_sheet,
+    dimensions, dimensions_in, image_memory, links,
     probe::{HEADER_BYTES, needs_full_read, probe},
 };
 use studio_storage::{Library, Source, asset};
 
-use crate::{Item, scheduler::Amounts};
+use crate::{
+    Item,
+    bundle::{Part, Unit},
+    scheduler::Amounts,
+};
 
 /// 경로가 길면 Windows 파일 창은 `그림20~1.png` 같은 짧은 이름을 준다. 원래 이름으로 바꾼다.
 pub fn long_path(path: PathBuf) -> PathBuf {
@@ -30,28 +36,36 @@ pub fn long_path(path: PathBuf) -> PathBuf {
     }
 }
 
-/// 가져오는 데 필요한 자원. 이미지는 풀어서 검사하고 나머지는 조금씩 복사만 한다.
-pub fn need(path: &Path) -> Amounts {
-    let size = dimensions(path, &Limits::default());
-    let file = fs::metadata(path).map_or(0, |m| m.len());
-    Amounts::memory(size.map_or(0, |size| file + image_memory(size)))
+/// ZIP 안의 그림 크기를 알아낼 때 읽는 길이.
+const HEAD: u64 = 1 << 20;
+
+/// 가져오는 데 필요한 자원. 이미지는 풀어서 검사하고 나머지는 조금씩 복사만 한다. 묶음은 파일을
+/// 하나씩 검사하므로 가장 큰 것만 센다.
+pub fn need(unit: &Unit) -> Amounts {
+    let one = |part: &Part| {
+        let limits = Limits::default();
+        let size = match part.entry {
+            None => dimensions(&part.path, &limits),
+            Some(_) => {
+                let head = part.head(HEAD).unwrap_or_default();
+                dimensions_in(Cursor::new(head), &limits)
+            }
+        };
+        size.map_or(0, |size| part.size().unwrap_or(0) + image_memory(size))
+    };
+    Amounts::memory(unit.parts().map(one).max().unwrap_or(0))
 }
 
-/// 파일 하나를 가져온다. 파일이 잘못된 경우는 보고서의 `error`로, 라이브러리 문제와 취소는
-/// `Err`로 돌려준다. 앞의 경우에는 나머지 파일을 계속 처리할 수 있다.
+/// 파일 하나나 묶음 하나를 가져온다. 파일이 잘못된 경우는 보고서의 `error`로, 라이브러리 문제와
+/// 취소는 `Err`로 돌려준다. 앞의 경우에는 나머지 파일을 계속 처리할 수 있다.
 pub fn import_file(
     lib: &Library,
-    path: &Path,
+    unit: &Unit,
     options: &ImportOptions,
     item: &Item,
 ) -> Result<ImportReport> {
-    let file_name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
     let mut report = ImportReport {
-        file_name,
+        file_name: unit.main.file_name().to_owned(),
         outcome: ImportOutcome::Rejected,
         asset_id: None,
         format: "bin".into(),
@@ -59,16 +73,19 @@ pub fn import_file(
         width: None,
         height: None,
         warnings: vec![],
-        error: None,
+        error: unit.problem.clone(),
     };
     let limits = Limits::default();
-    if let Err(e) = check_source(path, &limits) {
-        report.error = Some(e);
+    if report.error.is_none() {
+        report.error = unit.parts().find_map(|p| p.check(&limits).err());
+    }
+    if report.error.is_some() {
         return Ok(report);
     }
 
     // 먼저 복사하고 사본을 검사한다. 검사하는 사이 원본이 바뀌어도 결과가 어긋나지 않는다.
-    let staged = lib.stage(item.job_id.as_deref(), &[Source::File(path)], &item.cancel)?;
+    let sources: Vec<_> = unit.parts().map(|p| Source::Open(p)).collect();
+    let mut staged = lib.stage(item.job_id.as_deref(), &sources, &item.cancel)?;
     let found = probe_file(&staged.path(0), &report.file_name, &limits)?;
     item.cancel.check()?;
     report.format = found.format;
@@ -77,10 +94,56 @@ pub fn import_file(
     report.height = found.height;
     report.warnings = found.warnings;
     report.error = found.error;
+    // 다른 파일을 가리키는 형식은 아직 그리지 못해도 무엇인지 알므로 묻지 않고 보관한다.
+    let keep = options.keep_unreadable || links::bytes_to_read(&report.format).is_some();
     if let Some(e) = &report.error
-        && (!options.keep_unreadable || e.code == ErrorCode::FileEmpty)
+        && (!keep || e.code == ErrorCode::FileEmpty)
     {
         return Ok(report);
+    }
+
+    let mut formats = vec![report.format.clone()];
+    let mut absent = unit.missing.clone();
+    for (i, part) in unit.with.iter().enumerate() {
+        let found = probe_file(&staged.path(i + 1), part.file_name(), &limits)?;
+        item.cancel.check()?;
+        formats.push(found.format);
+        if found
+            .error
+            .is_some_and(|e| e.code != ErrorCode::FormatUnsupported)
+        {
+            absent.push(part.name.clone());
+        }
+    }
+    if !absent.is_empty() {
+        report
+            .warnings
+            .push(AppError::new(ErrorCode::SidecarMissing).with_detail(absent.join(", ")));
+    }
+    let mut has_sheet = false;
+    if let (Some(size), Some(i)) = (
+        report.width.zip(report.height),
+        unit.with.iter().position(|p| p.ext() == "json"),
+    ) {
+        match read_sheet(&fs::read(staged.path(i + 1))?, size) {
+            Some(Ok(meta)) => {
+                staged.add(&serde_json::to_vec(&meta)?)?;
+                formats.push("json".into());
+                has_sheet = true;
+            }
+            Some(Err(e)) => {
+                report
+                    .warnings
+                    .push(
+                        AppError::new(ErrorCode::PartlySupported).with_detail(format!(
+                            "시트 정보 {}. {}",
+                            unit.with[i].name,
+                            e.detail.unwrap_or_default()
+                        )),
+                    )
+            }
+            None => {}
+        }
     }
 
     let media = asset::MediaMeta {
@@ -95,12 +158,19 @@ pub fn import_file(
     } else {
         options.category
     };
-    let format = report.format.clone();
+    let formats: Vec<_> = formats.iter().map(String::as_str).collect();
     item.wait_turn()?;
-    staged.commit(&[&format], |tx, files| {
+    staged.commit(&formats, |tx, files| {
+        let (main, rest) = files.split_first().ok_or(ErrorCode::Internal)?;
+        let with: Vec<_> = unit
+            .with
+            .iter()
+            .zip(rest)
+            .map(|(part, file)| (part.name.as_str(), file.hash.as_str()))
+            .collect();
         // 이미 있는 파일도, 예전에는 읽지 못했지만 지금은 읽을 수 있으면 정보를 새로 적는다.
-        asset::insert_media(tx, &files[0].hash, &media)?;
-        if let Some(id) = asset::find_original(tx, &options.project_id, &files[0].hash)? {
+        asset::insert_media(tx, &main.hash, &media)?;
+        if let Some(id) = asset::find_original(tx, &options.project_id, &main.hash, &with)? {
             report.outcome = ImportOutcome::Duplicate;
             report.asset_id = Some(id);
             return item.succeed(tx, &JobOutput::Import(report.clone()));
@@ -111,11 +181,13 @@ pub fn import_file(
             &asset::NewOriginal {
                 project_id: &options.project_id,
                 category,
-                file_name: &report.file_name,
-                hash: &files[0].hash,
+                file_name: &unit.main.name,
+                hash: &main.hash,
+                with: &with,
+                sheet: rest.last().filter(|_| has_sheet).map(|f| f.hash.as_str()),
                 source: &options.source,
-                original_path: &path.to_string_lossy(),
-                detail: serde_json::json!({ "issues": issues }),
+                original_path: &unit.main.origin(),
+                detail: serde_json::json!({ "issues": issues, "missing": unit.missing }),
             },
         )?;
         report.outcome = if report.error.is_none() {
@@ -127,21 +199,6 @@ pub fn import_file(
         item.succeed(tx, &JobOutput::Import(report.clone()))
     })?;
     Ok(report)
-}
-
-fn check_source(path: &Path, limits: &Limits) -> Result<()> {
-    let meta = fs::metadata(path)?;
-    if !meta.is_file() {
-        return Err(AppError::new(ErrorCode::InvalidInput).with_detail("파일이 아닙니다"));
-    }
-    if meta.len() > limits.max_file_bytes {
-        return Err(AppError::new(ErrorCode::LimitExceeded).with_detail(format!(
-            "{}바이트, 허용 {}바이트",
-            meta.len(),
-            limits.max_file_bytes
-        )));
-    }
-    Ok(File::open(path).map(drop)?)
 }
 
 fn probe_file(path: &Path, name: &str, limits: &Limits) -> Result<Probe> {
@@ -159,6 +216,7 @@ fn probe_file(path: &Path, name: &str, limits: &Limits) -> Result<Probe> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bundle;
     use studio_core::{SourceInfo, SourceOrigin};
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::project;
@@ -204,7 +262,7 @@ mod tests {
                 .unwrap()
         }
         fn import(&self, path: &Path, o: &ImportOptions) -> ImportReport {
-            import_file(&self.lib, path, o, &Item::default()).unwrap()
+            import_file(&self.lib, &path.to_owned().into(), o, &Item::default()).unwrap()
         }
     }
 
@@ -328,6 +386,120 @@ mod tests {
         assert_eq!(env.lib.read(read).unwrap(), (Some(64), Some(2)));
     }
 
+    /// ZIP 하나를 가져온다.
+    fn import_zip(env: &Env, files: &[(&str, &[u8])], o: &ImportOptions) -> Vec<ImportReport> {
+        let zip = env.file("팩.zip", &bundle::tests::zip(files));
+        bundle::scan(vec![zip])
+            .iter()
+            .map(|u| import_file(&env.lib, u, o, &Item::default()).unwrap())
+            .collect()
+    }
+
+    fn detail(env: &Env, r: &ImportReport) -> studio_core::AssetDetail {
+        let id = r.asset_id.as_deref().unwrap();
+        env.lib.read(|c| asset::detail(c, id)).unwrap()
+    }
+
+    #[test]
+    fn tc_m02_06_a_bundle_becomes_one_asset() {
+        let env = Env::new();
+        let o = env.options();
+        let done = import_zip(&env, bundle::tests::PACK, &o);
+        let kinds: Vec<_> = done
+            .iter()
+            .map(|r| (r.file_name.as_str(), r.outcome))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("town.tmx", ImportOutcome::StoredOnly),
+                ("ball.gltf", ImportOutcome::StoredOnly),
+                ("run.png", ImportOutcome::Rejected),
+                ("solo.png", ImportOutcome::Rejected),
+            ],
+            "그림이 아닌 .png는 거부한다"
+        );
+        let map = detail(&env, &done[0]);
+        assert_eq!(
+            (map.row.name.as_str(), map.missing_files.len()),
+            ("town", 0)
+        );
+        assert_eq!(map.files, ["tiles/img/Town.PNG", "tiles/town.tsx"]);
+        assert_eq!(map.revisions[0].file_name, "maps/town.tmx");
+        assert!(
+            map.original_path
+                .unwrap()
+                .ends_with("팩.zip/game/maps/town.tmx")
+        );
+        let ball = detail(&env, &done[1]);
+        assert_eq!(ball.missing_files, ["../../x.png", "C:/x.png"]);
+        assert_eq!(done[1].warnings[0].code, ErrorCode::SidecarMissing);
+
+        // 같은 묶음은 한 번만, 함께 쓰는 파일이 다르면 따로 등록한다.
+        assert_eq!(
+            import_zip(&env, bundle::tests::PACK, &o)[0].outcome,
+            ImportOutcome::Duplicate
+        );
+        let mut other = bundle::tests::PACK[..3].to_vec();
+        other[2].1 = b"new";
+        assert_eq!(
+            import_zip(&env, &other, &o)[0].outcome,
+            ImportOutcome::StoredOnly
+        );
+        assert_eq!(env.count("asset"), 3);
+    }
+
+    #[test]
+    fn a_sheet_and_its_json_arrive_with_frames() {
+        let env = Env::new();
+        let o = env.options();
+        let cell = |x: u32| {
+            format!(
+                r#"{{"frame":{{"x":{x},"y":0,"w":4,"h":6}},"spriteSourceSize":{{"x":0,"y":0,"w":4,"h":6}},
+                "sourceSize":{{"w":4,"h":6}},"duration":80}}"#
+            )
+        };
+        let json = |x| {
+            format!(
+                r#"{{"frames":{{"a":{},"b":{}}},"meta":{{"size":{{"w":8,"h":6}},
+                "frameTags":[{{"name":"run","from":0,"to":1}}]}}}}"#,
+                cell(0),
+                cell(x)
+            )
+        };
+        let (good, bad) = (json(4), json(5));
+        let png = picture();
+        let r = import_zip(&env, &[("s.png", &png), ("s.json", good.as_bytes())], &o).remove(0);
+        assert_eq!((r.outcome, r.warnings.len()), (ImportOutcome::Imported, 0));
+        let d = detail(&env, &r);
+        let meta = crate::sheet::meta(&env.lib, &d.revisions[0].id)
+            .unwrap()
+            .unwrap();
+        assert_eq!((meta.frames.len(), meta.tags[0].name.as_str()), (2, "run"));
+        assert_eq!(d.files, ["s.json"]);
+
+        // 자리 정보가 틀리면 그림만 쓰고 알린다.
+        let r = import_zip(&env, &[("s.png", &png), ("s.json", bad.as_bytes())], &o).remove(0);
+        assert_eq!(r.warnings[0].code, ErrorCode::PartlySupported);
+        assert_eq!(env.count("asset"), 2);
+    }
+
+    #[test]
+    fn tc_m02_07_a_bad_zip_leaves_nothing_behind() {
+        let env = Env::new();
+        let o = env.options();
+        let r = import_zip(&env, &[("../a.png", &picture())], &o).remove(0);
+        assert_eq!(r.error.unwrap().code, ErrorCode::ArchiveUnsafe);
+        assert_eq!(
+            (
+                env.count("asset"),
+                env.count("blob"),
+                env.count("import_journal")
+            ),
+            (0, 0, 0)
+        );
+    }
+
     #[test]
     fn unreadable_file_is_rejected_or_kept_by_choice() {
         let env = Env::new();
@@ -372,7 +544,7 @@ mod tests {
         };
         let e = import_file(
             &env.lib,
-            &env.file("a.png", &picture()),
+            &env.file("a.png", &picture()).into(),
             &bad,
             &Item::default(),
         );

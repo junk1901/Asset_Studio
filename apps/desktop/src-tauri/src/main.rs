@@ -43,8 +43,12 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                let picked = window.state::<App>().remember(paths.clone());
-                let _ = window.emit("files-dropped", picked);
+                // 큰 폴더를 훑는 동안 창이 멈추지 않게 한다.
+                let (window, paths) = (window.clone(), paths.clone());
+                std::thread::spawn(move || {
+                    let picked = window.state::<App>().remember_units(paths);
+                    let _ = window.emit("files-dropped", picked);
+                });
             }
         })
         .setup(|app| {
@@ -61,6 +65,7 @@ fn main() {
             commands::project_create,
             commands::project_update,
             commands::pick_files,
+            commands::pick_import,
             commands::import_start,
             commands::asset_list,
             commands::asset_get,

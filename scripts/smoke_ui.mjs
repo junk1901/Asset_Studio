@@ -200,6 +200,19 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("svg");
   check("SVG를 고른 크기로 그린다", true);
 
+  // 폴더와 ZIP (REQ-M02-06, 07)
+  pick(join(process.cwd(), "tests/fixtures/bundle"));
+  await run(`await press("가져오기"); await press("폴더 고르기"); await see("bundle/maps/town.tmx 외 2개"); await press("2개 가져오기"); await see("보관만"); await see("변환 가능"); await press("라이브러리에서 보기")`);
+  await run(`await openTile("town"); await heading("town"); await see("함께 보관한 파일 2개"); document.querySelector("details").open = true; await see("tiles/town.tsx")`);
+  await shot("bundle");
+  check("폴더의 지도와 타일 그림이 한 에셋이 된다", true);
+  await run(`await press("목록"); await openTile("hero"); await heading("hero"); await see("4개, 한 프레임 32 × 32"); await see("walk: 1~4번")`);
+  check("시트 옆의 JSON에서 프레임을 읽는다", true);
+  pick(join(process.cwd(), "tests/fixtures/escape.zip"));
+  await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await see("바깥을 가리키는 이름")`);
+  await shot("bad-zip");
+  check("폴더 밖에 파일을 만들려는 ZIP을 거부한다", !existsSync(join(process.cwd(), "tests/escaped.txt")));
+
   // 규격
   await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64")`);
   await shot("preset-dialog");

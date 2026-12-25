@@ -63,6 +63,8 @@ error_codes! {
     ColorProfileIgnored = "COLOR_PROFILE_IGNORED", "색 프로필을 해석할 수 없어 sRGB로 봅니다", [KeepOriginalOnly];
     AnimationIgnored = "ANIMATION_IGNORED", "애니메이션 파일이라 첫 장면만 사용합니다", [KeepOriginalOnly];
     PartlySupported = "PARTLY_SUPPORTED", "읽지 못하는 요소가 있어 빼고 그렸습니다", [KeepOriginalOnly];
+    SidecarMissing = "SIDECAR_MISSING", "함께 쓰는 파일이 없거나 열리지 않습니다", [PickFile, KeepOriginalOnly];
+    ArchiveUnsafe = "ARCHIVE_UNSAFE", "압축 파일에 위험한 내용이 있어 열지 않았습니다", [PickFile];
     ExecutableFile = "EXECUTABLE_FILE", "실행 파일입니다. 보관만 할 수 있고 앱에서 실행하지 않습니다", [KeepOriginalOnly];
     FormatUnsupported = "FORMAT_UNSUPPORTED", "아직 읽을 수 없는 형식입니다", [KeepOriginalOnly];
     DecoderPanic = "DECODER_PANIC", "파일을 읽는 중 디코더에 문제가 생겼습니다", [KeepOriginalOnly, OpenLog];

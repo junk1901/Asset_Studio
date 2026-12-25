@@ -43,13 +43,23 @@ pub struct NewOriginal<'a> {
     pub category: Category,
     pub file_name: &'a str,
     pub hash: &'a str,
+    /// 함께 보관할 파일의 상대 경로와 해시.
+    pub with: &'a [(&'a str, &'a str)],
+    /// 시트라면 프레임 정보(`SheetMeta`)를 담은 파일.
+    pub sheet: Option<&'a str>,
     pub source: &'a SourceInfo,
     pub original_path: &'a str,
     pub detail: serde_json::Value,
 }
 
-/// 같은 프로젝트에 이미 있는, 원본 내용이 같은 에셋.
-pub fn find_original(db: &Connection, project_id: &str, hash: &str) -> Result<Option<String>> {
+/// 같은 프로젝트에 이미 있는, 원본 내용이 같은 에셋. 함께 쓰는 파일도 모두 들어 있어야 한다.
+pub fn find_original(
+    db: &Connection,
+    project_id: &str,
+    hash: &str,
+    with: &[(&str, &str)],
+) -> Result<Option<String>> {
+    let with: Vec<_> = with.iter().map(|(path, hash)| [path, hash]).collect();
     Ok(db
         .query_row(
             "SELECT a.id FROM asset a
@@ -57,8 +67,13 @@ pub fn find_original(db: &Connection, project_id: &str, hash: &str) -> Result<Op
              JOIN revision r ON r.asset_id = a.id AND r.origin = 'original'
              JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
              WHERE f.blob_hash = ?2 AND a.deleted_at IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM json_each(?3) w WHERE NOT EXISTS (
+                   SELECT 1 FROM revision_file s
+                   WHERE s.revision_id = r.id AND s.role = 'sidecar'
+                     AND s.rel_path = w.value ->> 0 AND s.blob_hash = w.value ->> 1))
              LIMIT 1",
-            [project_id, hash],
+            params![project_id, hash, serde_json::to_string(&with)?],
             |r| r.get(0),
         )
         .optional()?)
@@ -71,10 +86,21 @@ pub fn insert_original(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
         "INSERT INTO revision(id, asset_id, seq, origin, created_at) VALUES (?1, ?2, 1, 'original', ?3)",
         params![revision_id, asset_id, now_ms()],
     )?;
-    db.execute(
-        "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, 'primary', ?2, ?3)",
-        params![revision_id, n.file_name, n.hash],
+    let mut file = db.prepare(
+        "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, ?2, ?3, ?4)",
     )?;
+    file.execute(params![revision_id, "primary", n.file_name, n.hash])?;
+    for (path, hash) in n.with {
+        file.execute(params![revision_id, "sidecar", path, hash])?;
+    }
+    if let Some(hash) = n.sheet {
+        file.execute(params![
+            revision_id,
+            "sheet_json",
+            revision::SHEET_FILE,
+            hash
+        ])?;
+    }
     license::refresh(db, &asset_id)?;
     Ok(asset_id)
 }
@@ -94,6 +120,8 @@ pub fn insert_derived(
             category,
             file_name: name,
             hash: "",
+            with: &[],
+            sheet: None,
             source: &SourceInfo {
                 origin: SourceOrigin::Derived,
                 url: None,
@@ -112,12 +140,9 @@ pub fn insert_derived(
 
 fn insert(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
     let (asset_id, now) = (new_id(), now_ms());
-    let stem = n
-        .file_name
-        .rsplit_once('.')
-        .map_or(n.file_name, |(stem, _)| stem)
-        .trim();
-    let name: String = if stem.is_empty() { n.file_name } else { stem }
+    let file = n.file_name.rsplit('/').next().unwrap_or_default();
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem).trim();
+    let name: String = if stem.is_empty() { file } else { stem }
         .chars()
         .take(100)
         .collect();
@@ -260,15 +285,25 @@ pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
         )
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(id))?;
-    let original_path = db.query_row(
-        "SELECT original_path FROM asset_source WHERE asset_id = ?1",
+    let (original_path, missing): (_, Option<String>) = db.query_row(
+        "SELECT original_path, detail_json ->> '$.missing' FROM asset_source WHERE asset_id = ?1",
         [id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    let files = db
+        .prepare(
+            "SELECT f.rel_path FROM revision r JOIN revision_file f ON f.revision_id = r.id
+             WHERE r.asset_id = ?1 AND r.origin = 'original' AND f.role = 'sidecar'
+             ORDER BY f.rel_path",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(AssetDetail {
         row,
         source: license::source(db, id)?,
         original_path,
+        files,
+        missing_files: missing.map_or(Ok(vec![]), |m| serde_json::from_str(&m))?,
         licenses: license::for_asset(db, id)?,
         missing: license::state(db, id)?.1,
         revisions: revision::list(db, id)?,
@@ -313,6 +348,8 @@ mod tests {
                     category,
                     file_name: &format!("그림 {n}.png"),
                     hash: &hash,
+                    with: &[],
+                    sheet: None,
                     source: &source,
                     original_path: "C:/원본",
                     detail: meta,
