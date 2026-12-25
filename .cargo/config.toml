@@ -1,0 +1,5 @@
+[env]
+# ts-rs가 `cargo test` 때 TypeScript 타입을 이 폴더에 만든다.
+TS_RS_EXPORT_DIR = { value = "apps/desktop/src/bindings", relative = true }
+# 파일 크기와 시각은 2^53보다 작으므로 bigint 대신 number를 쓴다.
+TS_RS_LARGE_INT = "number"
