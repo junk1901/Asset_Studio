@@ -26,7 +26,7 @@ import {
   STATE,
   withSnap,
 } from "./logic";
-import { ALPHA, PresetDialog } from "./preset";
+import { ALPHA, PresetDialog, SCALE } from "./preset";
 import { SourceDialog } from "./source";
 import {
   CheckBox,
@@ -619,12 +619,20 @@ function Settings(props: {
           </>
         )}
         {scale?.type === "pixel_resize" && (
-          <Choice
-            label="맞춤"
-            value={scale.params.fit}
-            options={FIT}
-            onChange={(fit) => change(scale.key, { fit })}
-          />
+          <>
+            <Choice
+              label="맞춤"
+              value={scale.params.fit}
+              options={FIT}
+              onChange={(fit) => change(scale.key, { fit })}
+            />
+            <Choice
+              label="줄이는 방법"
+              value={scale.params.method}
+              options={SCALE}
+              onChange={(method) => change(scale.key, { method })}
+            />
+          </>
         )}
       </div>
       <CheckBox

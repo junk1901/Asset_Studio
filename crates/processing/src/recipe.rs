@@ -43,12 +43,12 @@ pub fn run_op(
                 .0
         }
         Op::PixelResize(p) => match p.fit {
-            Fit::Contain => pixel::resize_contain(im, p.width, p.height, p.align)?,
-            Fit::Stretch => pixel::resize_nearest(im, p.width, p.height)?,
+            Fit::Contain => pixel::resize_contain(im, p.width, p.height, p.align, p.method)?,
+            Fit::Stretch => pixel::resize(im, p.width, p.height, p.method)?,
             Fit::Original if im.width() <= p.width && im.height() <= p.height => {
                 pixel::place(im, p.width, p.height, p.align)?
             }
-            Fit::Original => pixel::resize_contain(im, p.width, p.height, p.align)?,
+            Fit::Original => pixel::resize_contain(im, p.width, p.height, p.align, p.method)?,
         },
         Op::Pad(p) => pixel::pad(im, p.left, p.top, p.right, p.bottom)?,
         Op::PaletteMap(p) => {
@@ -65,7 +65,7 @@ mod tests {
     use super::*;
     use crate::check::check_image;
     use image::Rgba;
-    use studio_core::{StylePreset, recipe::PixelSnap};
+    use studio_core::{ScaleMethod, StylePreset, recipe::PixelSnap};
 
     /// 기본 레시피의 결과는 그 프리셋의 검사를 통과해야 한다.
     #[test]
@@ -132,6 +132,30 @@ mod tests {
         let wide = RgbaImage::from_fn(200, 100, |x, y| *small.get_pixel(x % 20, y % 30));
         let big = pixel::resize_nearest(&wide, 800, 400).unwrap();
         assert_eq!(pixel::trim(&run(&big)).unwrap().0.dimensions(), (128, 64));
+    }
+
+    #[test]
+    fn contrast_is_used_only_when_shrinking() {
+        let im = RgbaImage::from_fn(200, 200, |x, y| {
+            Rgba([if x % 9 < 2 { 10 } else { 220 }, (y / 2) as u8, 120, 255])
+        });
+        let run = |method, dot| {
+            let mut preset = StylePreset {
+                pixel_size: dot,
+                ..Default::default()
+            };
+            preset.scale.method = method;
+            let recipe = Recipe::from_preset("p", &preset);
+            run_recipe(&recipe, &im, &HashMap::new(), &Cancel::default()).unwrap()
+        };
+        let made = run(ScaleMethod::Contrast, 1);
+        assert!(made != run(ScaleMethod::Nearest, 1));
+        // 도트를 키우는 마지막 단계는 픽셀을 그대로 반복한다.
+        let dots = run(ScaleMethod::Contrast, 4);
+        assert!(
+            dots.enumerate_pixels()
+                .all(|(x, y, p)| p == dots.get_pixel(x / 4 * 4, y / 4 * 4))
+        );
     }
 
     #[test]

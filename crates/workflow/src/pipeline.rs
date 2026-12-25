@@ -5,13 +5,13 @@ use std::collections::HashMap;
 use serde_json::json;
 use studio_core::{
     AppError, Cancel, DiffStats, ErrorCode, Finding, JobOutput, MediaKind, Recipe, Result,
-    Severity,
+    ScaleMethod, Severity,
     palette::{self, Color},
     recipe::Op,
 };
 use studio_processing::{
-    Limits, RgbaImage, check_image, decode, dimensions, encode_png, guard, image_memory, pixel,
-    run_recipe,
+    Limits, RgbaImage, check_image, contrast_memory, decode, dimensions, encode_png, guard,
+    image_memory, pixel, run_recipe,
 };
 use studio_storage::{Library, Source, asset, preset, revision};
 
@@ -74,7 +74,13 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
     let mut largest = 0;
     for op in ops {
         size = match op {
-            Op::PixelResize(p) => (p.width, p.height),
+            Op::PixelResize(p) => {
+                let to = (p.width, p.height);
+                if p.method == ScaleMethod::Contrast {
+                    largest = largest.max(image_memory(size) + contrast_memory(size, to));
+                }
+                to
+            }
             Op::Pad(p) => (
                 size.0.saturating_add(p.left).saturating_add(p.right),
                 size.1.saturating_add(p.top).saturating_add(p.bottom),
@@ -182,6 +188,14 @@ mod tests {
         assert!(need(1024) >= file + 1024 * 1024 * 16, "결과가 더 크다");
         // 이미지로 읽을 수 없으면 실행할 때 오류로 알린다.
         assert_eq!(super::need(&env.lib, "없음", []).memory, 0);
+        let mut preset = StylePreset::default();
+        preset.scale.method = ScaleMethod::Contrast;
+        let recipe = Recipe::from_preset("", &preset);
+        let ops = recipe.nodes.iter().map(|n| &n.op);
+        assert!(
+            super::need(&env.lib, &hash, ops).memory > 2 * need(128),
+            "중간 그림이 크다"
+        );
 
         let path = env.file("b.png", &png);
         assert_eq!(crate::import::need(&path).memory, file + 100 * 160 * 16);
