@@ -77,6 +77,10 @@ str_enum!(MediaKind {
     Image = "image", Sheet = "sheet", Model = "model", Audio = "audio", Video = "video",
     Palette = "palette", Document = "document", Other = "other",
 });
+str_enum!(
+    /// 파일을 어디까지 다룰 수 있는지. 보관 → 미리보기 → 변환 순으로 넓어진다.
+    SupportGrade { Store = "store", Preview = "preview", Transform = "transform" }
+);
 
 #[cfg(test)]
 mod tests {
