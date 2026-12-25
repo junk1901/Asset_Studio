@@ -42,6 +42,7 @@ pub struct Tool {
 #[ts(export)]
 pub enum Op {
     AlphaClean(AlphaClean),
+    PixelSnap(PixelSnap),
     CropTrim(CropTrim),
     PixelResize(PixelResize),
     Pad(Pad),
@@ -49,7 +50,8 @@ pub enum Op {
 }
 
 macro_rules! params {
-    ($($name:ident { $($field:ident: $ty:ty),* $(,)? })+) => {$(
+    ($($(#[$doc:meta])* $name:ident { $($field:ident: $ty:ty),* $(,)? })+) => {$(
+        $(#[$doc])*
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
         #[serde(deny_unknown_fields)]
         #[ts(export)]
@@ -59,6 +61,8 @@ macro_rules! params {
 
 params! {
     AlphaClean { threshold: u8, mode: AlphaMode }
+    /// 가짜 도트를 칸마다 픽셀 하나로 줄인다. `cell`이 없으면 칸 크기를 찾아 쓴다.
+    PixelSnap { cell: Option<f64> }
     CropTrim {}
     PixelResize { method: ScaleMethod, width: u32, height: u32, fit: Fit, align: VerticalAlign }
     Pad { left: u32, top: u32, right: u32, bottom: u32 }
@@ -66,8 +70,9 @@ params! {
 }
 
 crate::types::str_enum!(
-    /// `contain`은 비율을 지키고 남는 곳을 비운다. `stretch`는 크기를 그대로 맞춘다.
-    Fit { Contain = "contain", Stretch = "stretch" }
+    /// `contain`은 비율을 지키고 남는 곳을 비운다. `stretch`는 크기를 그대로 맞춘다. `original`은
+    /// 크기를 바꾸지 않고 넣으며, 들어가지 않을 때만 `contain`처럼 줄인다.
+    Fit { Contain = "contain", Stretch = "stretch", Original = "original" }
 );
 crate::types::str_enum!(ColorSpace { Oklab = "oklab" });
 

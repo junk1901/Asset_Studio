@@ -182,7 +182,7 @@ BLAKE3( "node-cache/1"
 
 포트 타입은 `Image`, `ImageSeq`, `Mask`, `Palette`, `RefSet`, `GeometryMap`, `Video`, `Model`, `TextureSet`, `Sheet`, `Audio`, `Report`다. 암묵 변환은 하지 않는다.
 
-`workflow::graph`가 실행 전에 노드 종류와 버전, 파라미터, 포트 타입, 필수 입력, 순환을 검사한다. 지금 실행할 수 있는 노드는 1단계 레시피의 `alpha_clean`, `crop_trim`, `pixel_resize`, `pad`, `palette_map`이다. 그래프는 `JobSpec::Graph`로 앱의 작업 목록에서 실행된다. 만드는 화면은 T4-01이다.
+`workflow::graph`가 실행 전에 노드 종류와 버전, 파라미터, 포트 타입, 필수 입력, 순환을 검사한다. 지금 실행할 수 있는 노드는 레시피의 `alpha_clean`, `pixel_snap`, `crop_trim`, `pixel_resize`, `pad`, `palette_map`이다. 그래프는 `JobSpec::Graph`로 앱의 작업 목록에서 실행된다. 만드는 화면은 T4-01이다.
 
 | 분류 | 노드 |
 |---|---|

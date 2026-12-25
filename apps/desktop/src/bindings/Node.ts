@@ -4,5 +4,6 @@ import type { CropTrim } from "./CropTrim";
 import type { Pad } from "./Pad";
 import type { PaletteMap } from "./PaletteMap";
 import type { PixelResize } from "./PixelResize";
+import type { PixelSnap } from "./PixelSnap";
 
-export type Node = { key: string, version: number, inputs: { [key in string]: string }, } & ({ "type": "alpha_clean", "params": AlphaClean } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "palette_map", "params": PaletteMap });
+export type Node = { key: string, version: number, inputs: { [key in string]: string }, } & ({ "type": "alpha_clean", "params": AlphaClean } | { "type": "pixel_snap", "params": PixelSnap } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "palette_map", "params": PaletteMap });

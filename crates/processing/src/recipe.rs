@@ -7,7 +7,7 @@ use studio_core::{
     recipe::{Fit, Op},
 };
 
-use crate::pixel;
+use crate::{pixel, snap::pixel_snap};
 
 /// 레시피를 순서대로 실행한다. 같은 입력이면 항상 같은 결과가 나온다.
 pub fn run_recipe(
@@ -33,6 +33,7 @@ pub fn run_op(
 ) -> Result<RgbaImage> {
     Ok(match op {
         Op::AlphaClean(p) => pixel::clean_alpha(im, p.threshold, p.mode),
+        Op::PixelSnap(p) => pixel_snap(im, p.cell)?,
         Op::CropTrim(_) => {
             pixel::trim(im)
                 .ok_or_else(|| {
@@ -44,6 +45,10 @@ pub fn run_op(
         Op::PixelResize(p) => match p.fit {
             Fit::Contain => pixel::resize_contain(im, p.width, p.height, p.align)?,
             Fit::Stretch => pixel::resize_nearest(im, p.width, p.height)?,
+            Fit::Original if im.width() <= p.width && im.height() <= p.height => {
+                pixel::place(im, p.width, p.height, p.align)?
+            }
+            Fit::Original => pixel::resize_contain(im, p.width, p.height, p.align)?,
         },
         Op::Pad(p) => pixel::pad(im, p.left, p.top, p.right, p.bottom)?,
         Op::PaletteMap(p) => {
@@ -60,7 +65,7 @@ mod tests {
     use super::*;
     use crate::check::check_image;
     use image::Rgba;
-    use studio_core::StylePreset;
+    use studio_core::{StylePreset, recipe::PixelSnap};
 
     /// 기본 레시피의 결과는 그 프리셋의 검사를 통과해야 한다.
     #[test]
@@ -101,6 +106,32 @@ mod tests {
                 assert_eq!(bottom, Some(115), "발이 기준점 바로 위에 있어야 한다");
             }
         }
+    }
+
+    /// 가짜 도트를 실제 크기로 되돌린 뒤에는 다시 늘리거나 줄이지 않는다.
+    #[test]
+    fn snapped_pixels_are_placed_without_scaling() {
+        let small = RgbaImage::from_fn(20, 30, |x, y| {
+            let n = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)).wrapping_mul(2_654_435_761);
+            Rgba([(n >> 8) as u8, (n >> 16) as u8, (n >> 24) as u8, 255])
+        });
+        let big = pixel::resize_nearest(&small, 160, 240).unwrap();
+        let mut recipe = Recipe::from_preset("p", &StylePreset::default());
+        recipe.nodes[0].op = Op::PixelSnap(PixelSnap { cell: None });
+        for n in &mut recipe.nodes {
+            if let Op::PixelResize(p) = &mut n.op {
+                p.fit = Fit::Original;
+            }
+        }
+        let run =
+            |im: &RgbaImage| run_recipe(&recipe, im, &HashMap::new(), &Cancel::default()).unwrap();
+        let out = run(&big);
+        assert_eq!(out.dimensions(), (128, 128));
+        assert!(pixel::trim(&out).unwrap().0 == small);
+        // 칸이 규격보다 많으면 비율을 지켜 줄인다.
+        let wide = RgbaImage::from_fn(200, 100, |x, y| *small.get_pixel(x % 20, y % 30));
+        let big = pixel::resize_nearest(&wide, 800, 400).unwrap();
+        assert_eq!(pixel::trim(&run(&big)).unwrap().0.dimensions(), (128, 64));
     }
 
     #[test]

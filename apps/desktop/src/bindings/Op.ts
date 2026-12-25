@@ -4,8 +4,9 @@ import type { CropTrim } from "./CropTrim";
 import type { Pad } from "./Pad";
 import type { PaletteMap } from "./PaletteMap";
 import type { PixelResize } from "./PixelResize";
+import type { PixelSnap } from "./PixelSnap";
 
 /**
  * 처리 하나. 결과가 달라지게 고치면 노드 버전을 올린다.
  */
-export type Op = { "type": "alpha_clean", "params": AlphaClean } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "palette_map", "params": PaletteMap };
+export type Op = { "type": "alpha_clean", "params": AlphaClean } | { "type": "pixel_snap", "params": PixelSnap } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "palette_map", "params": PaletteMap };

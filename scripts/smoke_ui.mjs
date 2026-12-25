@@ -72,6 +72,13 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("asset-over");
   await run(`await press("나란히")`);
 
+  // 가짜 도트 격자 맞추기 (REQ-M06-03). 예제는 격자가 없는 그림이라 칸 크기를 직접 적어야 한다.
+  await run(`await tick("가짜 도트"); await press("미리보기"); await see("격자를 뚜렷하게 찾지 못했습니다"); await see("후보 없음")`);
+  check("격자가 없으면 이유를 보여 준다", true);
+  await shot("snap");
+  await run(`await fill("칸 크기 (비우면 자동)", "2.5"); await press("미리보기"); await see("미리보기(저장 안 됨)"); await tick("가짜 도트")`);
+  check("칸 크기를 직접 적으면 맞춘다", true);
+
   // 미리보기와 새 결과
   await run(`await fill("투명도 임계값", "200"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
   check("미리보기는 리비전을 만들지 않는다", (await run(`return (await cmd("asset_get", { id: "${row.row.id}" })).revisions.length`)) === 2);

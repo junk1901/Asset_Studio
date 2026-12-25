@@ -24,6 +24,7 @@ import {
   RIGHTS,
   rowStatus,
   STATE,
+  withSnap,
 } from "./logic";
 import { ALPHA, PresetDialog } from "./preset";
 import { SourceDialog } from "./source";
@@ -517,6 +518,7 @@ function Decide(props: {
 const FIT: Record<Fit, string> = {
   contain: "비율 유지",
   stretch: "꽉 채우기",
+  original: "크기 유지",
 };
 
 /** 원본에서 다시 변환한다. 저장하기 전에는 아무것도 남지 않는다. */
@@ -537,6 +539,8 @@ function Settings(props: {
   const [edited, setEdited] = useState<Recipe | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
+  // 소수점을 찍는 도중의 글자도 그대로 보여 준다.
+  const [cell, setCell] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const item = useItems(jobId).data?.[0];
   // 규격을 바꾼 뒤에는 지난 설정이 아니라 새 규격에서 시작한다.
@@ -572,6 +576,11 @@ function Settings(props: {
 
   const alpha = recipe.nodes.find((n) => n.type === "alpha_clean");
   const scale = recipe.nodes.find((n) => n.key === "scale");
+  const snap = recipe.nodes.find((n) => n.type === "pixel_snap");
+  const setSnap = (value: { cell: number | null } | null) => {
+    props.onPreview(null);
+    setEdited(withSnap(recipe, value));
+  };
   const change = (key: string, params: object) => {
     props.onPreview(null);
     setEdited({
@@ -618,6 +627,26 @@ function Settings(props: {
           />
         )}
       </div>
+      <CheckBox
+        checked={snap !== undefined}
+        onChange={(on) => {
+          setCell(null);
+          setSnap(on ? { cell: null } : null);
+        }}
+      >
+        가짜 도트의 격자 맞추기 (AI가 크게 그린 도트를 실제 크기로 줄입니다)
+      </CheckBox>
+      {snap?.type === "pixel_snap" && (
+        <TextField
+          label="칸 크기 (비우면 자동)"
+          value={cell ?? String(snap.params.cell ?? "")}
+          onChange={(s) => {
+            setCell(s);
+            // 숫자가 아니면 0을 보내 허용 범위를 안내받는다.
+            setSnap({ cell: s.trim() === "" ? null : Number(s) || 0 });
+          }}
+        />
+      )}
       <ErrorBox
         error={error ?? (item?.state === "failed" ? item.error : null)}
       />

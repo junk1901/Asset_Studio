@@ -5,6 +5,7 @@ pub mod decode;
 pub mod pixel;
 pub mod probe;
 pub mod recipe;
+pub mod snap;
 
 pub use check::check_image;
 pub use decode::{Decoded, Limits, decode, dimensions, encode_png, guard, image_memory};
