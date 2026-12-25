@@ -9,11 +9,17 @@ use crate::{job::text, project::expect_one};
 const SELECT: &str =
     "SELECT r.id, r.asset_id, r.seq, r.parent_id, r.origin, r.state, r.recipe_json, r.created_at,
        f.rel_path, f.blob_hash, b.format, b.size, m.width, m.height,
-       COALESCE(m.meta_json ->> '$.animated', 0), m.meta_json -> '$.audio'
+       COALESCE(m.meta_json ->> '$.animated', 0), m.meta_json -> '$.audio', m.meta_json -> '$.model'
      FROM revision r
      JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
      JOIN blob b ON b.hash = f.blob_hash
      LEFT JOIN media_meta m ON m.blob_hash = b.hash";
+
+/// 형식마다 다른 정보. 읽지 않은 파일에는 없다.
+fn known<T: serde::de::DeserializeOwned>(r: &Row<'_>, at: usize) -> rusqlite::Result<Option<T>> {
+    let json: Option<String> = r.get(at)?;
+    Ok(json.and_then(|json| serde_json::from_str(&json).ok()))
+}
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Revision> {
     let recipe: Option<String> = r.get(6)?;
@@ -42,9 +48,8 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Revision> {
         width: r.get(12)?,
         height: r.get(13)?,
         animated: r.get(14)?,
-        audio: r
-            .get::<_, Option<String>>(15)?
-            .and_then(|json| serde_json::from_str(&json).ok()),
+        audio: known(r, 15)?,
+        model: known(r, 16)?,
     })
 }
 

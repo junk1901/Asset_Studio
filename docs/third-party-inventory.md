@@ -60,8 +60,8 @@
 | ort | 2.0.0-rc.15 | MIT OR Apache-2.0 | 2026-10-19 | ONNX Runtime 연결 | N | 2 |
 | trash | 5.4.2 | MIT | 2026-12-13 | 휴지통 이동 | N | 2 |
 | gltf | 1.4.1 | MIT OR Apache-2.0 | 2024-05-10 | glTF·GLB 읽기 | N | 3A |
-| tobj | 4.0.5 | MIT | 2026-08-02 | OBJ 읽기 | N | 3A |
-| ufbx | 0.11.8 | MIT OR Unlicense | 2026-12-13 | FBX 읽기 | N | 3A |
+| tobj | 4.0.5 | MIT | 2026-08-02 | OBJ 읽기. ufbx가 OBJ도 읽어 T3A-01에서 넣지 않음 | N | 보류 |
+| ufbx | 0.11.8 | MIT OR Unlicense | 2026-12-13 | FBX·OBJ 읽기 | N | 3A |
 | glam | 0.34.4 | MIT OR Apache-2.0 | 2026-12-21 | 벡터 계산 | N | 3A |
 | ureq | 3.6.0 | MIT OR Apache-2.0 | - | HTTPS 클라이언트. 암호화는 Windows 것을 쓴다 | N | 2 |
 | keyring | 4.2.0 | MIT OR Apache-2.0 | 2026-08-29 | API 키를 Windows 자격 증명에 보관 | N | 2 |

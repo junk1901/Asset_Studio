@@ -261,7 +261,7 @@ fn check_entry(e: &ZipFileEntry<'_>) -> Result<()> {
 }
 
 /// `folder`에서 본 상대 경로를 묶음 안의 경로로 바꾼다. 밖을 가리키면 `None`이다.
-fn resolve(folder: &str, link: &str) -> Option<String> {
+pub(crate) fn resolve(folder: &str, link: &str) -> Option<String> {
     let link = link.replace('\\', "/");
     if link.starts_with('/') || link.contains([':', '\0']) {
         return None;

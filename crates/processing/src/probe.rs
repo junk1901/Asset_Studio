@@ -39,7 +39,7 @@ fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
         _ if at(0, b"\xABKTX 20\xBB") => ("ktx2", Image),
         _ if at(0, b"\x76\x2F\x31\x01") => ("exr", Image),
         _ if at(0, b"glTF") => ("glb", Model),
-        _ if at(0, b"Kaydara FBX Binary") => ("fbx", Model),
+        _ if at(0, b"Kaydara FBX Binary") || at(0, b"; FBX ") => ("fbx", Model),
         _ if at(0, b"BLENDER") => ("blend", Model),
         _ if at(0, b"RIFF") && at(8, b"WAVE") => ("wav", Audio),
         _ if at(0, b"OggS") => ("ogg", Audio),
@@ -64,7 +64,7 @@ fn mp3_frame(b: &[u8]) -> bool {
     layer_three && !matches!(rate >> 4, 0 | 15) && rate & 0x0C != 0x0C
 }
 
-/// SVG는 글이라 시그니처가 없다. 확장자가 맞고 `<`로 시작하면 파서가 확인한다. MP4 상자에 소리만
+/// SVG, glTF, OBJ는 글이라 시그니처가 없다. 확장자가 맞고 내용이 그럴듯하면 파서가 확인한다. MP4 상자에 소리만
 /// 담은 파일은 이름표가 영상과 같을 수 있어 확장자를 함께 본다.
 fn find(bytes: &[u8], name: &str) -> Option<(&'static str, MediaKind)> {
     let ext = extension(name);
@@ -72,6 +72,13 @@ fn find(bytes: &[u8], name: &str) -> Option<(&'static str, MediaKind)> {
     match signature(bytes) {
         Some(("mp4", _)) if named("m4a") => Some(("m4a", MediaKind::Audio)),
         None if named("svg") && svg::looks_like(bytes) => Some(("svg", MediaKind::Image)),
+        None if named("gltf") && bytes.trim_ascii_start().starts_with(b"{") => {
+            Some(("gltf", MediaKind::Model))
+        }
+        // 컴파일러가 만드는 .obj는 0이 섞인 이진 파일이다.
+        None if named("obj") && !bytes.is_empty() && !bytes.contains(&0) => {
+            Some(("obj", MediaKind::Model))
+        }
         found => found,
     }
 }
@@ -311,8 +318,19 @@ mod tests {
         let name = |b: &[u8], n: &str| probe(b, n, &Limits::default()).format;
         assert_eq!(name(b"glTF\x02\0\0\0", "모델.glb"), "glb");
         assert_eq!(name(b"RIFF\0\0\0\0WAVEfmt ", "소리.wav"), "wav");
+        assert_eq!(name(b"; FBX 7.4.0 project file", "모델.bin"), "fbx");
         assert_eq!(name(b"plain", "이름없음"), "bin");
         assert_eq!(name(b"plain", "a.이상한 확장자"), "bin");
+    }
+
+    #[test]
+    fn text_models_are_told_apart_from_other_files() {
+        let kind = |b: &[u8], n: &str| probe(b, n, &Limits::default()).kind;
+        assert_eq!(kind(b" {\"asset\":{}}", "a.gltf"), MediaKind::Model);
+        assert_eq!(kind(b"# cube\nv 0 0 0\n", "a.OBJ"), MediaKind::Model);
+        assert_eq!(kind(b"\x64\x86\x02\0", "main.obj"), MediaKind::Other);
+        assert_eq!(kind(b"{}", "a.json"), MediaKind::Other);
+        assert_eq!(kind(b"hello", "a.gltf"), MediaKind::Other);
     }
 
     #[test]

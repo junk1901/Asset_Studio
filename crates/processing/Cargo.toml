@@ -15,12 +15,15 @@ workspace = true
 [dependencies]
 studio-core.workspace = true
 aseprite-loader.workspace = true
+base64.workspace = true
+gltf.workspace = true
 image.workspace = true
 moxcms.workspace = true
 rayon.workspace = true
 resvg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ufbx.workspace = true
 
 # 움직이는 그림 시험 파일을 만들 때만 쓴다.
 [dev-dependencies]

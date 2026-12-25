@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { Route, Screen } from "./app";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { Decision } from "./bindings/Decision";
 import type { Finding } from "./bindings/Finding";
 import type { Fit } from "./bindings/Fit";
+import type { ModelInfo } from "./bindings/ModelInfo";
 import type { PreviewInfo } from "./bindings/PreviewInfo";
 import type { Project } from "./bindings/Project";
 import type { Recipe } from "./bindings/Recipe";
@@ -19,9 +20,11 @@ import {
   fileSize,
   isAse,
   isImage,
+  isModel,
   isPalette,
   isSound,
   missingText,
+  modelFacts,
   money,
   ORIGIN,
   openErrors,
@@ -216,11 +219,15 @@ function Detail(
           />
         ) : sound ? (
           <SoundView revision={right} />
+        ) : right.model ? (
+          <ModelView revision={right} model={right.model} />
         ) : (
           <p className="panel">
             {isPalette(right.format)
               ? "팔레트입니다. 프로젝트 규격에서 골라 쓸 수 있습니다."
-              : "이 형식은 아직 그림으로 볼 수 없어 원본만 보관합니다."}
+              : isModel(right.format)
+                ? "읽은 정보가 없습니다. 원본을 다시 가져오면 정보를 읽거나 읽지 못한 까닭을 알려 줍니다."
+                : "이 형식은 아직 그림으로 볼 수 없어 원본만 보관합니다."}
           </p>
         )}
         {revisions.length > 1 && (
@@ -896,6 +903,26 @@ function Settings(props: {
             : "항상 원본에서 다시 변환합니다."}
         </span>
       </div>
+    </section>
+  );
+}
+
+/** 3D 파일에 적힌 정보. 모델을 돌려 보는 화면은 아직 없다. */
+function ModelView(props: { revision: Revision; model: ModelInfo }) {
+  return (
+    <section className="panel space-y-2">
+      <h2>{props.revision.file_name}</h2>
+      <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-y-1 select-text">
+        {modelFacts(props.model).map(([name, value]) => (
+          <Fragment key={name}>
+            <dt className="text-soft">{name}</dt>
+            <dd className="break-words">{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      <p className="text-soft">
+        {props.revision.format.toUpperCase()}, {fileSize(props.revision.size)}
+      </p>
     </section>
   );
 }

@@ -329,6 +329,12 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("bad-zip");
   check("폴더 밖에 파일을 만들려는 ZIP을 거부한다", !existsSync(join(process.cwd(), "tests/escaped.txt")));
 
+  // 3D 모델 (REQ-M07-01)
+  pick(...["robot.gltf", "robot.bin", "robot.png"].map((f) => join(process.cwd(), "tests/fixtures/model", f)));
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("robot.gltf 외 2개"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await see("3D 모델"); await openTile("robot"); await heading("robot"); await see("가로 1m, 높이 1.7m, 깊이 1m"); await see("walk 1.2초")`);
+  await shot("model");
+  check("3D 모델의 크기와 애니메이션을 보여 준다", true);
+
   // 규격
   await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64")`);
   await shot("preset-dialog");

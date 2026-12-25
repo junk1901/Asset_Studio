@@ -9,6 +9,7 @@ pub mod finish;
 mod layered;
 pub mod links;
 pub mod matte;
+pub mod mesh;
 mod mode;
 pub mod pixel;
 pub mod probe;
