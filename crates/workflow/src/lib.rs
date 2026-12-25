@@ -2,6 +2,10 @@
 
 pub mod import;
 pub mod jobs;
+pub mod pipeline;
+pub mod review;
+#[cfg(test)]
+mod testing;
 
 use studio_core::{Cancel, Result};
 pub use studio_storage::Library;

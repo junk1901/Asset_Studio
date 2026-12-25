@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    AppError, Category, ImportOutcome, JobKind, JobState, NodeState, SourceOrigin, StylePreset,
-    SupportGrade,
+    AppError, Category, Decision, ImportOutcome, JobKind, JobState, NodeState, Recipe,
+    RevisionOrigin, RevisionState, Severity, SourceOrigin, StylePreset, SupportGrade,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -129,4 +129,48 @@ pub struct JobEvent {
     /// 끝난 항목 수. 실패한 항목도 센다.
     pub done: u32,
     pub total: u32,
+}
+
+/// 검사 결과 하나. 같은 규칙은 한 번만 나오고 `evidence`에 개수와 첫 위치가 있다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Finding {
+    pub rule_id: String,
+    pub rule_version: u32,
+    pub severity: Severity,
+    pub message: String,
+    #[ts(type = "Record<string, unknown>")]
+    pub evidence: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Revision {
+    pub id: String,
+    pub asset_id: String,
+    pub seq: u32,
+    pub parent_id: Option<String>,
+    pub origin: RevisionOrigin,
+    pub state: RevisionState,
+    pub recipe: Option<Recipe>,
+    pub file_name: String,
+    pub hash: String,
+    pub format: String,
+    pub size: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub created_at: i64,
+}
+
+/// 승인·반려 요청. 오류가 있는 결과를 승인하려면 규칙 이름과 사유가 모두 필요하다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct DecisionRequest {
+    pub revision_id: String,
+    /// 원본을 승인할 때 어느 프로젝트의 규격으로 검사할지 정한다.
+    pub project_id: String,
+    pub decision: Decision,
+    pub note: String,
+    pub waived_rules: Vec<String>,
 }

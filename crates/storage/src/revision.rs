@@ -1,0 +1,191 @@
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use studio_core::{
+    AppError, Decision, ErrorCode, Finding, Recipe, Result, Revision, RevisionOrigin,
+    RevisionState, new_id, now_ms,
+};
+
+use crate::{job::text, project::expect_one};
+
+const SELECT: &str =
+    "SELECT r.id, r.asset_id, r.seq, r.parent_id, r.origin, r.state, r.recipe_json, r.created_at,
+       f.rel_path, f.blob_hash, b.format, b.size, m.width, m.height
+     FROM revision r
+     JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
+     JOIN blob b ON b.hash = f.blob_hash
+     LEFT JOIN media_meta m ON m.blob_hash = b.hash";
+
+fn from_row(r: &Row<'_>) -> rusqlite::Result<Revision> {
+    let recipe: Option<String> = r.get(6)?;
+    Ok(Revision {
+        id: r.get(0)?,
+        asset_id: r.get(1)?,
+        seq: r.get(2)?,
+        parent_id: r.get(3)?,
+        origin: text(r, 4)?,
+        state: text(r, 5)?,
+        recipe: recipe
+            .map(|json| serde_json::from_str::<Recipe>(&json))
+            .transpose()
+            .map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    6,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+        created_at: r.get(7)?,
+        file_name: r.get(8)?,
+        hash: r.get(9)?,
+        format: r.get(10)?,
+        size: r.get::<_, i64>(11)? as u64,
+        width: r.get(12)?,
+        height: r.get(13)?,
+    })
+}
+
+pub fn get(db: &Connection, id: &str) -> Result<Revision> {
+    db.query_row(&format!("{SELECT} WHERE r.id = ?1"), [id], from_row)
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(id))
+}
+
+/// 에셋의 리비전. 최신이 먼저다.
+pub fn list(db: &Connection, asset_id: &str) -> Result<Vec<Revision>> {
+    let mut q = db.prepare(&format!(
+        "{SELECT} WHERE r.asset_id = ?1 ORDER BY r.seq DESC"
+    ))?;
+    Ok(q.query_map([asset_id], from_row)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub struct NewDerived<'a> {
+    pub parent: &'a Revision,
+    pub recipe: &'a Recipe,
+    pub node_run_id: &'a str,
+    pub file_name: &'a str,
+    pub hash: &'a str,
+}
+
+/// 변환 결과를 같은 에셋의 새 리비전으로 추가한다. 입력 그림과 팔레트를 계보로 남긴다.
+pub fn insert_derived(db: &Connection, n: &NewDerived<'_>) -> Result<String> {
+    let id = new_id();
+    db.execute(
+        "INSERT INTO revision(id, asset_id, seq, parent_id, origin, state, recipe_json, node_run_id, created_at)
+         SELECT ?1, ?2, 1 + max(seq), ?3, ?4, ?5, ?6, ?7, ?8 FROM revision WHERE asset_id = ?2",
+        params![
+            id,
+            n.parent.asset_id,
+            n.parent.id,
+            RevisionOrigin::Derived.as_str(),
+            RevisionState::InReview.as_str(),
+            serde_json::to_string(n.recipe)?,
+            n.node_run_id,
+            now_ms()
+        ],
+    )?;
+    db.execute(
+        "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, 'primary', ?2, ?3)",
+        params![id, n.file_name, n.hash],
+    )?;
+    let mut input = db.prepare(
+        "INSERT OR IGNORE INTO revision_input(revision_id, port, input_revision_id) VALUES (?1, ?2, ?3)",
+    )?;
+    input.execute([id.as_str(), "image", &n.parent.id])?;
+    for palette in n.recipe.palettes() {
+        input.execute([id.as_str(), "palette", palette])?;
+    }
+    Ok(id)
+}
+
+/// 이 리비전과, 만드는 데 직접·간접으로 쓴 모든 리비전.
+pub fn lineage(db: &Connection, id: &str) -> Result<Vec<String>> {
+    let mut q = db.prepare(
+        "WITH RECURSIVE line(id) AS (
+           SELECT id FROM revision WHERE id = ?1
+           UNION
+           SELECT i.input_revision_id FROM revision_input i JOIN line ON line.id = i.revision_id
+           UNION
+           SELECT r.parent_id FROM revision r JOIN line ON line.id = r.id WHERE r.parent_id IS NOT NULL
+         ) SELECT id FROM line",
+    )?;
+    Ok(q.query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// 검사 결과를 바꿔 쓴다. 다시 검사하면 이전 결과는 의미가 없다.
+pub fn set_findings(db: &Connection, revision_id: &str, findings: &[Finding]) -> Result<()> {
+    db.execute(
+        "DELETE FROM validation_result WHERE revision_id = ?1",
+        [revision_id],
+    )?;
+    for f in findings {
+        db.execute(
+            "INSERT INTO validation_result(id, revision_id, rule_id, rule_version, severity, evidence_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                new_id(),
+                revision_id,
+                f.rule_id,
+                f.rule_version,
+                f.severity.as_str(),
+                serde_json::json!({ "message": f.message, "data": f.evidence }).to_string(),
+                now_ms()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn findings(db: &Connection, revision_id: &str) -> Result<Vec<Finding>> {
+    let mut q = db.prepare(
+        "SELECT rule_id, rule_version, severity, evidence_json ->> 'message', evidence_json -> 'data'
+         FROM validation_result WHERE revision_id = ?1 ORDER BY id",
+    )?;
+    let rows = q.query_map([revision_id], |r| {
+        let evidence: String = r.get(4)?;
+        Ok(Finding {
+            rule_id: r.get(0)?,
+            rule_version: r.get(1)?,
+            severity: text(r, 2)?,
+            message: r.get(3)?,
+            evidence: serde_json::from_str(&evidence).unwrap_or_default(),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// 결정을 기록하고 상태를 바꾼다. 승인하면 같은 에셋의 이전 승인본은 `superseded`가 된다.
+pub fn record_decision(
+    db: &Connection,
+    revision: &Revision,
+    decision: Decision,
+    state: RevisionState,
+    note: &str,
+    waived: &[String],
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO approval(id, revision_id, decision, note, waived_rules_json, decided_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            new_id(),
+            revision.id,
+            decision.as_str(),
+            note,
+            serde_json::to_string(waived)?,
+            now_ms()
+        ],
+    )?;
+    if state == RevisionState::Approved {
+        db.execute(
+            "UPDATE revision SET state = 'superseded' WHERE asset_id = ?1 AND state = 'approved'",
+            [&revision.asset_id],
+        )?;
+    }
+    expect_one(
+        db.execute(
+            "UPDATE revision SET state = ?2 WHERE id = ?1",
+            [&revision.id, state.as_str()],
+        )?,
+        &revision.id,
+    )
+}

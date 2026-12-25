@@ -449,13 +449,17 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
   "schema_version": 1,
   "preset_revision_id": "0194…",
   "nodes": [
-    { "key": "alpha",   "type": "alpha_clean",   "version": 1, "params": { "threshold": 128 }, "inputs": { "image": "$input" } },
-    { "key": "scale",   "type": "pixel_resize",  "version": 1, "params": { "method": "nearest", "width": 128, "height": 128 }, "inputs": { "image": "alpha.image" } },
-    { "key": "palette", "type": "palette_map",   "version": 1, "params": { "space": "oklab" }, "inputs": { "image": "scale.image" } }
+    { "key": "alpha",   "type": "alpha_clean",  "version": 1, "params": { "threshold": 128, "mode": "binary" }, "inputs": { "image": "$input" } },
+    { "key": "trim",    "type": "crop_trim",    "version": 1, "params": {}, "inputs": { "image": "alpha.image" } },
+    { "key": "scale",   "type": "pixel_resize", "version": 1, "params": { "method": "nearest", "width": 128, "height": 116, "fit": "contain", "align": "bottom" }, "inputs": { "image": "trim.image" } },
+    { "key": "pad",     "type": "pad",          "version": 1, "params": { "left": 0, "top": 0, "right": 0, "bottom": 12 }, "inputs": { "image": "scale.image" } },
+    { "key": "palette", "type": "palette_map",  "version": 1, "params": { "space": "oklab", "palette_revision_id": "0194…" }, "inputs": { "image": "pad.image" } }
   ],
   "tools": [{ "kind": "native", "version": "0.1.0" }]
 }
 ```
+
+팔레트 리비전은 레시피에 직접 적는다. 프리셋을 따라가지 않아도 같은 결과를 다시 만들 수 있고, 팔레트도 계보에 들어가 권리 검사를 받는다. 1단계 레시피는 노드가 한 줄로 이어진 것만 허용한다.
 
 ### 7.3 Export manifest
 
