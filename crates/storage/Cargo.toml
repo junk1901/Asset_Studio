@@ -10,3 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+studio-core.workspace = true
+rusqlite.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

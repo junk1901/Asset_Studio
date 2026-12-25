@@ -1,0 +1,172 @@
+use std::{
+    fs::{self, File, TryLockError},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+use studio_core::{AppError, ErrorCode, Result};
+
+use crate::migrate::{MIGRATIONS, migrate, version};
+
+const CATALOG: &str = "catalog.db";
+const FOLDERS: [&str; 6] = ["blobs", "staging", "work", "thumbs", "logs", "backups"];
+
+/// 열려 있는 라이브러리. 값이 살아 있는 동안 다른 프로세스는 열 수 없다.
+#[derive(Debug)]
+pub struct Library {
+    root: PathBuf,
+    // ponytail: 연결 하나를 읽기와 쓰기가 함께 쓴다. 목록 조회가 쓰기를 기다리게 되면 읽기 연결을 나눈다.
+    db: Mutex<Connection>,
+    _lock: File,
+}
+
+impl Library {
+    /// 새 라이브러리를 만든다. 이미 라이브러리면 그대로 열고, 다른 파일이 있는 폴더는 거부한다.
+    pub fn create(root: &Path) -> Result<Self> {
+        if !root.join(CATALOG).is_file() {
+            // 만들다가 중단된 폴더에는 우리가 만든 항목만 있으므로 다시 시도할 수 있다.
+            let foreign = |name: &str| name != "library.lock" && !FOLDERS.contains(&name);
+            if root.exists()
+                && fs::read_dir(root)?
+                    .flatten()
+                    .any(|e| foreign(&e.file_name().to_string_lossy()))
+            {
+                return Err(AppError::new(ErrorCode::InvalidInput)
+                    .with_detail("라이브러리는 빈 폴더에 만들어야 합니다"));
+            }
+            fs::create_dir_all(root)?;
+        }
+        Self::open_at(root)
+    }
+
+    pub fn open(root: &Path) -> Result<Self> {
+        if !root.join(CATALOG).is_file() {
+            return Err(AppError::new(ErrorCode::LibraryNotFound).with_detail(root.display()));
+        }
+        Self::open_at(root)
+    }
+
+    fn open_at(root: &Path) -> Result<Self> {
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join("library.lock"))?;
+        lock.try_lock().map_err(|e| match e {
+            TryLockError::WouldBlock => AppError::new(ErrorCode::LibraryLocked),
+            TryLockError::Error(e) => e.into(),
+        })?;
+
+        let mut db = Connection::open(root.join(CATALOG))?;
+        // 더 새로운 버전이면 파일을 전혀 바꾸지 않고 끝내야 하므로 가장 먼저 확인한다.
+        if version(&db)? > MIGRATIONS.len() {
+            return Err(ErrorCode::LibraryTooNew.into());
+        }
+        for folder in FOLDERS {
+            fs::create_dir_all(root.join(folder))?;
+        }
+        db.busy_timeout(Duration::from_secs(5))?;
+        // 전원이 나가도 커밋한 내용이 남도록 synchronous는 FULL로 둔다.
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
+        )?;
+        migrate(&mut db, root, MIGRATIONS)?;
+        Ok(Self {
+            root: root.to_owned(),
+            db: Mutex::new(db),
+            _lock: lock,
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// 읽기. 안에서 `read`나 `write`를 다시 부르면 멈추므로 받은 연결만 쓴다.
+    pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        f(&*self.lock_db()?)
+    }
+
+    /// 한 트랜잭션으로 쓴다. `f`가 오류를 돌려주면 모두 취소한다.
+    pub fn write<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let mut db = self.lock_db()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let value = f(&tx)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    fn lock_db(&self) -> Result<MutexGuard<'_, Connection>> {
+        // 드라이브가 분리되면 알아볼 수 없는 SQLite 오류 대신 원인을 알린다.
+        if !self.root.is_dir() {
+            return Err(AppError::new(ErrorCode::LibraryNotFound).with_detail(self.root.display()));
+        }
+        // 트랜잭션은 panic 때 되돌려지므로 연결을 계속 써도 안전하다.
+        Ok(self.db.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tc_m01_03_second_open_is_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("한글 라이브러리");
+        let first = Library::create(&root).unwrap();
+        assert_eq!(
+            Library::open(&root).unwrap_err().code,
+            ErrorCode::LibraryLocked
+        );
+        drop(first);
+        Library::open(&root).unwrap();
+    }
+
+    #[test]
+    fn open_reports_missing_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = Library::open(&dir.path().join("없음")).unwrap_err();
+        assert_eq!(e.code, ErrorCode::LibraryNotFound);
+        assert!(!dir.path().join("없음").exists());
+    }
+
+    #[test]
+    fn create_refuses_folder_with_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("내 문서.txt"), "x").unwrap();
+        let e = Library::create(dir.path()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidInput);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn failed_write_rolls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        let r: Result<()> = lib.write(|tx| {
+            tx.execute("INSERT INTO tag(name) VALUES ('a')", [])?;
+            Err(ErrorCode::Cancelled.into())
+        });
+        assert_eq!(r.unwrap_err().code, ErrorCode::Cancelled);
+        let n: i64 = lib
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM tag", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn foreign_keys_are_enforced() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        let r = lib.write(|tx| {
+            Ok(tx.execute(
+                "INSERT INTO asset_tag(asset_id, tag_id) VALUES ('x', 1)",
+                [],
+            )?)
+        });
+        assert!(r.is_err());
+    }
+}
