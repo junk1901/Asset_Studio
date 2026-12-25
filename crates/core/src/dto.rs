@@ -131,6 +131,8 @@ pub struct JobItem {
     /// 마지막 시도의 오류.
     pub error: Option<AppError>,
     pub output: Option<JobOutput>,
+    /// 새로 만들지 않고 저장된 결과를 다시 썼다.
+    pub reused: bool,
 }
 
 /// 성공한 항목이 만든 것.

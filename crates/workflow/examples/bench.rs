@@ -3,6 +3,7 @@
 
 use std::{fmt::Display, fs, process::Command, sync::Arc, sync::mpsc, time::Instant};
 
+use rayon::prelude::*;
 use studio_core::{
     AppError, AssetFilter, Category, Decision, DecisionRequest, ErrorCode, ExportRequest,
     ExportUsage, ImportOptions, JobState, Recipe, Result, SourceInfo, SourceOrigin, StylePreset,
@@ -47,13 +48,18 @@ fn main() -> Result<()> {
         .parse()
         .map_err(failed)?;
     let dir = tempfile::tempdir()?;
-    let paths = (0..COUNT)
-        .map(|i| {
-            let path = dir.path().join(format!("{i:03}.png"));
-            fs::write(&path, encode_png(&picture(size, i))?)?;
-            Ok(path)
-        })
-        .collect::<Result<Vec<_>>>()?;
+    // 그림을 만드느라 쓴 메모리가 최댓값이 되지 않도록 네 장씩만 만든다.
+    let painters = rayon::ThreadPoolBuilder::new().num_threads(4).build()?;
+    let paths = painters.install(|| {
+        (0..COUNT)
+            .into_par_iter()
+            .map(|i| {
+                let path = dir.path().join(format!("{i:03}.png"));
+                fs::write(&path, encode_png(&picture(size, i))?)?;
+                Ok(path)
+            })
+            .collect::<Result<Vec<_>>>()
+    })?;
 
     let lib = Arc::new(Library::create(&dir.path().join("lib"))?);
     let (events, finished) = mpsc::channel();

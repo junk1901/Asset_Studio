@@ -10,4 +10,8 @@ export type JobItem = { key: string, label: string, state: NodeState, attempts: 
 /**
  * 마지막 시도의 오류.
  */
-error: AppError | null, output: JobOutput | null, };
+error: AppError | null, output: JobOutput | null, 
+/**
+ * 새로 만들지 않고 저장된 결과를 다시 썼다.
+ */
+reused: boolean, };

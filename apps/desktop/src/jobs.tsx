@@ -190,7 +190,7 @@ function ItemNote({ item, go }: { item: JobItem; go: (r: Route) => void }) {
   if (item.state !== "succeeded" && item.error)
     return `${item.error.message}. ${hints(item.error)}`;
   const id = item.output?.kind === "import" ? item.output.asset_id : null;
-  if (!id) return null;
+  if (!id) return item.reused ? "저장된 결과를 다시 썼습니다." : null;
   return (
     <button
       type="button"

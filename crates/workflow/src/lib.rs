@@ -7,10 +7,14 @@ pub mod jobs;
 pub mod license;
 pub mod pipeline;
 pub mod review;
+pub mod scheduler;
 pub mod serve;
 #[cfg(test)]
 mod testing;
 
+use std::sync::Arc;
+
+use scheduler::Turn;
 use studio_core::{Cancel, JobOutput, Result};
 pub use studio_storage::Library;
 use studio_storage::{job, rusqlite::Transaction};
@@ -21,9 +25,18 @@ pub struct Item {
     pub job_id: Option<String>,
     pub attempt: Option<job::Attempt>,
     pub cancel: Cancel,
+    pub turn: Option<Arc<Turn>>,
 }
 
 impl Item {
+    /// 결과를 등록하기 직전에 부른다. 목록에서 앞에 있는 항목이 끝날 때까지 기다린다.
+    pub fn wait_turn(&self) -> Result<()> {
+        if let Some(turn) = &self.turn {
+            turn.wait();
+        }
+        self.cancel.check()
+    }
+
     /// 결과를 등록하는 트랜잭션 안에서 성공을 함께 기록한다. 그래서 결과가 두 번 등록되지 않는다.
     pub fn succeed(&self, tx: &Transaction<'_>, output: &JobOutput) -> Result<()> {
         self.attempt
