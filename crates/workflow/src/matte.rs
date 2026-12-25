@@ -57,11 +57,11 @@ pub fn listed(folder: &Path) -> Vec<ModelFile> {
 }
 
 /// 계산에 쓰는 자원. 스레드는 상한까지 쓰므로 다른 일과 함께 하지 않는다.
-// ponytail: 메모리는 어림값이다. 모델을 받은 뒤 재서 고친다.
+/// 메모리는 실제로 재서 정했다(phase2.md의 T2-08).
 pub fn need() -> Amounts {
     Amounts {
         threads: u32::MAX,
-        ..Amounts::memory(6 << 30)
+        ..Amounts::memory(7 << 30)
     }
 }
 
