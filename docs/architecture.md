@@ -1,0 +1,281 @@
+# 아키텍처
+
+- 기준일: 2026-12-25 · 상태: 승인됨(2026-12-25), 1단계 구현 중
+- 확정 사항: Rust, Tauri 2, Windows, 로컬 우선. 이 문서는 그 안의 구조를 정한다.
+- 관련 문서: [기술 스택](technology-stack.md) · [데이터 모델](data-model.md) · [기능 명세](feature-specification.md) · [ADR 목록](adr/README.md)
+
+## 1. 한눈에 보기
+
+```mermaid
+flowchart TB
+  subgraph UI[WebView2 — React]
+    LIB[라이브러리] --- CMP[비교·픽셀 화면] --- V3D[3D 미리보기] --- JOBUI[작업 현황]
+  end
+  subgraph APP[desktop — Tauri 2]
+    CMD[명령·채널] --- PROTO[thumb 프로토콜] --- CAP[권한]
+  end
+  subgraph CORE[Rust 코어]
+    WF[workflow: 작업·그래프·리비전·export]
+    PROC[processing: 픽셀·시트·메시·일관성]
+    STO[storage: SQLite·blob]
+    DOM[core: 타입·규칙]
+  end
+  subgraph EXT[별도 프로세스·네트워크]
+    BL[Blender] --- FF[FFmpeg] --- AS[Aseprite] --- API[Tripo·Meshy]
+  end
+  UI --> APP --> WF
+  WF --> PROC
+  WF --> STO
+  WF --> AD[adapters]
+  AD --> EXT
+  AD --> ORT[ONNX Runtime DLL]
+  PROC --> DOM
+  STO --> DOM
+  AD --> DOM
+```
+
+- 단일 실행 파일의 **모듈형 모놀리스**다. 서버, 메시지 큐, 마이크로서비스는 없다.
+- 무거운 일(픽셀 처리, DB)은 Rust 안에서, 이미 잘하는 도구가 있는 일(3D 편집, 영상)은 별도 프로세스에서 한다.
+- UI는 결과를 보여 주고 요청할 뿐이다. 파일 경로, 셸 명령, DB에 직접 닿지 않는다.
+
+## 2. 크레이트와 폴더
+
+```text
+Asset_Studio/
+├─ Cargo.toml  rust-toolchain.toml  deny.toml
+├─ crates/
+│  ├─ core/         타입, ID, 오류, 규칙, 프리셋 (I/O 없음)
+│  ├─ storage/      SQLite, 마이그레이션, blob, 저널
+│  ├─ processing/   이미지·픽셀·시트·메시 계산 (DB·프로세스 없음)
+│  ├─ workflow/     서비스, 작업 실행기, 그래프, export
+│  └─ adapters/     외부 도구, ONNX, 유료 API, 키 저장 (2단계에 추가)
+├─ apps/desktop/
+│  ├─ src/          React
+│  └─ src-tauri/    명령, 권한, 프로토콜
+├─ scripts/         check.ps1, blender/*.py
+├─ templates/       파이프라인 JSON
+├─ tests/fixtures/  직접 만든 테스트 파일과 출처 기록
+└─ docs/
+```
+
+의존 방향은 `desktop → workflow → {processing, storage, adapters} → core` 한 방향이다. `processing`이 DB를 모르게 해서 단독 테스트와 벤치마크를 쉽게 한다. 크레이트를 더 쪼개는 일은 빌드 시간이나 경계 문제가 실제로 생겼을 때 한다.
+
+## 3. 프로세스와 스레드
+
+| 종류 | 담당 | 상한(초깃값) |
+|---|---|---|
+| Tauri 주 스레드 | 창 | 여기서 계산 금지 |
+| Tokio | 파일 I/O, 프로세스 대기, 네트워크 | 기본값 |
+| Rayon 전용 풀 | 픽셀·메시·해시 | 물리 코어 수 − 1 = 7 |
+| DB 쓰기 | 전용 스레드 1개와 채널 | 1 |
+| DB 읽기 | WAL 읽기 연결 | 4 |
+| Blender·FFmpeg | 자식 프로세스 + Job Object | 각 1 |
+| ONNX | 세션 1개, 내부 스레드 제한 | 1 |
+
+메모리 예산의 초깃값은 8GB다. 노드는 실행 전에 예상 사용량(이미지는 `폭×높이×4×버퍼 수`)을 신고하고 예산이 남을 때만 시작한다. 이 값들은 개발 PC(32GB, 8코어)를 기준으로 한 출발점이며 T1-15 측정 후 조정한다.
+
+## 4. IPC
+
+### 4.1 규칙
+
+- 명령은 얇은 껍데기다. 입력을 타입으로 받아 `workflow` 서비스를 부르고 DTO를 돌려준다.
+- Rust 타입에서 `ts-rs`로 TypeScript 타입을 만든다. 생성 결과가 커밋된 파일과 다르면 점검이 실패한다.
+- 이미지 바이트는 JSON으로 보내지 않는다. `thumb://`와 `preview://` 주소로 읽는다.
+- 진행률은 `Channel`로 보내며 작업당 초당 최대 10회다. 상태가 바뀌는 이벤트는 줄이지 않는다.
+- 화면이 새로 열리면 이벤트에 의존하지 않고 DB 상태를 다시 조회한다.
+
+### 4.2 1단계 명령
+
+| 명령 | 입력 | 출력 |
+|---|---|---|
+| `library_open` / `library_create` | 폴더 선택 토큰 | `LibraryInfo` |
+| `project_list` / `project_create` / `project_update` | 이름, 프리셋 | `ProjectDto` |
+| `import_pick` | 프로젝트, 출처 정보 | 작업 ID (Rust가 파일 대화상자를 연다) |
+| `asset_list` | 필터, 커서 | `Page<AssetRow>` |
+| `asset_get` | 에셋 ID | `AssetDetail` |
+| `preset_list` / `preset_save` | 프리셋 JSON | `PresetRevisionDto` |
+| `pipeline_preview` | 리비전, 레시피 | 임시 결과 ID (DB에 남기지 않음) |
+| `pipeline_run` | 리비전 목록, 레시피 | 작업 ID |
+| `job_list` / `job_cancel` / `job_retry` | 작업 ID | `JobDto` |
+| `job_subscribe` | 채널 | 진행 이벤트 |
+| `revision_compare` | 두 리비전 | 차이 통계, 미리보기 ID |
+| `revision_decide` | 결정, 사유, 예외 규칙 | `RevisionDto` |
+| `license_save` / `license_attach` | 라이선스 정보 | `LicenseDto` |
+| `export_plan` | 프로젝트, 프로필 | 파일 목록, 충돌, 차단 사유 |
+| `export_run` | 계획 ID, 덮어쓰기 확인 | 작업 ID |
+
+파일 선택은 Rust에서 대화상자를 열어 받은 경로를 서버 쪽 토큰으로 보관한다. 웹 화면이 임의 경로를 만들어 넘길 수 없다. 끌어다 놓기는 Tauri의 창 이벤트로 Rust가 직접 받는다.
+
+### 4.3 오류 형식
+
+```rust
+pub struct AppError {
+    pub code: ErrorCode,          // SIGNATURE_MISMATCH, LIBRARY_LOCKED, ...
+    pub message: String,          // 한국어 문구
+    pub detail: Option<String>,   // 로그용 추가 정보, 비밀값 제거됨
+    pub retriable: bool,
+    pub actions: Vec<UserAction>, // Retry, LocateTool, OpenLog, ReviewRights, ...
+}
+```
+
+### 4.4 미리보기 프로토콜
+
+`register_asynchronous_uri_scheme_protocol`로 `thumb`과 `preview`를 등록한다. 경로에는 UUID와 크기만 온다. DB에 있는 리비전인지 확인한 뒤 파일을 읽고, 아니면 404를 돌려준다. Windows에서는 주소가 `http://thumb.localhost/...` 형태가 되므로 CSP의 `img-src`에 그 주소만 추가한다. 픽셀 화면은 `image-rendering: pixelated`와 정수 배율을 쓴다.
+
+## 5. 보안 경계
+
+| 경계 | 위협 | 대응 |
+|---|---|---|
+| 웹 화면 → Rust | 임의 명령·경로 | capability 최소화(dialog·core만), shell·fs 플러그인 미설치, CSP `default-src 'self'`, 원격 페이지 로드 금지 |
+| 가져온 파일 → 디코더 | 폭탄 이미지, 디코더 결함 | 헤더에서 픽셀 수 확인, `image::Limits`, panic 격리, 크기 상한 |
+| ZIP | 경로 탈출, 폭탄 | 정규화한 상대 경로만 허용, 링크 거부, 전체·개별 크기와 압축비 상한 |
+| SVG·glTF·TMX | 외부 참조 | 네트워크·절대 경로·UNC 거부, 묶음 폴더 밖 참조 거부 |
+| 외부 도구 | 인자 주입, 무한 실행 | 인자 배열, 고정 스크립트, 전용 작업 폴더, 시간 제한, Job Object |
+| BLEND 파일 | 내장 Python 실행 | `--factory-startup --disable-autoexec`로만 연다 |
+| 유료 API | 무단 전송·과금 | 건별 승인, 전송 파일 목록 표시, 키는 자격 증명 저장소 |
+| export 경로 | 탈출, 덮어쓰기 | 정규화 후 대상 폴더 안인지 확인, 예약 이름 거부, 충돌 확인 |
+
+초기 한도: 이미지 한 변 32,768px·총 2억 6,800만 픽셀, 파일 4GB, ZIP 엔트리 10,000개·총 해제 8GB·압축비 200배. 설정에서 바꿀 수 있지만 끌 수는 없다.
+
+## 6. 작업과 워크플로 엔진
+
+### 6.1 상태
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending
+  pending --> running: 입력 준비, 자원 확보
+  pending --> skipped: 선행 노드 실패
+  pending --> cancelled: 사용자 취소
+  running --> succeeded
+  running --> failed
+  running --> cancelled
+  running --> awaiting_review: 승인 필요 노드
+  awaiting_review --> succeeded: 승인
+  awaiting_review --> failed: 반려
+  failed --> pending: 재시도(새 시도 기록)
+```
+
+- `failed` 노드의 모든 후속은 `skipped`다. 독립 가지는 기본적으로 계속 실행한다. `stop_on_first_failure` 설정으로 바꿀 수 있다.
+- 결과 파일과 `succeeded` 상태는 한 트랜잭션에서 기록한다. 재시도로 산출물이 두 번 등록되지 않는다.
+- 취소는 `CancellationToken`이다. 네이티브 계산은 타일이나 프레임 단위로 확인하고, 외부 도구는 정상 종료 요청 → 5초 → Job Object 종료 순서다.
+
+### 6.2 캐시 키
+
+```text
+BLAKE3( "node-cache/1"
+      ‖ node_type ‖ node_version
+      ‖ 정규화한 params JSON (키 정렬, 기본값 채움)
+      ‖ 포트 이름별 입력 blob 해시 목록
+      ‖ preset_revision_id (노드가 프리셋을 쓸 때만)
+      ‖ tool_kind ‖ tool_version (외부 도구일 때만)
+      ‖ model_hash (ONNX일 때만) )
+```
+
+각 항목은 길이를 앞에 붙여 이어 붙인다. 비결정적 노드(유료 생성)는 이 키로 자동 재사용하지 않는다. 같은 요청의 이전 결과가 있으면 "이전 결과 사용"과 "새로 생성(비용 발생)"을 사용자에게 묻는다.
+
+### 6.3 노드 타입
+
+포트 타입은 `Image`, `ImageSeq`, `Mask`, `Palette`, `RefSet`, `GeometryMap`, `Video`, `Model`, `TextureSet`, `Sheet`, `Audio`, `Report`다. 암묵 변환은 하지 않는다.
+
+| 분류 | 노드 |
+|---|---|
+| 입력 | `source`, `video_frames` |
+| 이미지 | `alpha_clean`, `crop_trim`, `align_subject`, `background_remove`, `pixel_snap`, `pixel_resize`, `palette_map`, `pixel_cleanup` |
+| 레퍼런스 | `silhouette`, `depth_estimate`, `normal_from_depth`, `turntable_select`, `consistency_check`, `reference_select` |
+| 3D | `model_generate`(유료), `mesh_validate`, `mesh_normalize`, `mesh_simplify`, `retopo`, `uv_unwrap`, `bake`, `texture_generate`(유료), `rig_apply`, `attach`, `render_views` |
+| 출력 | `sheet_pack`, `validate`, `review`, `export` |
+
+### 6.4 파이프라인 템플릿
+
+| 템플릿 | 노드 순서 | 단계 |
+|---|---|---|
+| P01 원화→도트 | source → background_remove? → alpha_clean → crop_trim → pixel_resize → palette_map → validate → review → export | 1–2 |
+| P02 외부 도트 통합 | source → 프레임 분할 → pixel_snap? → palette_map → sheet_pack → validate → review → export | 2 |
+| P03 / F 3D→2D | source(model) → mesh_validate → mesh_normalize → render_views → pixel_resize(mode) → palette_map → pixel_cleanup → sheet_pack → validate → review → export | 3A |
+| A 단일 이미지→3D | source → background_remove → align_subject → review → model_generate → mesh_validate → mesh_simplify → review | 3B |
+| B 다중 이미지→3D | source×n → align_subject → consistency_check → reference_select → review → model_generate → mesh_validate → review | 3B |
+| C 지오메트리 참조 | source×n(클레이) → align_subject → depth_estimate → normal_from_depth → consistency_check → reference_select → review → model_generate → mesh_validate → retopo → uv_unwrap → texture_generate 또는 bake → rig_apply → review | 3C |
+| D 턴테이블→3D | video_frames → turntable_select → background_remove → consistency_check → reference_select → review → model_generate → mesh_validate → review | 3B |
+| E 베이스 메시 제작 | source(base) → 매개변수 적용 → 외부 편집 → mesh_validate → attach → uv_unwrap → bake 또는 texture_generate → rig_apply → review | 3C |
+| P04 파츠 조합 | 파츠 n개 → 조합 → sheet_pack → validate → review → export | 5 |
+| P05 타일셋 | source → 타일 분할 → validate → review → export | 5 |
+| P06 오디오 | source → trim·정규화·루프 → validate → review → export | 5 |
+
+파이프라인 C에서 깊이·노멀 맵은 **일관성 검사와 사람의 검토에만** 쓴다. 조사한 세 서비스 모두 깊이·노멀 입력을 받지 않기 때문이다. 근거는 [multi-view-pipeline.md](multi-view-pipeline.md#4-공급자-입력-규격)에 있다.
+
+`review`는 유료 호출 앞과 최종 결과 앞에 반드시 있다. 템플릿은 프로젝트로 복제하면 그 프로젝트의 워크플로 리비전이 되고 이후 수정이 원본에 영향을 주지 않는다.
+
+## 7. 외부 어댑터
+
+### 7.1 로컬 도구
+
+```rust
+pub trait ToolAdapter: Send + Sync {
+    fn kind(&self) -> ToolKind;
+    fn detect(&self) -> Vec<ToolCandidate>;                       // 설정 경로, 레지스트리, PATH
+    async fn probe(&self, exe: &Path) -> Result<ToolInfo>;        // 버전과 기능
+    fn validate(&self, req: &ToolRequest, info: &ToolInfo) -> Result<()>;
+    async fn run(&self, req: ToolRequest, ctx: RunCtx) -> Result<ToolOutput>;
+}
+```
+
+`RunCtx`는 작업 폴더, 시간 제한, 취소 토큰, 진행 통로를 담는다. 실행기 하나(`adapters::process`)가 모든 도구를 띄우고 출력 로그를 크기 제한과 함께 파일로 남긴다.
+
+| 도구 | 계약 | 라이선스 처리 |
+|---|---|---|
+| Blender | `blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P run.py -- job.json` → PNG·GLB + `result.json` | 사용자 설치본만 사용. 우리 bpy 스크립트는 GPL 호환 조건으로 따로 배포 ([ADR-0008](adr/0008-blender-job-adapter.md)) |
+| FFmpeg | `ffprobe -of json` → `ffmpeg -nostdin` | 사용자 설치본 경로 등록 |
+| Aseprite | `aseprite -b --data --sheet` | 사용자 설치본만 사용 |
+| ONNX Runtime | DLL을 실행 중에 로드 | MIT, 배포 가능 |
+
+### 7.2 유료 공급자
+
+```rust
+pub trait GenProvider: Send + Sync {
+    fn spec(&self) -> &'static ProviderSpec;                      // 입력 규격 선언
+    fn estimate(&self, req: &GenRequest) -> Result<CostEstimate>;
+    async fn submit(&self, req: &GenRequest, consent: Consent) -> Result<RemoteTask>;
+    async fn poll(&self, task: &RemoteTask) -> Result<TaskStatus>;
+    async fn fetch(&self, task: &RemoteTask, dir: &Path) -> Result<Vec<PathBuf>>;
+}
+```
+
+`submit`은 `Consent` 값을 소비한다. 승인 기록 없이는 부를 수 없도록 타입으로 막는다. 규격 표와 선택 규칙은 [multi-view-pipeline.md](multi-view-pipeline.md)에 있다.
+
+## 8. UI
+
+구현 전에 와이어프레임을 승인받는다. 화면 구성만 정하고 기존 제품의 외관은 따르지 않는다.
+
+| 화면 | 단계 | 핵심 |
+|---|---|---|
+| 프로젝트 전환·홈 | 1 | 최근 작업, 검토 대기, 실패 작업 |
+| 가져오기 | 1 | 파일별 판정, 지원 등급, 경고 |
+| 라이브러리 | 1 | 목록, 필터, 상태 문구 |
+| 에셋 상세·비교 | 1 | 원본과 결과를 나란히·겹쳐 보기, 정수 배율, 계보, 권리 |
+| 내보내기 | 1 | 계획, 차단 사유, 덮어쓰기 확인 |
+| 작업 현황 | 1 | 진행, 로그, 취소, 재시도 |
+| 시트·애니메이션 | 2 | 프레임, 앵커, 빠진 방향 |
+| 3D 미리보기 | 3A | 회전, 방향 전환, 검사 결과 강조 |
+| 레퍼런스 보드 | 3B | 방향별 뷰, 충돌 표시, 선택 근거 |
+| 유료 호출 승인 | 3B | 보낼 파일, 예상 비용, 약관 상태 |
+| 베이스 메시 | 3C | 종류, 매개변수, 부착 |
+| 노드 편집기 | 4 | 그래프와 실행 상태 |
+
+상태는 색과 함께 문구와 아이콘으로 표시한다.
+
+## 9. 관측과 배포
+
+- 로그: `tracing` JSON 파일을 날짜별로 14일 보관. API 키와 서명된 주소는 기록 전에 가린다. 외부로 보내지 않는다.
+- 설치본: NSIS, 사용자 단위 설치(관리자 권한 불필요), WebView2 부트스트래퍼. MSI는 필요가 생기면 추가한다. NSIS 번들 자체는 아직 만들어 보지 않았다.
+- 자동 업데이트와 원격 측정은 넣지 않는다.
+
+## 10. 의도적으로 하지 않는 것
+
+| 하지 않는 것 | 이유 | 다시 검토할 조건 |
+|---|---|---|
+| 자체 3D 엔진·wgpu 렌더러 | Blender와 three.js로 충분 | 방향별 렌더링 시간이 승인된 예산을 넘고 Blender 설정으로 줄지 않을 때 ([ADR-0009](adr/0009-no-custom-3d-engine.md)) |
+| Python 백엔드 | 배포와 환경 관리 부담 | 없음 |
+| 코드 플러그인 | 필요가 확인되지 않음 | 외부 기여 노드가 실제로 필요할 때 |
+| ORM·저장소 추상화 계층 | SQLite 하나만 사용 | DB를 바꿀 때 |
+| 실시간 공동 작업·계정 | 개인용 | 요구가 바뀔 때 |
