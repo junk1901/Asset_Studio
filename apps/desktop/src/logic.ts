@@ -80,6 +80,7 @@ const JOB_KIND: Record<JobKind, string> = {
   pipeline: "변환",
   export: "내보내기",
   maintenance: "내려받기",
+  generate: "그림 생성",
 };
 const JOB_STATE: Record<JobState, string> = {
   queued: "기다리는 중",
@@ -112,7 +113,7 @@ const HINT: Record<UserAction, string> = {
   review_issues: "검사 결과를 확인해 주세요.",
   review_rights: "출처와 라이선스를 확인해 주세요.",
   confirm_overwrite: "바뀌는 파일을 확인해 주세요.",
-  open_settings: "설정 화면에서 프로그램을 골라 주세요.",
+  open_settings: "설정 화면에서 확인해 주세요.",
 };
 
 export const hints = (e: AppError) => e.actions.map((a) => HINT[a]).join(" ");
@@ -135,6 +136,22 @@ export const SERVICE: Record<Service, string> = {
   retro_diffusion: "Retro Diffusion",
   pixellab: "PixelLab",
 };
+/** 서비스마다 고를 수 있는 그림체. 비용은 서비스에 물어서 보여 준다. */
+export const STYLES: Partial<Record<Service, Record<string, string>>> = {
+  retro_diffusion: {
+    rd_lite__default: "Lite, 기본",
+    rd_lite__simple: "Lite, 단순하게",
+    rd_lite__topdown: "Lite, 위에서 본 시점",
+    rd_lite__isometric: "Lite, 아이소메트릭",
+    rd_lite__platformer: "Lite, 옆에서 본 시점",
+    rd_core__default: "Core, 기본",
+    rd_pro__default: "Pro, 기본",
+    rd_pro__topdown: "Pro, 위에서 본 시점",
+  },
+};
+/** 100만분의 1달러를 읽기 좋게 쓴다. 1센트보다 작은 자리도 버리지 않는다. */
+export const money = (micros: number) =>
+  `$${(micros / 1e6).toFixed(6).replace(/(\.\d\d\d*?)0+$/, "$1")}`;
 export const jobTitle = (j: Job) => `${JOB_KIND[j.kind]} ${j.total}개`;
 export const isActive = (s: JobState) => s === "queued" || s === "running";
 export const jobStatus = (j: Job) =>

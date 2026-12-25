@@ -6,6 +6,7 @@ import {
   ListChecks,
   Plus,
   Settings,
+  Sparkles,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -25,6 +26,7 @@ import {
   useProjects,
 } from "./data";
 import { ExportScreen } from "./export";
+import { GenerateScreen } from "./generate";
 import { Home } from "./home";
 import { type Batch, ImportScreen } from "./import";
 import { ipc, onFilesDropped } from "./ipc";
@@ -37,6 +39,7 @@ import { Dialog, ErrorBox, Progress, TextField } from "./ui";
 export type Route =
   | { at: "home" }
   | { at: "import" }
+  | { at: "generate" }
   /** `rights`를 주면 그 권리 상태만 거른 목록으로 연다. */
   | { at: "library"; rights?: RightsState }
   /** `review`면 결정할 때마다 다음 에셋으로 넘어간다. */
@@ -57,6 +60,7 @@ export type Screen = {
 const MENU = [
   ["home", "홈", House, { at: "home" }],
   ["import", "가져오기", FolderInput, { at: "import" }],
+  ["generate", "그림 생성", Sparkles, { at: "generate" }],
   ["library", "라이브러리", Images, { at: "library" }],
   ["export", "내보내기", Download, { at: "export", revisionIds: [] }],
   ["jobs", "작업", ListChecks, { at: "jobs", jobId: null }],
@@ -233,6 +237,9 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               batches={batches}
               setBatches={setBatches}
             />
+          )}
+          {route.at === "generate" && (
+            <GenerateScreen key={project.id} {...screen} />
           )}
           {route.at === "library" && (
             <LibraryScreen

@@ -18,6 +18,7 @@ mock = []
 
 [dependencies]
 studio-core.workspace = true
+base64.workspace = true
 # 직접 쓰지 않는다. zip이 쓸 압축 풀기 구현을 고른다. 없으면 이 크레이트만 따로 빌드할 수 없다.
 flate2 = "1.1.11"
 keyring.workspace = true

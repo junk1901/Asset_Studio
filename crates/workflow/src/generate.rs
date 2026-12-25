@@ -102,10 +102,7 @@ pub fn run(
 }
 
 fn unknown(service: Service) -> AppError {
-    AppError::new(ErrorCode::PaymentUnknown).with_detail(format!(
-        "{} 사이트에서 만들어졌는지 확인해 주세요. 다시 보내면 요금이 두 번 나갈 수 있어 보내지 않았습니다",
-        service_name(service)
-    ))
+    AppError::new(ErrorCode::PaymentUnknown).with_detail(service_name(service))
 }
 
 /// '보내는 중'을 디스크에 적은 다음에 보낸다. 그 사이에 앱이 꺼지면 `unknown`이 된다.
@@ -228,8 +225,9 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use studio_adapters::{
         mock::Server,
-        provider::{Api, Price, Secret},
+        provider::{Api, Secret},
     };
+    use studio_core::GeneratePrice;
     use studio_storage::job;
 
     const KEY: &str = "test-key-0123456789";
@@ -238,9 +236,9 @@ mod tests {
     struct Simple(Api, bool);
 
     impl Provider for Simple {
-        fn price(&self, _: &GenerateRequest) -> Result<Price> {
+        fn price(&self, _: &GenerateRequest) -> Result<GeneratePrice> {
             let v = self.0.free("/price", None)?;
-            Ok(Price {
+            Ok(GeneratePrice {
                 micros: v["micros"].as_u64().unwrap(),
                 balance: None,
             })

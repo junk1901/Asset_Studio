@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use studio_adapters::provider::Keys;
+use studio_adapters::provider::Services;
 use studio_core::{AppError, ErrorCode, JobEvent, Picked, Result, new_id};
 use studio_storage::Library;
 use studio_workflow::{
@@ -20,7 +20,7 @@ use tauri::{AppHandle, Manager, ipc::Channel};
 pub struct App {
     settings_file: PathBuf,
     settings: Mutex<Settings>,
-    pub keys: Keys,
+    pub services: Arc<Services>,
     open: Mutex<Option<Open>>,
     /// 마지막으로 라이브러리를 여는 데 실패한 이유.
     problem: Mutex<Option<AppError>>,
@@ -45,7 +45,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl App {
     /// 명령줄의 `--library <폴더>`나 지난번에 쓰던 라이브러리를 연다. `--settings <파일>`을 주면
-    /// 평소 설정 대신 그 파일을 쓴다. `--test-server <주소>`를 주면 API 키를 Windows에 저장하지 않는다.
+    /// 평소 설정 대신 그 파일을 쓴다. `--test-server <주소>`를 주면 유료
+    /// 요청을 그 서버에만 보내고 API 키를 Windows에 저장하지 않는다.
     pub fn new(app: &AppHandle) -> Self {
         let after = |name: &str| {
             let mut args = std::env::args_os().skip_while(|a| a != name);
@@ -58,11 +59,10 @@ impl App {
         let state = Self {
             settings: Mutex::new(Settings::load(&settings_file)),
             settings_file,
-            keys: if after("--test-server").is_some() {
-                Keys::Memory(Mutex::default())
-            } else {
-                Keys::Windows
-            },
+            services: Arc::new(match after("--test-server") {
+                Some(url) => Services::testing(&url.to_string_lossy()),
+                None => Services::real(),
+            }),
             open: Mutex::default(),
             problem: Mutex::default(),
             picked: Mutex::default(),
@@ -120,12 +120,17 @@ impl App {
         // 새 라이브러리를 여는 데 실패하면 지금 것을 그대로 쓴다.
         let lib = Arc::new(open(path)?);
         let listener = self.listener.clone();
-        let jobs = Jobs::start_with(lib.clone(), self.settings().amounts(), move |event| {
-            let mut channel = lock(&listener);
-            if channel.as_ref().is_some_and(|c| c.send(event).is_err()) {
-                *channel = None;
-            }
-        })?;
+        let jobs = Jobs::start_with(
+            lib.clone(),
+            self.services.clone(),
+            self.settings().amounts(),
+            move |event| {
+                let mut channel = lock(&listener);
+                if channel.as_ref().is_some_and(|c| c.send(event).is_err()) {
+                    *channel = None;
+                }
+            },
+        )?;
         *current = Some(Open {
             jobs: Arc::new(jobs),
             lib,

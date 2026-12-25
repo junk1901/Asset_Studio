@@ -2,11 +2,14 @@
 
 use std::{collections::HashMap, fmt, sync::Mutex, time::Duration};
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::Value;
-use studio_core::{AppError, ErrorCode, GenerateRequest, Result, Service};
+use studio_core::{AppError, ErrorCode, GeneratePrice, GenerateRequest, Result, Service};
 use ureq::Agent;
 
 use crate::http;
+
+mod retro_diffusion;
 
 /// API 키. 화면, 로그, DB에 나가지 않도록 내용을 보여 주는 길을 이 크레이트 안에만 둔다.
 #[derive(Clone)]
@@ -103,17 +106,95 @@ impl Keys {
     }
 }
 
+/// 서비스에 연결하는 데 필요한 것.
+pub struct Services {
+    pub keys: Keys,
+    /// 시험용 서버의 주소. 있으면 진짜 서비스로는 보내지 않는다.
+    test_server: Option<String>,
+}
+
+impl Services {
+    pub fn real() -> Self {
+        Self {
+            keys: Keys::Windows,
+            test_server: None,
+        }
+    }
+
+    /// 키를 저장하지 않고, 이 PC에 띄운 서버에만 보낸다.
+    pub fn testing(server: &str) -> Self {
+        let local = http::is_local(server).then_some(server);
+        Self {
+            keys: Keys::Memory(Mutex::default()),
+            test_server: Some(local.unwrap_or("http://127.0.0.1:9").to_owned()),
+        }
+    }
+
+    pub fn connect(&self, service: Service) -> Result<Box<dyn Provider>> {
+        let key = self.keys.get(service)?;
+        let base = |real: &str| self.test_server.clone().unwrap_or_else(|| real.to_owned());
+        match service {
+            Service::RetroDiffusion => Ok(Box::new(retro_diffusion::connect(
+                &base(retro_diffusion::BASE),
+                key,
+            ))),
+            Service::PixelLab => {
+                Err(AppError::new(ErrorCode::InvalidState).with_detail("아직 연결하지 않았습니다"))
+            }
+        }
+    }
+}
+
+/// 서비스에 묻기 전에 확인할 수 있는 것.
+fn check(request: &GenerateRequest, (min, max): (u32, u32)) -> Result<()> {
+    let bad = |why: String| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
+    if request.prompt.trim().is_empty() || request.prompt.chars().count() > MAX_PROMPT {
+        return bad(format!(
+            "설명은 1자부터 {MAX_PROMPT}자까지 적을 수 있습니다"
+        ));
+    }
+    if ![request.width, request.height]
+        .iter()
+        .all(|side| (min..=max).contains(side))
+    {
+        return bad(format!("너비와 높이는 {min}부터 {max}픽셀까지입니다"));
+    }
+    Ok(())
+}
+const MAX_PROMPT: usize = 2000;
+
+/// 접수 번호는 주소에 붙이므로 다른 경로로 바뀔 수 있는 글자를 받지 않는다.
+fn task_id(value: &Value) -> std::result::Result<String, SubmitError> {
+    let fine = |s: &&str| {
+        (1..=128).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    value
+        .as_str()
+        .filter(fine)
+        .map(str::to_owned)
+        .ok_or_else(|| SubmitError::Unknown(unreadable("접수 번호")))
+}
+
+fn unreadable(what: &str) -> AppError {
+    AppError::new(ErrorCode::ServiceRefused)
+        .with_detail(format!("서비스의 대답에서 {what}를 읽지 못했습니다"))
+}
+
+fn picture(value: &Value) -> Result<Vec<u8>> {
+    let text = value.as_str().unwrap_or_default();
+    let text = text.split_once("base64,").map_or(text, |(_, rest)| rest);
+    match BASE64_STANDARD.decode(text) {
+        Ok(bytes) if !bytes.is_empty() => Ok(bytes),
+        _ => Err(unreadable("그림 데이터")),
+    }
+}
+
 /// 달러를 100만분의 1 단위로 바꾼다. 견적보다 많이 나오지 않게 올림한다.
 pub fn micros(dollars: f64) -> Option<u64> {
     let all = (dollars * 1e6 - 1e-3).ceil();
     (dollars >= 0.0 && all < 1e15).then_some(all.max(0.0) as u64)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Price {
-    pub micros: u64,
-    /// 계정에 남은 돈. 알려 주지 않는 서비스도 있다.
-    pub balance: Option<u64>,
 }
 
 /// 생성 요청을 한 번 보낼 권리. 승인 기록을 '보내는 중'으로 바꾼 뒤에만 만든다.
@@ -149,7 +230,7 @@ pub enum Progress {
 
 pub trait Provider: Sync {
     /// 무료로 비용을 확인한다. 요청에 문제가 있으면 여기서 알린다.
-    fn price(&self, request: &GenerateRequest) -> Result<Price>;
+    fn price(&self, request: &GenerateRequest) -> Result<GeneratePrice>;
 
     /// 돈이 드는 유일한 함수. 접수 번호를 돌려준다.
     fn submit(

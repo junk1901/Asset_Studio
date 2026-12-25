@@ -21,6 +21,7 @@ import {
   isImage,
   isPalette,
   missingText,
+  money,
   ORIGIN,
   openErrors,
   RIGHTS,
@@ -259,6 +260,19 @@ function Detail(
               만든 도구: {detail.source.tool}
               {detail.source.tool_version && `, ${detail.source.tool_version}`}
             </p>
+          )}
+          {detail.generated && (
+            <>
+              <p className="select-text">
+                설명: {detail.generated.request.prompt}
+              </p>
+              <p>
+                비용:{" "}
+                {detail.generated.spent_micros === null
+                  ? `서비스가 알려 주지 않음 (승인 ${money(detail.generated.approved_micros)})`
+                  : money(detail.generated.spent_micros)}
+              </p>
+            </>
           )}
           {detail.source.url && (
             <p className="select-text">{detail.source.url}</p>

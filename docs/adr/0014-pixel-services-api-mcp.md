@@ -1,7 +1,7 @@
 # ADR-0014: PixelLab과 Retro Diffusion은 API와 MCP로 연결
 
 - 날짜: 2026-12-25
-- 상태: 승인. 사용자 결정: "PixelLab, Retro Diffusion 얘네는 API랑 MCP 넣을게". 아래의 역할 나누기는 제안이며 T2-13을 시작할 때 확정한다
+- 상태: 승인. 사용자 결정: "PixelLab, Retro Diffusion 얘네는 API랑 MCP 넣을게". 아래의 역할 나누기대로 구현했다(T2-13, T2-15)
 
 ## 배경
 
