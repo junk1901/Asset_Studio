@@ -137,7 +137,7 @@ export const SERVICE: Record<Service, string> = {
   pixellab: "PixelLab",
 };
 /** 서비스마다 고를 수 있는 그림체. 비용은 서비스에 물어서 보여 준다. */
-export const STYLES: Partial<Record<Service, Record<string, string>>> = {
+export const STYLES: Record<Service, Record<string, string>> = {
   retro_diffusion: {
     rd_lite__default: "Lite, 기본",
     rd_lite__simple: "Lite, 단순하게",
@@ -147,6 +147,12 @@ export const STYLES: Partial<Record<Service, Record<string, string>>> = {
     rd_core__default: "Core, 기본",
     rd_pro__default: "Pro, 기본",
     rd_pro__topdown: "Pro, 위에서 본 시점",
+  },
+  pixellab: {
+    any: "시점 맡기기",
+    side: "옆에서 본 시점",
+    "low top-down": "약간 위에서 본 시점",
+    "high top-down": "위에서 본 시점",
   },
 };
 /** 100만분의 1달러를 읽기 좋게 쓴다. 1센트보다 작은 자리도 버리지 않는다. */

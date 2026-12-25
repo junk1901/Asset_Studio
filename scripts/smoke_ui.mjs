@@ -10,11 +10,17 @@ import { join } from "node:path";
 import { check, png, sleep, withApp } from "./app_driver.mjs";
 
 // 유료 서비스인 척하는 서버. 응답은 공식 문서의 예시를 따른다.
-const orders = { free: 0, paid: 0 };
+const orders = { free: 0, paid: 0, pixellab: 0 };
 const fake = createServer(async (q, a) => {
   let body = "";
   for await (const part of q) body += part;
   const reply = (v) => a.end(JSON.stringify(v));
+  if (q.url === "/balance") return reply({ credits: { type: "usd", usd: 10.5 } });
+  if (q.url.startsWith("/background-jobs/")) return reply({ id: "t2", status: "completed", usage: { type: "usd", usd: 0.0084 }, last_response: { image: { type: "base64", base64: png(48).toString("base64") } } });
+  if (q.url === "/create-image-pixflux-background") {
+    orders.pixellab++;
+    return reply({ background_job_id: "t2", status: "processing" });
+  }
   if (q.method === "GET") return reply({ status: "succeeded", result: { balance_cost: 0.05, model: "rd_lite", remaining_balance: 9.45, base64_images: [png(32).toString("base64")] } });
   if (JSON.parse(body).check_cost) {
     orders.free++;
@@ -258,7 +264,11 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("비용 확인하기"); await press("$0.05 쓰고 만들기"); await press("에셋 열기"); await heading("blue knight"); await see("Retro Diffusion, rd_lite"); await see("설명: blue knight"); await see("비용: $0.05")`);
   await shot("generated");
   check("승인한 뒤에 한 번만 보내고 비용을 남긴다", orders.paid === 1, orders);
-  await run(`await press("설정"); await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키"); await press("그림 생성"); await see("API 키가 필요합니다"); await press("설정에서 넣기")`);
+  await run(`await press("설정"); await fill("PixelLab API 키", ${JSON.stringify(secret)}); await press("PixelLab 키 저장"); await see("PixelLab: 키를 저장했습니다"); await press("그림 생성"); await fill("서비스", "PixelLab"); await fill("설명", "red knight"); await press("비용 확인하기"); await see("많아야 약 $0.01가 듭니다"); await see("가격표로 어림했습니다")`);
+  await shot("generate-pixellab");
+  await run(`await press("$0.01 쓰고 만들기"); await press("에셋 열기"); await heading("red knight"); await see("PixelLab, pixflux"); await see("비용: $0.0084")`);
+  check("견적이 없는 서비스는 어림한 금액이라고 알린다", orders.pixellab === 1 && orders.paid === 1, orders);
+  await run(`await press("설정"); await press("PixelLab 키 지우기"); await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키"); await press("그림 생성"); await see("API 키가 필요합니다"); await press("설정에서 넣기")`);
 
   // 배경 제거 (REQ-M18-09). 목록만 보고 닫는다. 승인하지 않았으므로 아무것도 받지 않아야 한다.
   await run(`await press("받을 파일 보기"); await see("BiRefNet lite"); await see("라이선스 MIT"); await see("huggingface.co")`);
