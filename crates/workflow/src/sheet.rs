@@ -2,12 +2,12 @@
 
 use studio_core::{
     AppError, Direction, ErrorCode, JobOutput, MediaKind, Recipe, Result, SheetMeta, SheetPack,
-    SheetSplit, SheetTag, SheetUnfold, recipe::Op,
+    SheetSplit, SheetTag, SheetUnfold, SvgRaster, recipe::Op,
 };
 use studio_processing::{
     Limits, RgbaImage, anim,
     atlas::{self, Frame},
-    encode_png,
+    encode_png, svg,
 };
 use studio_storage::{Library, Source, asset, project, revision, rusqlite::Transaction};
 
@@ -217,7 +217,7 @@ pub fn split(
         project_id,
         revision_id,
         op,
-        (&image, &meta, &frames),
+        (&image, Some(&meta), &images(&frames)),
         item,
     )
 }
@@ -231,46 +231,70 @@ pub fn unfold_need() -> Amounts {
 /// 움직이는 그림의 모든 프레임을 시트로 펼친 새 리비전을 만든다.
 pub fn unfold(lib: &Library, project_id: &str, revision_id: &str, item: &Item) -> Result<String> {
     let file = lib.read(|c| revision::get(c, revision_id))?;
-    let mut frames = anim::frames(&lib.read_blob(&file.hash)?, &Limits::default())?;
+    let (mut frames, tags) = anim::frames(&lib.read_blob(&file.hash)?, &Limits::default())?;
     let name = stem(&file.file_name);
     for (i, frame) in frames.iter_mut().enumerate() {
         frame.name = format!("{name}_{i:03}");
     }
     item.cancel.check()?;
-    let (image, meta) = atlas::pack(&frames, &[], &regular(frames.len() as u32, &[]))?;
+    let (image, meta) = atlas::pack(&frames, &tags, &regular(frames.len() as u32, &tags))?;
     let op = Op::SheetUnfold(SheetUnfold {});
     attach(
         lib,
         project_id,
         revision_id,
         op,
-        (&image, &meta, &frames),
+        (&image, Some(&meta), &images(&frames)),
         item,
     )
 }
 
-/// 시트로 만든 그림을 같은 에셋의 새 리비전으로 저장한다.
+/// SVG를 긴 변이 `side`픽셀인 그림으로 그려 새 리비전을 만든다.
+pub fn rasterize(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    side: u32,
+    item: &Item,
+) -> Result<String> {
+    let file = lib.read(|c| revision::get(c, revision_id))?;
+    let image = svg::rasterize(&lib.read_blob(&file.hash)?, side, &Limits::default())?;
+    let op = Op::SvgRaster(SvgRaster { side });
+    attach(
+        lib,
+        project_id,
+        revision_id,
+        op,
+        (&image, None, &[&image]),
+        item,
+    )
+}
+
+fn images(frames: &[Frame]) -> Vec<&RgbaImage> {
+    frames.iter().map(|f| &f.image).collect()
+}
+
+/// 원본에서 바로 만든 그림을 같은 에셋의 새 리비전으로 저장한다.
 fn attach(
     lib: &Library,
     project_id: &str,
     revision_id: &str,
     op: Op,
-    (image, meta, frames): (&RgbaImage, &SheetMeta, &[Frame]),
+    (image, meta, frames): (&RgbaImage, Option<&SheetMeta>, &[&RgbaImage]),
     item: &Item,
 ) -> Result<String> {
     let parent = lib.read(|c| revision::get(c, revision_id))?;
-    let images: Vec<_> = frames.iter().map(|f| &f.image).collect();
     let preset = lib
         .read(|c| project::get(c, project_id))?
         .preset_revision_id;
     let findings = match &preset {
-        Some(id) => pipeline::check_frames(lib, &images, id)?,
+        Some(id) => pipeline::check_frames(lib, frames, id)?,
         None => vec![],
     };
     let recipe = Recipe::single("sheet", op, preset);
     let made = Made {
         image,
-        sheet: Some(meta),
+        sheet: meta,
         file_name: &format!("{}.png", stem(&parent.file_name)),
     };
     save(lib, &made, &findings, item, |tx, saved| {
@@ -288,10 +312,13 @@ fn attach(
     })
 }
 
-/// 변환한 프레임을 다시 시트로 묶는 방법. 구간의 길이가 모두 같으면 한 줄에 한 구간씩 놓는다.
+/// 변환한 프레임을 다시 시트로 묶는 방법. 길이가 같은 구간으로 빠짐없이 나뉘면 한 줄에 한 구간씩 놓는다.
 pub(crate) fn regular(count: u32, tags: &[SheetTag]) -> SheetPack {
     let mut lengths = tags.iter().map(|t| t.to - t.from + 1);
-    let first = lengths.next().filter(|n| lengths.all(|m| m == *n));
+    let rows = tags.len() as u32;
+    let first = lengths
+        .next()
+        .filter(|n| lengths.all(|m| m == *n) && n * rows == count);
     let square = (1..).find(|n| n * n >= count).unwrap_or(1);
     SheetPack {
         columns: Some(first.unwrap_or(square)),
@@ -306,7 +333,7 @@ pub(crate) fn regular(count: u32, tags: &[SheetTag]) -> SheetPack {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{export, license, review::decide, testing::Env};
+    use crate::{export, jobs::JobSpec, license, review::decide, testing::Env};
     use studio_core::{
         Decision, DecisionRequest, ExportRequest, ExportUsage, JobKind, RevisionOrigin,
         RightsState, SheetRow, SourceInfo, SourceOrigin,
@@ -505,6 +532,56 @@ mod tests {
             1
         );
         assert_eq!(found[0].evidence["frame"], 0);
+    }
+
+    #[test]
+    fn tc_m02_08_aseprite_file_keeps_its_frames_times_and_tags() {
+        let env = Env::new();
+        let bytes = include_bytes!("../../../tests/fixtures/layered/slime.aseprite");
+        let (_, original) = env.import("슬라임.aseprite", bytes, mine());
+        let file = env.lib.read(|c| revision::get(c, &original)).unwrap();
+        assert!(file.animated);
+        let made = unfold(&env.lib, &env.project, &original, &item(&env)).unwrap();
+        let (frames, meta) = load(&env.lib, &made).unwrap();
+        let times: Vec<_> = frames.iter().map(|f| f.duration_ms).collect();
+        assert_eq!(times, [200, 200, 120, 80]);
+        let meta = meta.unwrap();
+        let tags: Vec<_> = meta
+            .tags
+            .iter()
+            .map(|t| (t.name.as_str(), t.from, t.to))
+            .collect();
+        assert_eq!(tags, [("idle", 0, 1), ("walk", 2, 3)]);
+        let r = env.lib.read(|c| revision::get(c, &made)).unwrap();
+        assert_eq!((r.width, r.height), (Some(128), Some(128)));
+    }
+
+    #[test]
+    fn tags_that_leave_frames_out_do_not_shape_the_sheet() {
+        let tag = |from, to| SheetTag {
+            name: String::new(),
+            from,
+            to,
+        };
+        assert_eq!(regular(100, &[tag(3, 3)]).columns, Some(10));
+        assert_eq!(regular(6, &[tag(0, 2), tag(3, 5)]).columns, Some(3));
+    }
+
+    #[test]
+    fn tc_m05_05_svg_is_drawn_at_the_chosen_size() {
+        let env = Env::new();
+        let bytes = include_bytes!("../../../tests/fixtures/layered/badge.svg");
+        let (asset_id, original) = env.import("방패.svg", bytes, mine());
+        let made = rasterize(&env.lib, &env.project, &original, 200, &item(&env)).unwrap();
+        let r = env.lib.read(|c| revision::get(c, &made)).unwrap();
+        assert_eq!(
+            (r.format.as_str(), r.width, r.height),
+            ("png", Some(200), Some(200))
+        );
+        let d = env.lib.read(|c| asset::detail(c, &asset_id)).unwrap();
+        assert_eq!(d.row.base_id, made, "이 그림에서 변환을 시작한다");
+        let spec = |side| JobSpec::svg_raster(&env.lib, &env.project, &original, side);
+        assert!(spec(0).is_err() && spec(40_000).is_err() && spec(64).is_ok());
     }
 
     #[test]

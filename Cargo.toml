@@ -15,12 +15,14 @@ studio-storage = { path = "crates/storage" }
 studio-processing = { path = "crates/processing" }
 studio-workflow = { path = "crates/workflow" }
 
+aseprite-loader = "0.4.2"
 blake3 = "1.8.9"
 gif = "0.14.2"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 moxcms = "0.9.3"
 png = "0.18.1"
 rayon = "1.12.0"
+resvg = { version = "0.51.0", default-features = false, features = ["raster-images"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

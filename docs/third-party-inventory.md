@@ -51,7 +51,7 @@
 | gif | 0.14.2 | MIT OR Apache-2.0 | 2026-04-09 | GIF 프레임 | N | 2 |
 | png | 0.18.1 | MIT OR Apache-2.0 | 2026-02-14 | APNG 프레임 | N | 2 |
 | aseprite-loader | 0.4.2 | MIT OR Apache-2.0 | 2026-02-19 | ASE 읽기 | N | 2 |
-| psd | 0.3.5 | MIT/Apache-2.0 | 2024-01-04 | PSD 합성본·기본 레이어 | N | 2 |
+| psd | 0.3.5 | MIT/Apache-2.0 | 2024-01-04 | PSD 합성본·기본 레이어. T2-07에서 직접 구현해 넣지 않음 | N | 보류 |
 | resvg | 0.51.0 | Apache-2.0 OR MIT | 2026-12-07 | SVG 래스터화 | N | 2 |
 | zip | 9.10.1 | MIT | 2026-12-22 | ZIP 추출 | N | 2 |
 | process-wrap | 11.1.0 | Apache-2.0 OR MIT | 2026-12-09 | 자식 프로세스 관리(Job Object) | N | 2 |

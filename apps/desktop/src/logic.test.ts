@@ -278,10 +278,14 @@ describe("스프라이트 시트", () => {
       make("c", "a", "sheet_split"),
       make("b", "a", "alpha_clean"),
       make("a", null),
+      make("e", "a", "svg_raster"),
+      make("f", "e", "alpha_clean"),
     ];
     const base = (id: string) =>
       baseOf(all, all.find((r) => r.id === id) as Revision).id;
-    expect(["a", "b", "c", "d"].map(base)).toEqual(["a", "a", "c", "c"]);
+    expect(["a", "b", "c", "d", "e", "f"].map(base)).toEqual([
+      ...["a", "a", "c", "c", "e", "e"],
+    ]);
   });
 });
 

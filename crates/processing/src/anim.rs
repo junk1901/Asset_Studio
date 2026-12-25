@@ -1,4 +1,4 @@
-//! 움직이는 GIF와 PNG를 완성된 프레임으로 푼다.
+//! 움직이는 GIF, PNG, ASE를 완성된 프레임으로 푼다.
 
 use std::io::Cursor;
 
@@ -6,22 +6,30 @@ use image::{
     AnimationDecoder, ImageDecoder,
     codecs::{gif::GifDecoder, png::PngDecoder},
 };
-use studio_core::{AppError, ErrorCode, Result};
+use studio_core::{AppError, ErrorCode, Result, SheetTag};
 
 use crate::{
     Limits,
     atlas::Frame,
     decode::{budget, guard, image_error, to_srgb},
+    layered,
 };
 
 /// 시간이 없거나 10밀리초 이하인 프레임을 브라우저가 보여 주는 시간.
 const TOO_SHORT_MS: u32 = 100;
 
+pub(crate) fn shown_ms(ms: u32) -> u32 {
+    if ms <= 10 { TOO_SHORT_MS } else { ms }
+}
+
 /// 앞 프레임을 지우거나 되돌리는 방법까지 적용한, 화면에 보이는 그대로의 프레임.
-/// 이름은 비어 있다.
-pub fn frames(bytes: &[u8], limits: &Limits) -> Result<Vec<Frame>> {
+/// 이름은 비어 있다. ASE는 태그도 함께 돌려준다.
+pub fn frames(bytes: &[u8], limits: &Limits) -> Result<(Vec<Frame>, Vec<SheetTag>)> {
     guard(ErrorCode::DecoderPanic, || {
         let still = || AppError::new(ErrorCode::InvalidInput).with_detail("프레임이 하나뿐입니다");
+        if layered::is_ase(bytes) {
+            return layered::ase_frames(bytes, limits);
+        }
         let (list, icc) = if bytes.starts_with(b"GIF8") {
             let mut decoder = GifDecoder::new(Cursor::new(bytes)).map_err(image_error)?;
             decoder.set_limits(budget(limits)).map_err(image_error)?;
@@ -55,13 +63,13 @@ pub fn frames(bytes: &[u8], limits: &Limits) -> Result<Vec<Frame>> {
             frames.push(Frame {
                 name: String::new(),
                 image,
-                duration_ms: if ms <= 10 { TOO_SHORT_MS } else { ms },
+                duration_ms: shown_ms(ms),
             });
         }
         if frames.len() < 2 {
             return Err(still());
         }
-        Ok(frames)
+        Ok((frames, vec![]))
     })
 }
 
@@ -147,7 +155,7 @@ mod tests {
             (apng(P::Previous), RED),
         ];
         for (i, (bytes, middle)) in cases.into_iter().enumerate() {
-            let found = frames(&bytes, &Limits::default()).unwrap();
+            let (found, _) = frames(&bytes, &Limits::default()).unwrap();
             let times: Vec<_> = found.iter().map(|f| f.duration_ms).collect();
             assert_eq!(times, [120, TOO_SHORT_MS, 50], "{i}");
             assert_eq!(found[0].image, RgbaImage::from_pixel(4, 4, RED), "{i}");

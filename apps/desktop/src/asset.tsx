@@ -30,7 +30,7 @@ import {
   withStep,
 } from "./logic";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
-import { SheetPanel } from "./sheet";
+import { SheetPanel, VectorPanel } from "./sheet";
 import { SourceDialog } from "./source";
 import {
   CheckBox,
@@ -166,6 +166,7 @@ function Detail(
   if (!right || !original) return null;
 
   const image = isImage(right);
+  const FilePanel = right.format === "svg" ? VectorPanel : SheetPanel;
   const base = baseOf(revisions, right);
   const rightShown = preview
     ? {
@@ -309,7 +310,7 @@ function Detail(
           />
         )}
         {image && !preview && (
-          <SheetPanel
+          <FilePanel
             key={`sheet${right.id}`}
             project={project}
             revision={right}
@@ -786,7 +787,7 @@ function Settings(props: {
         </button>
         <span className="text-soft">
           {base.recipe
-            ? "항상 프레임으로 나눈 시트에서 다시 변환합니다."
+            ? `항상 ${base.recipe.nodes[0]?.type === "svg_raster" ? "SVG를 그린 그림" : "프레임으로 나눈 시트"}에서 다시 변환합니다.`
             : "항상 원본에서 다시 변환합니다."}
         </span>
       </div>

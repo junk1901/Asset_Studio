@@ -12,6 +12,7 @@ import {
   ITEM_STATE,
   isActive,
   isPalette,
+  notice,
   OUTCOME,
 } from "./logic";
 import { EMPTY_SOURCE, SourceFields } from "./source";
@@ -193,7 +194,5 @@ function Note({ item, go }: { item: JobItem; go: Screen["go"] }) {
         </button>
       </>
     );
-  return [...r.warnings, ...(r.error ? [r.error] : [])]
-    .map((e) => e.message)
-    .join(". ");
+  return [...r.warnings, ...(r.error ? [r.error] : [])].map(notice).join(". ");
 }

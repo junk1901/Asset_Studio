@@ -193,6 +193,40 @@ export function SheetPanel(props: {
   );
 }
 
+/** SVG는 크기가 없는 그림이라, 쓸 크기를 정해 새로 그린다. */
+export function VectorPanel(props: {
+  project: Project;
+  revision: Revision;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, revision, onSaved } = props;
+  const [side, setSide] = useState(1024);
+  const draw = useRevisionJob(onSaved);
+  return (
+    <section className="panel space-y-2">
+      <h2>그릴 크기</h2>
+      <p>SVG는 키워도 흐려지지 않습니다. 변환하기 전에 크기를 정해 그리세요.</p>
+      <TextField
+        label="긴 변(픽셀)"
+        type="number"
+        value={String(side)}
+        onChange={(s) => setSide(count(s))}
+      />
+      <ErrorBox error={draw.error} />
+      <button
+        type="button"
+        className="btn btn-go"
+        disabled={draw.working || side < 1}
+        onClick={() =>
+          draw.start(() => ipc.svgRaster(project.id, revision.id, side))
+        }
+      >
+        이 크기로 그리기
+      </button>
+    </section>
+  );
+}
+
 /** 프레임을 정해진 시간대로 보여 준다. 구간을 고르면 그 부분만 되풀이한다. */
 function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
   const canvas = useRef<HTMLCanvasElement>(null);

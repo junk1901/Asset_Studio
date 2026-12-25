@@ -98,12 +98,13 @@ pub fn import_file(
     let format = report.format.clone();
     item.wait_turn()?;
     staged.commit(&[&format], |tx, files| {
+        // 이미 있는 파일도, 예전에는 읽지 못했지만 지금은 읽을 수 있으면 정보를 새로 적는다.
+        asset::insert_media(tx, &files[0].hash, &media)?;
         if let Some(id) = asset::find_original(tx, &options.project_id, &files[0].hash)? {
             report.outcome = ImportOutcome::Duplicate;
             report.asset_id = Some(id);
             return item.succeed(tx, &JobOutput::Import(report.clone()));
         }
-        asset::insert_media(tx, &files[0].hash, &media)?;
         let issues: Vec<_> = report.warnings.iter().chain(&report.error).collect();
         let id = asset::insert_original(
             tx,
@@ -301,13 +302,40 @@ mod tests {
     }
 
     #[test]
+    fn a_file_kept_before_its_format_was_supported_becomes_usable() {
+        let env = Env::new();
+        let bytes = include_bytes!("../../../tests/fixtures/layered/ball.psd");
+        let path = env.file("공.psd", bytes);
+        let o = env.options();
+        env.import(&path, &o);
+        env.lib
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE media_meta SET width = NULL, meta_json = '{}', probe_version = 1",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(env.import(&path, &o).outcome, ImportOutcome::Duplicate);
+        let read = |c: &studio_storage::rusqlite::Connection| {
+            Ok(c.query_row(
+                "SELECT width, meta_json ->> '$.layers' FROM media_meta",
+                [],
+                |r| Ok((r.get::<_, Option<u32>>(0)?, r.get::<_, Option<u32>>(1)?)),
+            )?)
+        };
+        assert_eq!(env.lib.read(read).unwrap(), (Some(64), Some(2)));
+    }
+
+    #[test]
     fn unreadable_file_is_rejected_or_kept_by_choice() {
         let env = Env::new();
         let path = env.file("그림.psd", b"8BPS\0\x01");
         let mut o = env.options();
         let r = env.import(&path, &o);
         assert_eq!(r.outcome, ImportOutcome::Rejected);
-        assert_eq!(r.error.unwrap().code, ErrorCode::FormatUnsupported);
+        assert_eq!(r.error.unwrap().code, ErrorCode::FileTruncated);
         assert_eq!((env.count("asset"), env.count("blob")), (0, 0));
 
         o.keep_unreadable = true;

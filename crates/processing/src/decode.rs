@@ -1,5 +1,6 @@
 use std::{
-    io::Cursor,
+    fs::File,
+    io::{Cursor, Read},
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
 };
@@ -14,6 +15,8 @@ use image::{
 };
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
 use studio_core::{AppError, ErrorCode, Result};
+
+use crate::{layered, svg};
 
 /// 파일을 열 때의 상한. 바꿀 수는 있어도 끌 수는 없다.
 #[derive(Debug, Clone, Copy)]
@@ -41,6 +44,8 @@ pub struct Decoded {
     pub has_icc: bool,
     /// 읽기는 했지만 사용자가 알아야 하는 점.
     pub issues: Vec<AppError>,
+    /// 형식마다 다른 정보. 프레임, 레이어, 태그의 수처럼 `meta_json`에 함께 적는다.
+    pub parts: serde_json::Value,
 }
 
 /// 이미지 하나를 처리할 때 동시에 갖는 사본 수. 16비트 원본은 픽셀당 8바이트라 둘로 센다.
@@ -54,6 +59,14 @@ pub fn image_memory((width, height): (u32, u32)) -> u64 {
 /// 파일의 머리말만 읽어 이미지 크기를 알아낸다. 이미지가 아니거나 너무 커서 거부할 파일이면 `None`이다.
 pub fn dimensions(path: &Path, limits: &Limits) -> Option<(u32, u32)> {
     let size = guard(ErrorCode::DecoderPanic, || {
+        let mut head = vec![];
+        File::open(path)?.take(64).read_to_end(&mut head)?;
+        if let Some(size) = layered::header_size(&head) {
+            return Ok(size);
+        }
+        if svg::looks_like(&head) {
+            return svg::natural_size(&std::fs::read(path)?, limits);
+        }
         ImageReader::open(path)?
             .with_guessed_format()?
             .into_dimensions()
@@ -63,12 +76,22 @@ pub fn dimensions(path: &Path, limits: &Limits) -> Option<(u32, u32)> {
         .filter(|(w, h)| u64::from(*w) * u64::from(*h) <= limits.max_pixels)
 }
 
-/// PNG·JPEG·WebP·BMP를 작업용 이미지로 바꾼다. 색 프로필과 회전 정보를 적용한다.
+/// 그림 파일을 작업용 이미지로 바꾼다. 색 프로필과 회전 정보를 적용한다.
 pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
     if bytes.is_empty() {
         return Err(ErrorCode::FileEmpty.into());
     }
-    guard(ErrorCode::DecoderPanic, || decode_inner(bytes, limits))
+    guard(ErrorCode::DecoderPanic, || {
+        if svg::looks_like(bytes) {
+            svg::svg(bytes, limits)
+        } else if bytes.starts_with(b"8BPS") {
+            layered::psd(bytes, limits)
+        } else if layered::is_ase(bytes) {
+            layered::ase(bytes, limits)
+        } else {
+            decode_inner(bytes, limits)
+        }
+    })
 }
 
 pub(crate) fn budget(limits: &Limits) -> image::Limits {
@@ -121,6 +144,7 @@ fn decode_inner(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
         source_color: format!("{color:?}"),
         has_icc: icc.is_some(),
         issues,
+        parts: serde_json::json!({}),
     })
 }
 

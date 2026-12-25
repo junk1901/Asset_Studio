@@ -80,6 +80,7 @@ fn main() {
             commands::sheet_pack,
             commands::sheet_split,
             commands::sheet_unfold,
+            commands::svg_raster,
             commands::revision_findings,
             commands::revision_compare,
             commands::revision_decide,
