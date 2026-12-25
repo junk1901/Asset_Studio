@@ -258,6 +258,12 @@ pub fn sheet_split(
     s.jobs()?.submit(&spec)
 }
 
+#[tauri::command(async)]
+pub fn sheet_unfold(s: S, project_id: String, revision_id: String) -> Result<String> {
+    let spec = JobSpec::sheet_unfold(&*s.library()?, &project_id, &revision_id)?;
+    s.jobs()?.submit(&spec)
+}
+
 // ---- 리비전 검토
 
 #[tauri::command(async)]

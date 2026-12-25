@@ -215,6 +215,31 @@ export function baseOf(revisions: Revision[], from: Revision): Revision {
   return parent ? baseOf(revisions, parent) : from;
 }
 
+/** 묶기 전에 알릴 점. 번호가 빠졌거나 크기가 다르면 움직임이 어긋난다. */
+export function sequenceNotes(
+  rows: Pick<AssetRow, "name" | "width" | "height">[],
+): string[] {
+  const notes: string[] = [];
+  const parts = rows.map((r) => /^(.*?)(\d+)$/.exec(r.name));
+  const prefix = parts[0]?.[1];
+  if (parts.every((p) => p && p[1] === prefix)) {
+    const found = new Set(parts.map((p) => Number(p?.[2])));
+    const low = Math.min(...found);
+    const missing: number[] = [];
+    // 번호가 띄엄띄엄 멀면 연속한 프레임이 아니다.
+    if (Math.max(...found) - low < rows.length * 2)
+      for (let n = low; n <= Math.max(...found); n++)
+        if (!found.has(n)) missing.push(n);
+    if (missing.length)
+      notes.push(`빠진 번호가 있습니다: ${missing.join(", ")}`);
+  }
+  if (new Set(rows.map((r) => `${r.width}x${r.height}`)).size > 1)
+    notes.push(
+      "그림의 크기가 서로 다릅니다. 칸은 가장 큰 그림에 맞추고 왼쪽 위부터 놓습니다.",
+    );
+  return notes;
+}
+
 export const squareColumns = (n: number) => Math.ceil(Math.sqrt(n));
 
 /** 정사각형 칸으로 나누어떨어지는 가장 큰 크기. */

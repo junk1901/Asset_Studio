@@ -202,6 +202,8 @@ pub struct Revision {
     pub size: u64,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// 프레임으로 펼칠 수 있는 움직이는 그림인가.
+    pub animated: bool,
     pub created_at: i64,
 }
 

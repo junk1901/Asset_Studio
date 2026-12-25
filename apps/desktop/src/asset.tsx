@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Route, Screen } from "./app";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { Decision } from "./bindings/Decision";
@@ -10,7 +10,7 @@ import type { Project } from "./bindings/Project";
 import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
 import { Compare, type Shown, type Spot } from "./compare";
-import { useAction, useItems, usePresets } from "./data";
+import { useAction, usePresets, useRevisionJob } from "./data";
 import { ipc, previewUrl, thumbUrl } from "./ipc";
 import {
   approvalProblem,
@@ -549,23 +549,14 @@ function Settings(props: {
     enabled: preset !== null,
   });
   const [edited, setEdited] = useState<Recipe | null>(null);
-  const [jobId, setJobId] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   // 소수점을 찍는 도중의 글자도 그대로 보여 준다.
   const [cell, setCell] = useState<string | null>(null);
   const { busy, error, run } = useAction();
-  const item = useItems(jobId).data?.[0];
+  const job = useRevisionJob(onSaved);
   // 규격을 바꾼 뒤에는 지난 설정이 아니라 새 규격에서 시작한다.
   const same = props.from?.preset_revision_id === preset ? props.from : null;
   const recipe = edited ?? same ?? start.data;
-
-  const saved =
-    item?.state === "succeeded" && item.output?.kind === "revision"
-      ? item.output.revision_id
-      : null;
-  useEffect(() => {
-    if (saved) onSaved(saved);
-  }, [saved, onSaved]);
 
   if (!preset)
     return (
@@ -604,8 +595,7 @@ function Settings(props: {
       ),
     });
   };
-  const working =
-    busy || (jobId !== null && !saved && item?.state !== "failed");
+  const working = busy || job.working;
   return (
     <section className="panel space-y-3">
       <h2>변환 설정</h2>
@@ -667,9 +657,7 @@ function Settings(props: {
           }}
         />
       )}
-      <ErrorBox
-        error={error ?? (item?.state === "failed" ? item.error : null)}
-      />
+      <ErrorBox error={error ?? job.error} />
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -688,9 +676,7 @@ function Settings(props: {
           className="btn btn-go"
           disabled={working}
           onClick={() =>
-            run(async () =>
-              setJobId(await ipc.pipelineRun(project.id, [base.id], recipe)),
-            )
+            job.start(() => ipc.pipelineRun(project.id, [base.id], recipe))
           }
         >
           새 결과로 저장

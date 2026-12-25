@@ -114,6 +114,8 @@ export const ipc = {
   ) => call<string>("sheet_pack", { projectId, revisionIds, name, options }),
   sheetSplit: (projectId: string, revisionId: string, options: SheetSplit) =>
     call<string>("sheet_split", { projectId, revisionId, options }),
+  sheetUnfold: (projectId: string, revisionId: string) =>
+    call<string>("sheet_unfold", { projectId, revisionId }),
 
   revisionFindings: (revisionId: string) =>
     call<Finding[]>("revision_findings", { revisionId }),

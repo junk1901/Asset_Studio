@@ -5,7 +5,7 @@
 // STUDIO_SHOTS에 폴더를 주면 화면 사진을 남긴다.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { check, png, withApp } from "./app_driver.mjs";
+import { check, png, sleep, withApp } from "./app_driver.mjs";
 
 await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const key = async (name, code) => {
@@ -159,6 +159,20 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("줄마다 이름을 붙여 프레임으로 나눈다", true);
   await run(`await press("새 결과로 저장"); await see("3번 결과"); await see("256 × 128"); await see("walk_N: 1~2번")`);
   check("시트를 변환해도 프레임이 남는다", true);
+
+  // 움직이는 그림 (REQ-M12-04)
+  pick(join(process.cwd(), "tests/fixtures/anim/blink.gif"));
+  await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await press("라이브러리에서 보기")`);
+  await run(`await openTile("blink"); await heading("blink"); await press("모든 프레임 펼치기"); await see("3개, 한 프레임 128 × 128"); await press("멈춤"); await see("다음 프레임")`);
+  const frame = async () => {
+    const box = await run(`const c = document.querySelector("canvas[aria-label]"); c.scrollIntoView({ block: "center" }); await new Promise((r) => setTimeout(r, 300)); const { x, y, width, height } = c.getBoundingClientRect(); return { x: x + scrollX, y: y + scrollY, width, height }`);
+    return (await send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 } })).data;
+  };
+  const before = await frame();
+  await run(`await press("다음 프레임")`);
+  await sleep(200);
+  check("움직이는 그림을 펼치고 프레임을 넘겨 본다", before !== (await frame()));
+  await shot("anim");
 
   // 규격
   await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64")`);

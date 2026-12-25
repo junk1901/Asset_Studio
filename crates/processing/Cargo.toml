@@ -19,3 +19,8 @@ moxcms.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# 움직이는 그림 시험 파일을 만들 때만 쓴다.
+[dev-dependencies]
+gif.workspace = true
+png.workspace = true

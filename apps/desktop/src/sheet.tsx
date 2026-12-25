@@ -1,12 +1,19 @@
 // 스프라이트 시트 묶기와 나누기.
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Project } from "./bindings/Project";
 import type { Revision } from "./bindings/Revision";
-import { useAction, useItems } from "./data";
-import { ipc } from "./ipc";
-import { cellGuess, gridSize, parseRows, squareColumns } from "./logic";
+import type { SheetMeta } from "./bindings/SheetMeta";
+import { useAction, useRevisionJob } from "./data";
+import { ipc, thumbUrl } from "./ipc";
+import {
+  cellGuess,
+  gridSize,
+  parseRows,
+  sequenceNotes,
+  squareColumns,
+} from "./logic";
 import { Choice, Dialog, ErrorBox, Labeled, TextField } from "./ui";
 
 const count = (s: string) => Math.max(0, Math.trunc(Number(s)) || 0);
@@ -36,6 +43,7 @@ export function PackDialog(props: {
       onChange={(s) => set(count(s))}
     />
   );
+  const notes = sequenceNotes(rows);
   const start = () =>
     run(async () => {
       await ipc.sheetPack(
@@ -64,6 +72,11 @@ export function PackDialog(props: {
         <p>
           그림 {rows.length}개의 최신 결과를 이름순으로 놓아 새 에셋을 만듭니다.
         </p>
+        {notes.map((n) => (
+          <p key={n} className="text-bad">
+            {n}
+          </p>
+        ))}
         <TextField label="새 에셋 이름" value={name} onChange={setName} />
         <Choice
           label="놓는 방법"
@@ -118,6 +131,7 @@ export function SheetPanel(props: {
     queryKey: ["sheet", revision.id],
     queryFn: () => ipc.sheetInfo(revision.id),
   });
+  const unfold = useRevisionJob(onSaved);
   const meta = sheet.data;
   const first = meta?.frames[0];
   return (
@@ -131,6 +145,7 @@ export function SheetPanel(props: {
               (f) => f.width === first.width && f.height === first.height,
             ) && `, 한 프레임 ${first.width} × ${first.height}`}
           </p>
+          <Player revisionId={revision.id} meta={meta} />
           <ul>
             {meta.tags.map((t) => (
               <li key={`${t.name}${t.from}`}>
@@ -139,13 +154,30 @@ export function SheetPanel(props: {
             ))}
           </ul>
         </>
+      ) : revision.animated ? (
+        <>
+          <p>움직이는 그림입니다. 펼치지 않으면 첫 장면만 씁니다.</p>
+          <ErrorBox error={unfold.error} />
+          <button
+            type="button"
+            className="btn btn-go"
+            disabled={unfold.working}
+            onClick={() =>
+              unfold.start(() => ipc.sheetUnfold(project.id, revision.id))
+            }
+          >
+            모든 프레임 펼치기
+          </button>
+        </>
       ) : (
         <p>그림 한 장입니다. 시트라면 프레임으로 나눌 수 있습니다.</p>
       )}
       <ErrorBox error={sheet.error} />
-      <button type="button" className="btn" onClick={() => setCutting(true)}>
-        {meta ? "다시 나누기" : "프레임으로 나누기"}
-      </button>
+      {!revision.animated && (
+        <button type="button" className="btn" onClick={() => setCutting(true)}>
+          {meta ? "다시 나누기" : "프레임으로 나누기"}
+        </button>
+      )}
       {cutting && (
         <SplitDialog
           project={project}
@@ -158,6 +190,88 @@ export function SheetPanel(props: {
         />
       )}
     </section>
+  );
+}
+
+/** 프레임을 정해진 시간대로 보여 준다. 구간을 고르면 그 부분만 되풀이한다. */
+function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [picked, setPicked] = useState("all");
+  const [playing, setPlaying] = useState(
+    () => !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [at, setAt] = useState(0);
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const tag = meta.tags[Number(picked)];
+  const [from, to] = tag ? [tag.from, tag.to] : [0, meta.frames.length - 1];
+  const now = at < from || at > to ? from : at;
+  const frame = meta.frames[now];
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => setImage(img);
+    img.src = thumbUrl(revisionId, "full");
+  }, [revisionId]);
+  useEffect(() => {
+    if (!playing || !frame) return;
+    const next = () => setAt(now === to ? from : now + 1);
+    const timer = setTimeout(next, Math.max(frame.duration_ms, 16));
+    return () => clearTimeout(timer);
+  }, [playing, frame, now, from, to]);
+  useEffect(() => {
+    const c = canvas.current?.getContext("2d");
+    if (!c || !image || !frame) return;
+    const { rect, source } = frame;
+    c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+    c.drawImage(
+      image,
+      ...([rect.x, rect.y, rect.w, rect.h] as const),
+      ...([source.x, source.y, rect.w, rect.h] as const),
+    );
+  }, [image, frame]);
+  if (!frame) return null;
+  return (
+    <div className="space-y-2">
+      <canvas
+        ref={canvas}
+        width={Math.max(...meta.frames.map((f) => f.width))}
+        height={Math.max(...meta.frames.map((f) => f.height))}
+        className="checker max-h-64 max-w-full"
+        style={{ imageRendering: "pixelated" }}
+        aria-label={`${now + 1}번 프레임`}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setPlaying(!playing)}
+        >
+          {playing ? "멈춤" : "재생"}
+        </button>
+        {!playing && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setAt(now === to ? from : now + 1)}
+          >
+            다음 프레임
+          </button>
+        )}
+        <span className="text-soft">
+          {now + 1}번, {frame.duration_ms}밀리초
+        </span>
+      </div>
+      {meta.tags.length > 0 && (
+        <Choice
+          label="구간"
+          value={picked}
+          options={{
+            all: "전체",
+            ...Object.fromEntries(meta.tags.map((t, i) => [i, t.name])),
+          }}
+          onChange={setPicked}
+        />
+      )}
+    </div>
   );
 }
 
@@ -176,16 +290,7 @@ function SplitDialog(props: {
     duration_ms: 100,
   });
   const [names, setNames] = useState("");
-  const [jobId, setJobId] = useState<string | null>(null);
-  const { busy, error, run } = useAction();
-  const item = useItems(jobId).data?.[0];
-  const saved =
-    item?.state === "succeeded" && item.output?.kind === "revision"
-      ? item.output.revision_id
-      : null;
-  useEffect(() => {
-    if (saved) onSaved(saved);
-  }, [saved, onSaved]);
+  const { working, error, start } = useRevisionJob(onSaved);
   const grid = gridSize(w, h, spec);
   const rows = parseRows(names);
   const number = (label: string, key: keyof typeof spec) => (
@@ -204,8 +309,6 @@ function SplitDialog(props: {
         : rows.length > 0 && rows.length !== grid.lines
           ? `시트는 ${grid.lines}줄인데 이름은 ${rows.length}개입니다.`
           : null;
-  const working =
-    busy || (jobId !== null && !saved && item?.state !== "failed");
   return (
     <Dialog title="프레임으로 나누기" onClose={props.onClose}>
       <div className="space-y-4">
@@ -233,24 +336,17 @@ function SplitDialog(props: {
         <p className={problem ? "text-bad" : ""}>
           {problem ?? `${grid?.columns}칸씩 ${grid?.lines}줄로 나눕니다.`}
         </p>
-        <ErrorBox
-          error={error ?? (item?.state === "failed" ? item.error : null)}
-        />
+        <ErrorBox error={error} />
         <button
           type="button"
           className="btn btn-go"
           disabled={working || problem !== null}
-          onClick={() =>
-            run(async () => {
-              if (typeof rows === "string") return;
-              setJobId(
-                await ipc.sheetSplit(props.project.id, revision.id, {
-                  ...spec,
-                  rows,
-                }),
-              );
-            })
-          }
+          onClick={() => {
+            if (typeof rows === "string") return;
+            start(() =>
+              ipc.sheetSplit(props.project.id, revision.id, { ...spec, rows }),
+            );
+          }}
         >
           나누기
         </button>

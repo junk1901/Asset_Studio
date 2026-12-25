@@ -2,7 +2,7 @@ use studio_core::{AppError, ErrorCode, MediaKind, SupportGrade, palette};
 
 use crate::{
     Limits,
-    decode::{Decoded, decode},
+    decode::{Decoded, decode, is_animated},
 };
 
 /// 형식 판정에 필요한 앞부분 길이.
@@ -76,7 +76,7 @@ fn canonical(ext: &str) -> &str {
     }
 }
 
-const DECODABLE: [&str; 4] = ["png", "jpg", "webp", "bmp"];
+const DECODABLE: [&str; 5] = ["png", "jpg", "webp", "bmp", "gif"];
 
 /// 화면이 원본 그대로 보여 줄 수 있는 형식의 MIME 이름.
 pub fn mime(format: &str) -> Option<&'static str> {
@@ -85,6 +85,7 @@ pub fn mime(format: &str) -> Option<&'static str> {
         "jpg" => "image/jpeg",
         "webp" => "image/webp",
         "bmp" => "image/bmp",
+        "gif" => "image/gif",
         _ => return None,
     })
 }
@@ -166,6 +167,8 @@ pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
                 "schema_version": 1,
                 "source_color": source_color,
                 "icc_profile": has_icc,
+                // 프레임으로 펼칠 수 있는가. 움직이는 WebP는 첫 장면만 쓴다.
+                "animated": matches!(p.format.as_str(), "gif" | "png") && is_animated(bytes),
                 "has_transparency": image.pixels().any(|px| px.0[3] < 255),
             });
             p.warnings.extend(issues);

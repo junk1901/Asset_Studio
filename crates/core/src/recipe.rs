@@ -61,6 +61,7 @@ pub enum Op {
     SheetPack(SheetPack),
     /// 그림은 그대로 두고 프레임의 자리만 정한다.
     SheetSplit(SheetSplit),
+    SheetUnfold(SheetUnfold),
 }
 
 macro_rules! params {
@@ -90,6 +91,8 @@ params! {
     SheetSplit {
         width: u32, height: u32, margin: u32, spacing: u32, duration_ms: u32, rows: Vec<SheetRow>,
     }
+    /// 움직이는 그림의 모든 프레임을 시트로 펼친다. 시간은 파일에 적힌 대로 쓴다.
+    SheetUnfold {}
     /// 시트의 한 줄. `frames`는 앞에서부터 쓰는 칸의 수이고, 없으면 줄 전체를 쓴다.
     SheetRow { action: String, direction: Option<Direction>, frames: Option<u32> }
 }
