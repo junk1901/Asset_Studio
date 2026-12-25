@@ -213,6 +213,15 @@ pub fn findings(db: &Connection, revision_id: &str) -> Result<Vec<Finding>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// 원본과 함께 보관한 파일의 상대 경로와 해시.
+pub fn sidecars(db: &Connection, revision_id: &str) -> Result<Vec<(String, String)>> {
+    let mut q = db.prepare(
+        "SELECT rel_path, blob_hash FROM revision_file WHERE revision_id = ?1 AND role = 'sidecar'",
+    )?;
+    let rows = q.query_map([revision_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// 결정을 기록하고 상태를 바꾼다. 승인하면 같은 에셋의 이전 승인본은 `superseded`가 된다.
 pub fn record_decision(
     db: &Connection,

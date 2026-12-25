@@ -18,4 +18,8 @@ pixel_size: number,
 /**
  * 팔레트 에셋의 리비전. 없으면 색을 바꾸지 않는다.
  */
-palette_revision_id: string | null, alpha: AlphaRule, scale: ScaleRule, camera: Camera, directions: Array<Direction>, anchor: Anchor, animation: Animation, };
+palette_revision_id: string | null, alpha: AlphaRule, scale: ScaleRule, camera: Camera, directions: Array<Direction>, anchor: Anchor, animation: Animation, 
+/**
+ * 3D 모델 하나의 삼각형 상한. 없으면 검사하지 않는다.
+ */
+max_triangles: number | null, };

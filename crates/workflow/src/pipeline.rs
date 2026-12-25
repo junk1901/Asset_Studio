@@ -69,15 +69,21 @@ pub fn check_frames(
         }
         Ok(found)
     })
-    .unwrap_or_else(|e| {
-        vec![Finding {
-            rule_id: "check.failed".into(),
-            rule_version: 1,
-            severity: Severity::Error,
-            message: "검사를 끝내지 못했습니다".into(),
-            evidence: json!({ "error": e.to_string() }),
-        }]
-    }))
+    .unwrap_or_else(|e| vec![check_failed(&e)]))
+}
+
+pub(crate) fn check_failed(e: &AppError) -> Finding {
+    let why = e
+        .detail
+        .as_deref()
+        .map_or(String::new(), |d| format!(": {d}"));
+    Finding {
+        rule_id: "check.failed".into(),
+        rule_version: 1,
+        severity: Severity::Error,
+        message: format!("검사를 끝내지 못했습니다{why}"),
+        evidence: json!({ "error": e.to_string() }),
+    }
 }
 
 /// 저장된 이미지를 `ops`로 처리하는 데 필요한 자원. 파일을 읽을 수 없으면 실행할 때 오류로 알린다.

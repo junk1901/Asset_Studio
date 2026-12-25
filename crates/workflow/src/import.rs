@@ -18,7 +18,7 @@ use studio_storage::{Library, Source, asset};
 
 use crate::{
     Item,
-    bundle::{Part, Unit, resolve},
+    bundle::{Part, Unit, linked},
     scheduler::Amounts,
     sound,
 };
@@ -120,13 +120,9 @@ pub fn import_file(
         }
     }
     if mesh::readable(&found.format) {
-        let folder = unit.main.name.rsplit_once('/').map_or("", |(f, _)| f);
         let beside = |link: &str| {
-            let name = resolve(folder, link)?.to_lowercase();
-            let at = unit
-                .with
-                .iter()
-                .position(|p| p.name.to_lowercase() == name)?;
+            let names = unit.with.iter().map(|p| p.name.as_str());
+            let at = linked(&unit.main.name, link, names)?;
             read_model(&staged.path(at + 1)).ok()
         };
         match mesh::probe(&found.format, &read_model(&staged.path(0))?, &beside) {

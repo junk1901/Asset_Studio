@@ -261,7 +261,7 @@ fn check_entry(e: &ZipFileEntry<'_>) -> Result<()> {
 }
 
 /// `folder`에서 본 상대 경로를 묶음 안의 경로로 바꾼다. 밖을 가리키면 `None`이다.
-pub(crate) fn resolve(folder: &str, link: &str) -> Option<String> {
+fn resolve(folder: &str, link: &str) -> Option<String> {
     let link = link.replace('\\', "/");
     if link.starts_with('/') || link.contains([':', '\0']) {
         return None;
@@ -277,6 +277,17 @@ pub(crate) fn resolve(folder: &str, link: &str) -> Option<String> {
         }
     }
     Some(out.join("/"))
+}
+
+/// `main`에 적힌 `link`가 `names`의 몇 번째인가. Windows처럼 대소문자를 가리지 않는다.
+pub(crate) fn linked<'a>(
+    main: &str,
+    link: &str,
+    mut names: impl Iterator<Item = &'a str>,
+) -> Option<usize> {
+    let folder = main.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let want = resolve(folder, link)?.to_lowercase();
+    names.position(|name| name.to_lowercase() == want)
 }
 
 /// 운영체제가 만든 파일과 숨긴 파일.

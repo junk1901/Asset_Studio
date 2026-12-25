@@ -96,6 +96,11 @@ describe("에셋 상태 문구", () => {
     for (const format of ["glb", "gltf", "fbx", "obj"])
       expect(rowStatus({ ...file, format })).toBe("3D 모델");
     expect(rowStatus({ ...file, format: "blend" })).toBe("보관만");
+    const glb = { ...file, format: "glb", rights: "unknown" } as const;
+    expect(rowStatus({ ...glb, state: "rejected" })).toBe("반려됨");
+    expect(rowStatus({ ...glb, state: "approved" })).toBe(
+      "승인됨, 권리 확인 필요",
+    );
   });
   test("OGG로 바꾼 소리는 그림처럼 상태를 보여 준다", () => {
     const file = { ...row, width: null, height: null };

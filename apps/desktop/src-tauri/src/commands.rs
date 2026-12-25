@@ -6,7 +6,9 @@ use studio_adapters::provider::Secret;
 use studio_core::*;
 use studio_processing::encode_png;
 use studio_storage::{asset, license as licenses, preset, project, revision, tag};
-use studio_workflow::{export, jobs::JobSpec, license, matte::ModelFiles, pipeline, review, sheet};
+use studio_workflow::{
+    export, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, sheet,
+};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 
 use crate::{dialog, state::App};
@@ -422,6 +424,11 @@ pub fn background_remove(s: S, project_id: String, revision_ids: Vec<String>) ->
 #[tauri::command(async)]
 pub fn revision_findings(s: S, revision_id: String) -> Result<Vec<Finding>> {
     s.library()?.read(|c| revision::findings(c, &revision_id))
+}
+
+#[tauri::command(async)]
+pub fn model_check(s: S, revision_id: String, project_id: String) -> Result<Vec<Finding>> {
+    model::check(&*s.library()?, &revision_id, &project_id)
 }
 
 #[tauri::command(async)]

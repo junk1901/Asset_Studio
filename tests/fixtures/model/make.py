@@ -13,6 +13,7 @@ BASE = ("받침", "나무", (-50, 0, -50), (50, 10, 50))
 QUADS = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
 NORMALS = [(-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1)]
 BONES = [("허리", 10), ("가슴", 90)]  # 이름, 높이(cm)
+UV = [(0, 0), (1, 0), (1, 1), (0, 1)]  # 면마다 그림 전체
 CLIPS = [("idle", 0.5), ("walk", 1.2)]
 
 
@@ -47,7 +48,7 @@ def gltf(image):
         attributes = {
             "POSITION": add("3f", pos, "VEC3", 5126, **span),
             "NORMAL": add("3f", [n for n in NORMALS for _ in range(4)], "VEC3", 5126),
-            "TEXCOORD_0": add("2f", [(0, 0), (1, 0), (1, 1), (0, 1)] * 6, "VEC2", 5126),
+            "TEXCOORD_0": add("2f", UV * 6, "VEC2", 5126),
         }
         if skinned:
             up = [int(p[1] > 90 * scale) for p in pos]
@@ -106,10 +107,10 @@ def gltf(image):
 
 
 def obj():
-    out, start = ["# make.py", "mtllib robot.mtl"], 1
+    out, start = ["# make.py", "mtllib robot.mtl"] + ["vt %d %d" % uv for uv in UV], 1
     for box in (BODY, BASE):
         out += [f"o {box[0]}"] + ["v %g %g %g" % tuple(c / 100 for c in p) for p in corners(box)]
-        out += [f"usemtl {box[1]}"] + ["f " + " ".join(str(start + i) for i in q) for q in QUADS]
+        out += [f"usemtl {box[1]}"] + ["f " + " ".join(f"{start + i}/{n + 1}" for n, i in enumerate(q)) for q in QUADS]
         start += 8
     (HERE / "robot.obj").write_bytes("\n".join(out + [""]).encode())
     (HERE / "robot.mtl").write_bytes("newmtl 몸\nKd 0.4 0.5 0.6\nnewmtl 나무\nKd 1 1 1\nmap_Kd robot.png\n".encode())
@@ -148,7 +149,8 @@ def fbx_tree():
             node("PolygonVertexIndex", flat),
             node("GeometryVersion", 124),
             node("LayerElementMaterial", 0, kids=[node("MappingInformationType", "AllSame"), node("ReferenceInformationType", "IndexToDirect"), node("Materials", [0])]),
-            node("Layer", 0, kids=[node("LayerElement", kids=[node("Type", "LayerElementMaterial"), node("TypedIndex", 0)])]),
+            node("LayerElementUV", 0, kids=[node("Name", "UVMap"), node("MappingInformationType", "ByPolygonVertex"), node("ReferenceInformationType", "Direct"), node("UV", [float(c) for uv in UV * 6 for c in uv])]),
+            node("Layer", 0, kids=[node("LayerElement", kids=[node("Type", t), node("TypedIndex", 0)]) for t in ("LayerElementMaterial", "LayerElementUV")]),
         ])
         m = add("Model", box[0], "Model", "Mesh", [node("Version", 232)])
         links += [("OO", m, 0), ("OO", g, m), ("OO", material[box[1]], m)]

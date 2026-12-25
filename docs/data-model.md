@@ -371,13 +371,9 @@ CREATE TABLE quality_score (
 
 ### 5.3 3A·3C단계 — 메시·베이스 메시·재질·골격
 
+메시의 정보는 `media_meta`에, 검사 결과는 `validation_result`에 둔다. 따로 표를 만들지 않았다(T3A-02).
+
 ```sql
-CREATE TABLE mesh_report (
-  revision_id TEXT NOT NULL REFERENCES revision(id), validator_version INTEGER NOT NULL,
-  verts INTEGER NOT NULL, edges INTEGER NOT NULL, tris INTEGER NOT NULL, quads INTEGER,
-  report_json TEXT NOT NULL CHECK (json_valid(report_json)), created_at INTEGER NOT NULL,
-  PRIMARY KEY (revision_id, validator_version)
-) STRICT, WITHOUT ROWID;
 CREATE TABLE rig_profile (
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,   -- humanoid, quadruped, custom
   bone_map_json TEXT NOT NULL CHECK (json_valid(bone_map_json))         -- 공통 본 이름 → 원본 본 이름
@@ -453,7 +449,8 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
   "camera": { "projection": "orthographic", "elevation_deg": 35.264, "pixels_per_meter": 64 },
   "directions": ["S", "SE", "E", "NE", "N", "NW", "W", "SW"],
   "anchor": { "kind": "ground_center", "x": 64, "y": 116 },
-  "animation": { "fps": 12, "name_pattern": "{asset}_{action}_{dir}_{frame:02}" }
+  "animation": { "fps": 12, "name_pattern": "{asset}_{action}_{dir}_{frame:02}" },
+  "max_triangles": null
 }
 ```
 
