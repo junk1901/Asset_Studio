@@ -1,7 +1,7 @@
 # ADR-0011: 공급자 규격 선언과 과금 보호
 
 - 날짜: 2026-12-25
-- 상태: 규격 선언만 유효. API 호출과 과금 보호는 [ADR-0013](0013-subscription-web-services.md)에 따라 보류
+- 상태: 승인. 픽셀 아트 서비스([ADR-0014](0014-pixel-services-api-mcp.md))에 적용한다. 3D 서비스의 API 연결은 [ADR-0013](0013-subscription-web-services.md)에 따라 보류
 
 ## 배경
 

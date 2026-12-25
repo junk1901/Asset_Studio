@@ -14,6 +14,7 @@
 | [0008](0008-blender-job-adapter.md) | Blender는 job.json과 고정 스크립트로 실행 | 제안, D-08 결정 필요 |
 | [0009](0009-no-custom-3d-engine.md) | 자체 3D 엔진과 wgpu 렌더러를 만들지 않음 | 승인 |
 | [0010](0010-geometry-map-provenance.md) | 깊이·노멀 맵을 만든 방법으로 구분 | 승인 |
-| [0011](0011-provider-capability-guard.md) | 공급자 규격 선언과 과금 보호 | 일부 보류, 0013 참고 |
+| [0011](0011-provider-capability-guard.md) | 공급자 규격 선언과 과금 보호 | 승인. 적용 범위는 0013, 0014 참고 |
 | [0012](0012-merge-3d-extension.md) | 추가 3D 기능을 기존 모듈에 통합하고 단계를 나눔 | 승인 |
 | [0013](0013-subscription-web-services.md) | 3D 생성 서비스는 웹 구독으로 쓰고 API는 연결하지 않음 | 제안, D-11에서 확정 |
+| [0014](0014-pixel-services-api-mcp.md) | PixelLab과 Retro Diffusion은 API와 MCP로 연결 | 승인 |

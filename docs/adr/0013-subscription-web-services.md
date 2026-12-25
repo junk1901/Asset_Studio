@@ -22,6 +22,7 @@
 
 ## 결과와 주의점
 
-- 보류: REQ-M18-04~08, T3B-07(약관 기록은 T3B-13으로 옮김), T3B-08, T3B-09, AC-27, `provider_task`·`cost_entry`·`consent` 테이블.
+- 이 결정은 3D 생성 서비스에만 해당한다. 픽셀 아트 서비스는 [ADR-0014](0014-pixel-services-api-mcp.md)를 따르며, 그 때문에 T3B-07(호출 보호)은 2단계에서 다시 진행한다.
+- 보류: REQ-M18-07, REQ-M18-08, T3B-08, T3B-09. 호출 기록 테이블(`provider_task`, `cost_entry`, `consent`)은 0014에서 쓴다.
 - 대량 생성은 자동화되지 않는다. 한 번에 여러 에셋을 만들 때 사람 손이 든다.
 - **확인 필요**: [multi-view-pipeline.md](../multi-view-pipeline.md)의 입력 규격과 단가는 API 문서 기준이다. 웹 화면의 입력 장수, 구독 요금제의 크레딧, 상업 이용 조건, 받을 수 있는 파일 형식은 T3B-06 전에 따로 확인한다.
