@@ -7,6 +7,7 @@ import type { Pad } from "./Pad";
 import type { PaletteMap } from "./PaletteMap";
 import type { PixelResize } from "./PixelResize";
 import type { PixelSnap } from "./PixelSnap";
+import type { SheetAseprite } from "./SheetAseprite";
 import type { SheetPack } from "./SheetPack";
 import type { SheetSplit } from "./SheetSplit";
 import type { SheetUnfold } from "./SheetUnfold";
@@ -16,4 +17,4 @@ import type { SvgRaster } from "./SvgRaster";
 /**
  * 처리 하나. 결과가 달라지게 고치면 노드 버전을 올린다.
  */
-export type Op = { "type": "alpha_clean", "params": AlphaClean } | { "type": "pixel_snap", "params": PixelSnap } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "stabilize", "params": Stabilize } | { "type": "palette_map", "params": PaletteMap } | { "type": "despeckle", "params": Despeckle } | { "type": "outline", "params": Outline } | { "type": "sheet_pack", "params": SheetPack } | { "type": "sheet_split", "params": SheetSplit } | { "type": "sheet_unfold", "params": SheetUnfold } | { "type": "svg_raster", "params": SvgRaster };
+export type Op = { "type": "alpha_clean", "params": AlphaClean } | { "type": "pixel_snap", "params": PixelSnap } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "stabilize", "params": Stabilize } | { "type": "palette_map", "params": PaletteMap } | { "type": "despeckle", "params": Despeckle } | { "type": "outline", "params": Outline } | { "type": "sheet_pack", "params": SheetPack } | { "type": "sheet_split", "params": SheetSplit } | { "type": "sheet_unfold", "params": SheetUnfold } | { "type": "sheet_aseprite", "params": SheetAseprite } | { "type": "svg_raster", "params": SvgRaster };

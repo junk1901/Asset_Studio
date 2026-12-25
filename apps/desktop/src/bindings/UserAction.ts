@@ -3,4 +3,4 @@
 /**
  * 화면에 보여 줄 다음 행동.
  */
-export type UserAction = "retry" | "choose_folder" | "update_app" | "open_log" | "pick_file" | "keep_original_only" | "refresh" | "edit_input" | "review_issues" | "review_rights" | "confirm_overwrite";
+export type UserAction = "retry" | "choose_folder" | "update_app" | "open_log" | "pick_file" | "keep_original_only" | "refresh" | "edit_input" | "review_issues" | "review_rights" | "confirm_overwrite" | "open_settings";

@@ -111,6 +111,7 @@ const HINT: Record<UserAction, string> = {
   review_issues: "검사 결과를 확인해 주세요.",
   review_rights: "출처와 라이선스를 확인해 주세요.",
   confirm_overwrite: "바뀌는 파일을 확인해 주세요.",
+  open_settings: "설정 화면에서 프로그램을 골라 주세요.",
 };
 
 export const hints = (e: AppError) => e.actions.map((a) => HINT[a]).join(" ");
@@ -118,6 +119,7 @@ export const missingText = (missing: string[]) =>
   missing.map((m) => MISSING[m] ?? m).join(", ");
 
 export const isPalette = (format: string) => ["gpl", "hex"].includes(format);
+export const isAse = (format: string) => ["ase", "aseprite"].includes(format);
 export const isImage = (r: { width: number | null }) => r.width !== null;
 
 export function rowStatus(r: AssetRow): string {

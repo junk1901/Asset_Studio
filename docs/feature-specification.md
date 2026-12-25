@@ -374,8 +374,8 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 | REQ-M18-11 | PixelLab과 Retro Diffusion의 API로 만든 결과를 프롬프트·모델·비용과 함께 리비전으로 등록한다 | 2 | T2-13, T2-14 | TC-M18-11 |
 | REQ-M18-12 | 두 서비스의 MCP로 만든 파일을 도구 기록과 함께 가져오는 절차를 제공한다 | 2 | T2-15 | TC-M18-12 |
 
-- **내부 구조**: 두 가지 공통 계약만 둔다. 로컬 도구용 `ToolAdapter`(탐지·버전·실행)와 유료 공급자용 `GenProvider`(규격·견적·제출·조회·다운로드)다.
-- **데이터**: `tool_install`, `ai_model`, `provider_task`, `cost_entry`, `consent`.
+- **내부 구조**: 로컬 도구는 실행기 하나(`adapters::process`)를 함께 쓰고, 유료 공급자는 공통 계약 `GenProvider`(규격·견적·제출·조회·다운로드)를 둔다.
+- **데이터**: `settings.json`(도구 경로), `ai_model`, `provider_task`, `cost_entry`, `consent`.
 - **의존**: M19, M22, M24.
 - **OSS**: process-wrap, reqwest, keyring, ort. **직접 구현**: 규격 검사, 승인 관문, 중복 과금 방지.
 - **외부 연동**: Blender, FFmpeg, Aseprite, Tripo, Meshy. Rodin은 규격만 선언하고 연결은 벤치마크 결과를 보고 정한다.
@@ -488,7 +488,7 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 | REQ-M24-12 | 대량 처리 성능 예산을 정하고 회귀를 감시한다 | 6 | T6-04 | TC-M24-12 |
 
 - **내부 구조**: 설정은 앱 설정 폴더의 `settings.json`, 라이브러리 스키마는 `PRAGMA user_version`으로 관리한다. "확장"은 도구 등록과 프리셋·워크플로 가져오기를 뜻하며 코드 플러그인은 없다.
-- **데이터**: `settings.json`, `tool_install`.
+- **데이터**: `settings.json`.
 - **의존**: 모든 모듈의 기반.
 - **OSS**: Tauri, cargo-deny. **직접 구현**: 이전기, 백업.
 - **외부 연동**: WebView2.

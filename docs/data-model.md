@@ -28,6 +28,7 @@
 ```
 
 - 앱 데이터 폴더(`%LOCALAPPDATA%\<앱 ID>`)에는 `settings.json`, 앱 로그(`logs/asset-studio.log`), WebView2 데이터만 둔다. 라이브러리를 열지 못할 때도 로그를 남겨야 하므로 앱 로그는 라이브러리 밖에 있다. 설치 프로그램이 앱 데이터를 지워도 에셋은 남는다.
+- `settings.json`은 `{ schema_version, library, tools: { aseprite: "경로" }, limits: { threads, memory_gb } }`다. 비운 값은 PC에 맞춰 정하고, 읽을 수 없으면 기본값으로 시작한다.
 - 외부 도구에는 blob 경로를 직접 주지 않는다. `work/`에 올바른 확장자로 **복사**해서 준다. 도구가 원본을 바꾸는 사고를 막기 위해서다.
 
 ## 3. 개체 관계
@@ -283,10 +284,6 @@ CREATE TABLE workflow_revision (
   id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES workflow(id), seq INTEGER NOT NULL,
   graph_json TEXT NOT NULL CHECK (json_valid(graph_json)), created_at INTEGER NOT NULL,
   UNIQUE (workflow_id, seq)
-) STRICT;
-CREATE TABLE tool_install (
-  id TEXT PRIMARY KEY, kind TEXT NOT NULL, exe_path TEXT NOT NULL UNIQUE, version TEXT NOT NULL,
-  capabilities_json TEXT NOT NULL CHECK (json_valid(capabilities_json)), probed_at INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE ai_model (
   id TEXT PRIMARY KEY, purpose TEXT NOT NULL, name TEXT NOT NULL, source_url TEXT NOT NULL,

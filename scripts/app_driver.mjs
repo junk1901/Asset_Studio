@@ -53,7 +53,7 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
       ["test", "-q", "-p", "studio-workflow", "make_demo_library", "--", "--ignored"],
       { env: { ...process.env, STUDIO_DEMO_DIR: library }, stdio: ["ignore", "ignore", "inherit"] },
     );
-  const app = spawn(exe, ["--library", library], {
+  const app = spawn(exe, ["--library", library, "--settings", join(temp, "settings.json")], {
     env: {
       ...process.env,
       STUDIO_TEST_PICK: pickFile,

@@ -76,7 +76,7 @@ Asset_Studio/
 
 메모리 예산은 8GB다. 항목과 노드는 실행 전에 예상 사용량(이미지는 `파일 크기 + 폭×높이×4×4`)을 신고하고, 스레드·메모리·GPU·네트워크가 모두 남을 때만 시작한다. 순서대로 시작하므로 큰 일이 작은 일에 밀리지 않는다. 예산보다 큰 일은 다른 일이 모두 끝난 뒤 혼자 실행한다. 구현은 `workflow::scheduler`다.
 
-상한은 개발 PC(32GB, 8코어)를 기준으로 정했다. T2-02에서 2048px 100장을 동시에 처리하며 재 보니 최대 약 300MB여서 그대로 둔다. 사용자가 바꾸는 설정은 T2-09에서 만든다. 창을 띄운 화면의 썸네일과 미리보기는 이 예산에 넣지 않는다.
+상한은 개발 PC(32GB, 8코어)를 기준으로 정했다. T2-02에서 2048px 100장을 동시에 처리하며 재 보니 최대 약 300MB여서 그대로 둔다. 코어 수와 메모리는 설정 화면에서 바꿀 수 있고, 앱을 다시 켜면 적용된다(`workflow::settings`). 창을 띄운 화면의 썸네일과 미리보기는 이 예산에 넣지 않는다.
 
 ## 4. IPC
 
@@ -135,7 +135,7 @@ pub struct AppError {
 | 유료 API | 무단 전송·과금 | 건별 승인, 전송 파일 목록 표시, 키는 자격 증명 저장소 |
 | export 경로 | 탈출, 덮어쓰기 | 정규화 후 대상 폴더 안인지 확인, 예약 이름 거부, 충돌 확인 |
 
-초기 한도: 이미지 한 변 32,768px·총 2억 6,800만 픽셀, 파일 4GB, ZIP 엔트리 10,000개·총 해제 8GB·압축비 200배. 설정에서 바꿀 수 있지만 끌 수는 없다.
+한도: 이미지 한 변 32,768px·총 2억 6,800만 픽셀, 파일 4GB, ZIP 엔트리 10,000개·총 해제 8GB·압축비 200배. 코드에 정해 둔 값이고 설정에서 바꾸지 않는다.
 
 ## 6. 작업과 워크플로 엔진
 
@@ -216,23 +216,19 @@ BLAKE3( "node-cache/1"
 
 ### 7.1 로컬 도구
 
-```rust
-pub trait ToolAdapter: Send + Sync {
-    fn kind(&self) -> ToolKind;
-    fn detect(&self) -> Vec<ToolCandidate>;                       // 설정 경로, 레지스트리, PATH
-    async fn probe(&self, exe: &Path) -> Result<ToolInfo>;        // 버전과 기능
-    fn validate(&self, req: &ToolRequest, info: &ToolInfo) -> Result<()>;
-    async fn run(&self, req: ToolRequest, ctx: RunCtx) -> Result<ToolOutput>;
-}
-```
+공통 trait은 두지 않고, 도구마다 함수 하나를 둔다. 모두 `adapters::process::run`으로 실행한다.
 
-`RunCtx`는 작업 폴더, 시간 제한, 취소 토큰, 진행 통로를 담는다. 실행기 하나(`adapters::process`)가 모든 도구를 띄우고 출력 로그를 크기 제한과 함께 파일로 남긴다.
+- 드라이브부터 적은 `.exe` 경로와 인자 배열만 받는다. 배치 파일은 인자를 셸이 다시 해석하므로 거부한다.
+- Job Object에 넣어 실행한다. 취소, 시간 제한, 앱 종료 때 그 도구가 띄운 프로세스까지 모두 끝낸다.
+- 도구가 쓴 글은 앞의 1MB만 기억하고, 실패하면 앞의 500자를 오류에 붙인다.
+- 원본의 사본을 `work/<ID>/`에 만들어 주고, 끝나면 폴더를 지운다. 앱이 갑자기 꺼져 남은 것은 다음에 켤 때 지운다.
+- `adapters::tool`은 사용자가 고른 경로, 없으면 `Program Files`와 `PATH`에서 도구를 찾고 `--version`으로 확인한다. 경로는 PC마다 다르므로 라이브러리가 아니라 `settings.json`에 둔다.
 
 | 도구 | 계약 | 라이선스 처리 |
 |---|---|---|
 | Blender | `blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P run.py -- job.json` → PNG·GLB + `result.json` | 사용자 설치본만 사용. 우리 bpy 스크립트는 GPL 호환 조건으로 따로 배포 ([ADR-0008](adr/0008-blender-job-adapter.md)) |
 | FFmpeg | `ffprobe -of json` → `ffmpeg -nostdin` | 사용자 설치본 경로 등록 |
-| Aseprite | `aseprite -b --data --sheet` | 사용자 설치본만 사용 |
+| Aseprite | `aseprite -b in.aseprite --sheet-type packed --format json-array --list-tags --sheet out.png --data out.json` | 사용자 설치본만 사용 |
 | ONNX Runtime | DLL을 실행 중에 로드 | MIT, 배포 가능 |
 
 ### 7.2 유료 공급자 (보류)

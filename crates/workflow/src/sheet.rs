@@ -1,13 +1,16 @@
 //! 스프라이트 시트를 만들고 나눈다.
 
+use std::{fs, path::Path};
+
+use studio_adapters::tool;
 use studio_core::{
-    AppError, Direction, ErrorCode, JobOutput, MediaKind, Recipe, Result, SheetMeta, SheetPack,
-    SheetSplit, SheetTag, SheetUnfold, SvgRaster, recipe::Op,
+    AppError, Direction, ErrorCode, JobOutput, MediaKind, Recipe, Result, SheetAseprite, SheetMeta,
+    SheetPack, SheetSplit, SheetTag, SheetUnfold, SvgRaster, ToolKind, new_id, recipe::Op,
 };
 use studio_processing::{
     Limits, RgbaImage, anim,
     atlas::{self, Frame},
-    encode_png, svg,
+    decode, encode_png, svg,
 };
 use studio_storage::{Library, Source, asset, project, revision, rusqlite::Transaction};
 
@@ -244,6 +247,43 @@ pub fn unfold(lib: &Library, project_id: &str, revision_id: &str, item: &Item) -
         project_id,
         revision_id,
         op,
+        (&image, Some(&meta), &images(&frames)),
+        item,
+    )
+}
+
+/// ASE 파일을 Aseprite로 펼친 새 리비전을 만든다.
+pub fn aseprite(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    exe: &Path,
+    item: &Item,
+) -> Result<String> {
+    let version = tool::probe(ToolKind::Aseprite, exe)?;
+    let file = lib.read(|c| revision::get(c, revision_id))?;
+    let limits = Limits::default();
+    let dir = lib.root().join("work").join(new_id());
+    fs::create_dir_all(&dir)?;
+    let bytes = lib.read_blob(&file.hash)?;
+    let made =
+        studio_adapters::aseprite::sheet(exe, &bytes, &dir, limits.max_file_bytes, &item.cancel);
+    let _ = fs::remove_dir_all(&dir);
+    let made = made?;
+    let image = decode(&made.image, &limits)?.image;
+    let mut meta = atlas::read_sheet(&made.data, image.dimensions()).unwrap_or_else(|| {
+        Err(AppError::new(ErrorCode::ToolFailed).with_detail("프레임 정보가 없습니다"))
+    })?;
+    let name = stem(&file.file_name);
+    for (i, frame) in meta.frames.iter_mut().enumerate() {
+        frame.name = format!("{name}_{i:03}");
+    }
+    let frames = atlas::unpack(&image, &meta)?;
+    attach(
+        lib,
+        project_id,
+        revision_id,
+        Op::SheetAseprite(SheetAseprite { version }),
         (&image, Some(&meta), &images(&frames)),
         item,
     )
@@ -582,6 +622,37 @@ mod tests {
         assert_eq!(d.row.base_id, made, "이 그림에서 변환을 시작한다");
         let spec = |side| JobSpec::svg_raster(&env.lib, &env.project, &original, side);
         assert!(spec(0).is_err() && spec(40_000).is_err() && spec(64).is_ok());
+    }
+
+    #[test]
+    fn aseprite_draws_files_the_app_cannot_read() {
+        let env = Env::new();
+        let (asset_id, original) = env.import("타일.aseprite", b"broken", mine());
+        let exe = crate::testing::fake_tool();
+        let made = aseprite(&env.lib, &env.project, &original, &exe, &item(&env)).unwrap();
+        let (frames, meta) = load(&env.lib, &made).unwrap();
+        assert_eq!(frames.len(), meta.unwrap().frames.len());
+        assert_eq!(frames[0].name, "타일_000");
+        assert_eq!(frames[0].duration_ms, 120);
+        let d = env.lib.read(|c| asset::detail(c, &asset_id)).unwrap();
+        assert_eq!(d.row.base_id, made, "이 시트에서 변환을 시작한다");
+        let op = &d.revisions[0].recipe.as_ref().unwrap().nodes[0].op;
+        let version = "1.3.0-시험".into();
+        assert_eq!(*op, Op::SheetAseprite(SheetAseprite { version }));
+        let left = fs::read_dir(env.lib.root().join("work")).unwrap().count();
+        assert_eq!(left, 0, "외부 프로그램에 준 사본을 지운다");
+    }
+
+    #[test]
+    fn tc_m18_01_only_the_tool_itself_stops_working_without_it() {
+        let env = Env::new();
+        let (_, original) = env.import("타일.aseprite", b"broken", mine());
+        let gone = Path::new(r"C:\없음\Aseprite.exe");
+        let e = aseprite(&env.lib, &env.project, &original, gone, &item(&env)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ToolMissing);
+        let (_, picture) = env.import("검.png", &Env::picture(1), mine());
+        let input = inputs(&env, &[&picture]);
+        pack(&env.lib, &env.project, &input, "장비", &TIGHT, &item(&env)).unwrap();
     }
 
     #[test]

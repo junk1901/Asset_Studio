@@ -66,6 +66,7 @@ pub enum Op {
     /// 그림은 그대로 두고 프레임의 자리만 정한다.
     SheetSplit(SheetSplit),
     SheetUnfold(SheetUnfold),
+    SheetAseprite(SheetAseprite),
     SvgRaster(SvgRaster),
 }
 
@@ -105,6 +106,8 @@ params! {
     }
     /// 움직이는 그림의 모든 프레임을 시트로 펼친다. 시간은 파일에 적힌 대로 쓴다.
     SheetUnfold {}
+    /// Aseprite로 ASE 파일의 모든 프레임을 시트로 펼친다. `version`은 그때 쓴 Aseprite다.
+    SheetAseprite { version: String }
     /// SVG를 긴 변이 `side`픽셀인 그림으로 그린다.
     SvgRaster { side: u32 }
     /// 시트의 한 줄. `frames`는 앞에서부터 쓰는 칸의 수이고, 없으면 줄 전체를 쓴다.

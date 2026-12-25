@@ -3,6 +3,7 @@
 // 먼저 실행: npm --prefix apps/desktop run build
 //           cargo build -p asset-studio --features tauri/custom-protocol
 // STUDIO_SHOTS에 폴더를 주면 화면 사진을 남긴다.
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, png, sleep, withApp } from "./app_driver.mjs";
@@ -208,6 +209,23 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("search");
   await run(`await openTile("slime"); await heading("slime"); await see("밤 풍경, 한복"); await press("목록"); await press("조건 지우기")`);
   check("태그를 붙이고 두 글자로 찾는다", true);
+
+  // 설정과 외부 프로그램 (REQ-M18-01, REQ-M24-03). Aseprite 대신 시험용 실행 파일을 쓴다.
+  execFileSync("cargo", ["build", "-q", "-p", "studio-adapters", "--example", "fake_tool"], { stdio: "inherit" });
+  const broken = join(temp, "tiles.aseprite");
+  writeFileSync(broken, "broken");
+  pick(broken);
+  await run(`await press("가져오기"); await tick("읽지 못한 파일도 보관하기"); await press("파일 고르기"); await press("1개 가져오기"); await see("보관만"); await tick("읽지 못한 파일도 보관하기"); await press("라이브러리에서 보기"); await openTile("tiles"); await heading("tiles"); await see("Aseprite로 펼치기")`);
+  pick(join(process.cwd(), "Cargo.toml"));
+  await run(`await press("설정"); await press("프로그램 고르기"); await see("입력값이 올바르지 않습니다")`);
+  pick(join(process.cwd(), "target/debug/examples/fake_tool.exe"));
+  await run(`await press("프로그램 고르기"); await see("버전 1.3.0-시험"); await fill("동시에 쓸 코어 수", "0"); await press("저장"); await see("1부터"); await see("입력값이 올바르지 않습니다"); await fill("동시에 쓸 코어 수", "2"); await press("저장"); await see("설정을 저장했습니다")`);
+  await shot("settings");
+  const saved = JSON.parse(readFileSync(join(temp, "settings.json"), "utf8"));
+  check("프로그램과 자원 상한을 확인하고 저장한다", saved.limits.threads === 2 && saved.tools.aseprite.endsWith("fake_tool.exe"));
+  await run(`await press("라이브러리"); await openTile("tiles"); await heading("tiles"); await press("Aseprite로 펼치기"); await see("시트에서 다시 변환합니다")`);
+  await shot("aseprite");
+  check("앱이 읽지 못한 파일을 외부 프로그램으로 펼친다", true);
 
   // 폴더와 ZIP (REQ-M02-06, 07)
   pick(join(process.cwd(), "tests/fixtures/bundle"));

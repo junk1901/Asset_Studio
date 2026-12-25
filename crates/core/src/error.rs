@@ -19,6 +19,7 @@ pub enum UserAction {
     ReviewIssues,
     ReviewRights,
     ConfirmOverwrite,
+    OpenSettings,
 }
 
 macro_rules! error_codes {
@@ -80,6 +81,9 @@ error_codes! {
     ExportConflict = "EXPORT_CONFLICT", "같은 이름의 파일이 이미 있습니다", [ConfirmOverwrite, ChooseFolder];
     ExportPathInvalid = "EXPORT_PATH_INVALID", "내보낼 경로가 허용되지 않습니다", [EditInput, ChooseFolder];
     PlanChanged = "PLAN_CHANGED", "확인한 뒤 내용이 바뀌었습니다. 다시 확인해 주세요", [Refresh];
+    ToolMissing = "TOOL_MISSING", "외부 프로그램을 찾을 수 없습니다", [OpenSettings];
+    ToolFailed = "TOOL_FAILED", "외부 프로그램이 일을 끝내지 못했습니다", [Retry, OpenSettings];
+    ToolTimeout = "TOOL_TIMEOUT", "외부 프로그램이 너무 오래 걸려 멈췄습니다", [Retry];
     Cancelled = "CANCELLED", "작업을 취소했습니다", [Retry];
     Interrupted = "INTERRUPTED", "앱이 종료되어 작업이 중단되었습니다", [Retry];
     FileBusy = "FILE_BUSY", "다른 프로그램이 파일을 사용하고 있습니다", [Retry];
