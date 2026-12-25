@@ -4,6 +4,7 @@ pub mod asset;
 mod blob;
 pub mod job;
 mod library;
+pub mod license;
 mod migrate;
 pub mod preset;
 pub mod project;

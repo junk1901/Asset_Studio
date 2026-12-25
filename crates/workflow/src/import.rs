@@ -218,7 +218,20 @@ mod tests {
             (name.as_str(), rel.as_str(), origin.as_str()),
             ("원화 1", "원화 1.png", "original")
         );
-        assert_eq!(rights, "unknown");
+        assert_eq!(rights, "cleared", "제작자를 적은 자체 제작물");
+    }
+
+    #[test]
+    fn rights_stay_unknown_without_a_stated_origin() {
+        let env = Env::new();
+        let mut o = env.options();
+        o.source.origin = SourceOrigin::Unknown;
+        env.import(&env.file("a.png", &picture()), &o);
+        let state: String = env
+            .lib
+            .read(|c| Ok(c.query_row("SELECT rights_state FROM asset", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(state, "unknown");
     }
 
     #[test]

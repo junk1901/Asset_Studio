@@ -56,7 +56,7 @@ pub fn find_original(db: &Connection, project_id: &str, hash: &str) -> Result<Op
         .optional()?)
 }
 
-/// 에셋, 출처, 첫 리비전을 함께 만들고 에셋 ID를 돌려준다. 권리 상태는 항상 `unknown`에서 시작한다.
+/// 에셋, 출처, 첫 리비전을 함께 만들고 에셋 ID를 돌려준다. 권리 상태는 출처로 정한다.
 pub fn insert_original(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
     let (asset_id, revision_id, now) = (new_id(), new_id(), now_ms());
     let stem = n
@@ -101,6 +101,7 @@ pub fn insert_original(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
         "INSERT INTO project_asset(project_id, asset_id, added_at) VALUES (?1, ?2, ?3)",
         params![n.project_id, asset_id, now],
     )?;
+    crate::license::refresh(db, &asset_id)?;
     Ok(asset_id)
 }
 
@@ -112,5 +113,13 @@ pub fn rename(db: &Connection, id: &str, name: &str) -> Result<()> {
             [id, name],
         )?,
         id,
+    )
+}
+
+pub fn name(db: &Connection, id: &str) -> Result<String> {
+    Ok(
+        db.query_row("SELECT display_name FROM asset WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })?,
     )
 }

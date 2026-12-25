@@ -3,6 +3,7 @@
 pub mod cancel;
 pub mod dto;
 pub mod error;
+pub mod license;
 pub mod palette;
 pub mod preset;
 pub mod recipe;
@@ -11,6 +12,7 @@ pub mod types;
 pub use cancel::Cancel;
 pub use dto::*;
 pub use error::{AppError, ErrorCode, Result, UserAction};
+pub use license::{License, LicenseTerms, Notice, Rights};
 pub use preset::*;
 pub use recipe::Recipe;
 pub use types::*;
