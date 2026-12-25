@@ -10,6 +10,7 @@ pub mod pipeline;
 pub mod review;
 pub mod scheduler;
 pub mod serve;
+pub mod settings;
 pub mod sheet;
 #[cfg(test)]
 mod testing;

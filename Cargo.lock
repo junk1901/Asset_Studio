@@ -2764,6 +2764,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "process-wrap"
+version = "11.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3655b18489c90df24f2c401ac65f908b17210e59cf676127f79890f67f3e30e"
+dependencies = [
+ "indexmap 2.15.0",
+ "nix",
+ "windows",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3430,6 +3441,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-adapters"
+version = "0.1.0"
+dependencies = [
+ "process-wrap",
+ "studio-core",
+ "tempfile",
+]
+
+[[package]]
 name = "studio-core"
 version = "0.1.0"
 dependencies = [
@@ -3476,6 +3496,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "studio-adapters",
  "studio-core",
  "studio-processing",
  "studio-storage",

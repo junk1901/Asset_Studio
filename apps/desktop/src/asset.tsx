@@ -17,6 +17,7 @@ import {
   baseOf,
   CATEGORY,
   fileSize,
+  isAse,
   isImage,
   isPalette,
   missingText,
@@ -30,7 +31,7 @@ import {
   withStep,
 } from "./logic";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
-import { SheetPanel, VectorPanel } from "./sheet";
+import { AsepritePanel, SheetPanel, VectorPanel } from "./sheet";
 import { SourceDialog } from "./source";
 import { TagDialog } from "./tags";
 import {
@@ -140,7 +141,9 @@ function Detail(
   const [editing, setEditing] = useState(false);
   const [tagging, setTagging] = useState(false);
   const right = revisions.find((r) => r.id === rightId) ?? revisions[0];
-  const left = revisions.find((r) => r.id === leftId && r.id !== right?.id);
+  const left = revisions.find(
+    (r) => r.id === leftId && r.id !== right?.id && isImage(r),
+  );
   const presets = usePresets().data;
   // 기준점은 지금 프로젝트 규격이 아니라 그 그림을 만든 규격에서 찾는다.
   const madeWith = preview
@@ -160,7 +163,7 @@ function Detail(
   const diff = useQuery({
     queryKey: ["compare", left?.id, right?.id],
     queryFn: () => ipc.revisionCompare(left?.id ?? "", right?.id ?? ""),
-    enabled: Boolean(left && right && isImage(left) && isImage(right)),
+    enabled: Boolean(left && right && isImage(right)),
     // 차이 그림은 Rust가 몇 개만 기억하므로 다시 볼 때 새로 만든다.
     staleTime: 0,
     gcTime: 0,
@@ -311,6 +314,14 @@ function Detail(
             onDecided={props.onDecided}
           />
         )}
+        {isAse(right.format) && !preview && (
+          <AsepritePanel
+            key={`ase${right.id}`}
+            project={project}
+            revision={right}
+            onSaved={pick}
+          />
+        )}
         {image && !preview && (
           <FilePanel
             key={`sheet${right.id}`}
@@ -430,7 +441,7 @@ function Strip(props: {
         options={Object.fromEntries([
           ["", "없음"],
           ...oldestFirst
-            .filter((r) => r.id !== props.right)
+            .filter((r) => r.id !== props.right && isImage(r))
             .map((r) => [r.id, revisionName(r)]),
         ])}
         onChange={props.setLeft}

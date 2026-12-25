@@ -81,6 +81,39 @@ fn pick_folder(app: &AppHandle, s: &App, title: &str) -> Result<Option<Picked>> 
     Ok(choose_folder(app, title)?.map(|folder| s.remember(vec![folder])))
 }
 
+// ---- 설정
+
+#[tauri::command(async)]
+pub fn settings_get(s: S) -> SettingsView {
+    s.settings().view()
+}
+
+#[tauri::command(async)]
+pub fn settings_limits(s: S, limits: ResourceLimits) -> Result<()> {
+    s.change_settings(|all| {
+        all.limits = limits;
+        Ok(())
+    })
+}
+
+/// 외부 프로그램의 실행 파일을 고른다. 실행 파일 경로는 화면에서 받지 않는다.
+#[tauri::command(async)]
+pub fn tool_pick(app: AppHandle, s: S, kind: ToolKind) -> Result<()> {
+    match choose_files(&app)?.and_then(|p| p.into_iter().next()) {
+        Some(exe) => s.change_settings(|all| all.choose_tool(kind, exe)),
+        None => Ok(()),
+    }
+}
+
+/// 고른 것을 잊고 흔히 깔리는 곳에서 다시 찾는다.
+#[tauri::command(async)]
+pub fn tool_reset(s: S, kind: ToolKind) -> Result<()> {
+    s.change_settings(|all| {
+        all.tools.remove(&kind);
+        Ok(())
+    })
+}
+
 // ---- 프로젝트
 
 #[tauri::command(async)]
@@ -291,6 +324,13 @@ pub fn sheet_split(
 #[tauri::command(async)]
 pub fn sheet_unfold(s: S, project_id: String, revision_id: String) -> Result<String> {
     let spec = JobSpec::sheet_unfold(&*s.library()?, &project_id, &revision_id)?;
+    s.jobs()?.submit(&spec)
+}
+
+#[tauri::command(async)]
+pub fn sheet_aseprite(s: S, project_id: String, revision_id: String) -> Result<String> {
+    let tool = s.settings().tool(ToolKind::Aseprite);
+    let spec = JobSpec::sheet_aseprite(&*s.library()?, &project_id, &revision_id, &tool)?;
     s.jobs()?.submit(&spec)
 }
 

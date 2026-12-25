@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -14,7 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use studio_core::{
     AppError, Cancel, ErrorCode, ExportRequest, ImportOptions, Job, JobEvent, JobItem, JobKind,
-    JobState, NodeState, Recipe, Result, SheetPack, SheetSplit,
+    JobState, NodeState, Recipe, Result, SheetPack, SheetSplit, ToolInfo,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, job, revision};
@@ -64,6 +65,12 @@ pub enum JobSpec {
     SheetUnfold {
         project_id: String,
         input: PipelineInput,
+    },
+    SheetAseprite {
+        project_id: String,
+        input: PipelineInput,
+        /// 설정에서 찾은 프로그램. 화면에서 받지 않는다.
+        exe: PathBuf,
     },
     SvgRaster {
         project_id: String,
@@ -138,6 +145,23 @@ impl JobSpec {
         })
     }
 
+    /// ASE 파일을 Aseprite로 펼치는 작업.
+    pub fn sheet_aseprite(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        tool: &ToolInfo,
+    ) -> Result<Self> {
+        if let Some(problem) = &tool.problem {
+            return Err(problem.clone());
+        }
+        Ok(Self::SheetAseprite {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            exe: tool.path.clone().unwrap_or_default().into(),
+        })
+    }
+
     /// SVG를 긴 변이 `side`픽셀인 그림으로 그리는 작업.
     pub fn svg_raster(
         lib: &Library,
@@ -165,6 +189,7 @@ impl JobSpec {
             | Self::SheetPack { .. }
             | Self::SheetSplit { .. }
             | Self::SheetUnfold { .. }
+            | Self::SheetAseprite { .. }
             | Self::SvgRaster { .. } => JobKind::Pipeline,
             Self::Export { .. } => JobKind::Export,
         }
@@ -178,6 +203,7 @@ impl JobSpec {
             | Self::SheetPack { project_id, .. }
             | Self::SheetSplit { project_id, .. }
             | Self::SheetUnfold { project_id, .. }
+            | Self::SheetAseprite { project_id, .. }
             | Self::SvgRaster { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         }
@@ -191,6 +217,7 @@ impl JobSpec {
             Self::SheetPack { name, .. } => vec![name.clone()],
             Self::SheetSplit { input, .. }
             | Self::SheetUnfold { input, .. }
+            | Self::SheetAseprite { input, .. }
             | Self::SvgRaster { input, .. } => {
                 vec![input.label.clone()]
             }
@@ -209,7 +236,7 @@ impl JobSpec {
                 }),
             Self::SheetPack { inputs, .. } => sheet::need(lib, inputs),
             Self::SheetSplit { input, .. } => sheet::need(lib, std::slice::from_ref(input)),
-            Self::SheetUnfold { .. } => sheet::unfold_need(),
+            Self::SheetUnfold { .. } | Self::SheetAseprite { .. } => sheet::unfold_need(),
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             // 파일을 하나씩 쓰고, 작업에 항목이 하나뿐이라 혼자 실행한다.
             Self::Export { .. } | Self::Graph { .. } => Amounts::memory(0),
@@ -244,6 +271,11 @@ impl JobSpec {
             Self::SheetUnfold { project_id, input } => {
                 sheet::unfold(lib, project_id, &input.revision_id, item).map(drop)
             }
+            Self::SheetAseprite {
+                project_id,
+                input,
+                exe,
+            } => sheet::aseprite(lib, project_id, &input.revision_id, exe, item).map(drop),
             Self::SvgRaster {
                 project_id,
                 input,
@@ -300,6 +332,10 @@ impl Jobs {
         sink: impl Fn(JobEvent) + Send + Sync + 'static,
     ) -> Result<Self> {
         lib.write(|tx| job::recover(tx))?;
+        // 지난번에 갑자기 꺼졌으면 외부 프로그램에 준 사본이 남아 있다.
+        let work = lib.root().join("work");
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work)?;
         // 그림 하나를 나눠 계산하는 스레드도 같은 수로 줄인다. 이미 정해져 있으면 그대로 쓴다.
         let _ = rayon::ThreadPoolBuilder::new()
             .num_threads(limits.threads as usize)

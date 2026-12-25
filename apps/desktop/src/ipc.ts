@@ -24,13 +24,16 @@ import type { PreviewInfo } from "./bindings/PreviewInfo";
 import type { Project } from "./bindings/Project";
 import type { ProjectChange } from "./bindings/ProjectChange";
 import type { Recipe } from "./bindings/Recipe";
+import type { ResourceLimits } from "./bindings/ResourceLimits";
 import type { Revision } from "./bindings/Revision";
 import type { Rights } from "./bindings/Rights";
+import type { SettingsView } from "./bindings/SettingsView";
 import type { SheetMeta } from "./bindings/SheetMeta";
 import type { SheetPack } from "./bindings/SheetPack";
 import type { SheetSplit } from "./bindings/SheetSplit";
 import type { SourceInfo } from "./bindings/SourceInfo";
 import type { StylePreset } from "./bindings/StylePreset";
+import type { ToolKind } from "./bindings/ToolKind";
 
 /** 실패하면 항상 `AppError`를 던진다. */
 async function call<T>(
@@ -84,6 +87,11 @@ export const ipc = {
   assetGet: (id: string) => call<AssetDetail>("asset_get", { id }),
   assetRename: (id: string, name: string) =>
     call<null>("asset_rename", { id, name }),
+  settingsGet: () => call<SettingsView>("settings_get"),
+  settingsLimits: (limits: ResourceLimits) =>
+    call<null>("settings_limits", { limits }),
+  toolPick: (kind: ToolKind) => call<null>("tool_pick", { kind }),
+  toolReset: (kind: ToolKind) => call<null>("tool_reset", { kind }),
   tagList: () => call<string[]>("tag_list"),
   tagChange: (assetIds: string[], add: string[], remove: string[]) =>
     call<null>("tag_change", { assetIds, add, remove }),
@@ -122,6 +130,8 @@ export const ipc = {
     call<string>("sheet_split", { projectId, revisionId, options }),
   sheetUnfold: (projectId: string, revisionId: string) =>
     call<string>("sheet_unfold", { projectId, revisionId }),
+  sheetAseprite: (projectId: string, revisionId: string) =>
+    call<string>("sheet_aseprite", { projectId, revisionId }),
   svgRaster: (projectId: string, revisionId: string, side: number) =>
     call<string>("svg_raster", { projectId, revisionId, side }),
 

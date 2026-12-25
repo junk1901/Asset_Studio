@@ -55,7 +55,7 @@
 | resvg | 0.51.0 | Apache-2.0 OR MIT | 2026-12-07 | SVG 래스터화 | N | 2 |
 | zip | 9.10.1 | MIT | 2026-12-22 | ZIP 안의 파일 읽기 | N | 2 |
 | encoding_rs | 0.8.35 | (Apache-2.0 OR MIT) AND BSD-3-Clause | 2024-10-24 | ZIP 안의 한국어(CP949) 이름 | N | 2 |
-| process-wrap | 11.1.0 | Apache-2.0 OR MIT | 2026-12-09 | 자식 프로세스 관리(Job Object) | N | 2 |
+| process-wrap | 11.0.0 | Apache-2.0 OR MIT | 2026-11-24 | 자식 프로세스 관리(Job Object) | N | 2 |
 | ort | 2.0.0-rc.15 | MIT OR Apache-2.0 | 2026-10-19 | ONNX Runtime 연결 | N | 2 |
 | trash | 5.4.2 | MIT | 2026-12-13 | 휴지통 이동 | N | 2 |
 | gltf | 1.4.1 | MIT OR Apache-2.0 | 2024-05-10 | glTF·GLB 읽기 | N | 3A |

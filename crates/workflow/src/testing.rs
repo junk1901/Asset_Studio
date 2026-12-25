@@ -192,3 +192,12 @@ fn make_demo_library() {
     drop(lib);
     fs::rename(dir.path().join("lib"), target).unwrap();
 }
+
+/// 외부 프로그램 대신 쓰는 실행 파일. `cargo test --workspace`가 함께 만든다.
+pub fn fake_tool() -> PathBuf {
+    let me = std::env::current_exe().unwrap();
+    me.ancestors()
+        .map(|d| d.join("examples/fake_tool.exe"))
+        .find(|p| p.is_file())
+        .expect("cargo build -p studio-adapters --example fake_tool")
+}

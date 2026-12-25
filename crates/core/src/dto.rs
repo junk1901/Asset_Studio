@@ -8,7 +8,7 @@ use ts_rs::TS;
 use crate::{
     AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
     NodeState, PortType, Recipe, RevisionOrigin, RevisionState, Rights, RightsState, Severity,
-    SourceOrigin, StylePreset, SupportGrade,
+    SourceOrigin, StylePreset, SupportGrade, ToolKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -363,4 +363,33 @@ pub enum ProjectChange {
     Archived(bool),
     /// 프리셋 리비전. `null`이면 해제한다.
     Preset(Option<String>),
+}
+
+/// 작업에 쓸 자원의 상한. 비우면 이 PC에 맞춘 값을 쓴다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ResourceLimits {
+    pub threads: Option<u32>,
+    pub memory_gb: Option<u32>,
+}
+
+/// 외부 프로그램을 찾은 결과. `problem`이 없으면 쓸 수 있다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ToolInfo {
+    pub kind: ToolKind,
+    pub path: Option<String>,
+    pub version: Option<String>,
+    pub problem: Option<AppError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SettingsView {
+    pub limits: ResourceLimits,
+    /// 비웠을 때 쓰는 값.
+    pub usual: ResourceLimits,
+    pub max: ResourceLimits,
+    pub tools: Vec<ToolInfo>,
 }

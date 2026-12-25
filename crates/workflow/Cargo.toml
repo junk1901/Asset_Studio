@@ -13,6 +13,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+studio-adapters.workspace = true
 studio-core.workspace = true
 studio-processing.workspace = true
 studio-storage.workspace = true

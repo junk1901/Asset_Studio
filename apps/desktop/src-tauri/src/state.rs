@@ -11,12 +11,14 @@ use studio_workflow::{
     bundle::{self, Unit},
     import::long_path,
     jobs::Jobs,
+    settings::Settings,
 };
 use tauri::{AppHandle, Manager, ipc::Channel};
 
 /// 웹 화면에는 넘기지 않는, 앱이 떠 있는 동안의 상태.
 pub struct App {
-    settings: PathBuf,
+    settings_file: PathBuf,
+    settings: Mutex<Settings>,
     open: Mutex<Option<Open>>,
     /// 마지막으로 라이브러리를 여는 데 실패한 이유.
     problem: Mutex<Option<AppError>>,
@@ -40,11 +42,20 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl App {
-    /// 명령줄의 `--library <폴더>`나 지난번에 쓰던 라이브러리를 연다.
+    /// 명령줄의 `--library <폴더>`나 지난번에 쓰던 라이브러리를 연다. `--settings <파일>`을 주면
+    /// 평소 설정 대신 그 파일을 쓴다.
     pub fn new(app: &AppHandle) -> Self {
-        let folder = app.path().app_local_data_dir().unwrap_or_default();
+        let after = |name: &str| {
+            let mut args = std::env::args_os().skip_while(|a| a != name);
+            args.nth(1).map(PathBuf::from)
+        };
+        let settings_file = after("--settings").unwrap_or_else(|| {
+            let folder = app.path().app_local_data_dir().unwrap_or_default();
+            folder.join("settings.json")
+        });
         let state = Self {
-            settings: folder.join("settings.json"),
+            settings: Mutex::new(Settings::load(&settings_file)),
+            settings_file,
             open: Mutex::default(),
             problem: Mutex::default(),
             picked: Mutex::default(),
@@ -52,12 +63,10 @@ impl App {
             previews: Mutex::default(),
             listener: Arc::default(),
         };
-        let mut args = std::env::args_os().skip_while(|a| a != "--library").skip(1);
-        let result = match args.next() {
-            Some(path) => state.switch(Path::new(&path), Library::create),
-            None => state
-                .last_library()
-                .map_or(Ok(()), |p| state.switch(&p, Library::open)),
+        let last = state.settings().library;
+        let result = match after("--library") {
+            Some(path) => state.switch(&path, Library::create),
+            None => last.map_or(Ok(()), |p| state.switch(&p, Library::open)),
         };
         if let Err(e) = result {
             tracing::warn!(error = %e, "라이브러리를 열지 못했습니다");
@@ -66,10 +75,18 @@ impl App {
         state
     }
 
-    fn last_library(&self) -> Option<PathBuf> {
-        let settings: serde_json::Value =
-            serde_json::from_slice(&fs::read(&self.settings).ok()?).ok()?;
-        Some(settings.get("library")?.as_str()?.into())
+    pub fn settings(&self) -> Settings {
+        lock(&self.settings).clone()
+    }
+
+    /// 바꾼 설정이 올바르고 저장되었을 때만 쓴다.
+    pub fn change_settings(&self, change: impl FnOnce(&mut Settings) -> Result<()>) -> Result<()> {
+        let mut current = lock(&self.settings);
+        let mut new = current.clone();
+        change(&mut new)?;
+        new.save(&self.settings_file)?;
+        *current = new;
+        Ok(())
     }
 
     pub fn open_library(&self, path: &Path) -> Result<()> {
@@ -91,7 +108,7 @@ impl App {
         // 새 라이브러리를 여는 데 실패하면 지금 것을 그대로 쓴다.
         let lib = Arc::new(open(path)?);
         let listener = self.listener.clone();
-        let jobs = Jobs::start(lib.clone(), move |event| {
+        let jobs = Jobs::start_with(lib.clone(), self.settings().amounts(), move |event| {
             let mut channel = lock(&listener);
             if channel.as_ref().is_some_and(|c| c.send(event).is_err()) {
                 *channel = None;
@@ -108,11 +125,10 @@ impl App {
 
     /// 다음에 켤 때 열 라이브러리. 명령줄로 연 것은 한 번만 쓰므로 저장하지 않는다.
     fn save(&self, path: &Path) -> Result<()> {
-        if let Some(folder) = self.settings.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let settings = serde_json::json!({ "schema_version": 1, "library": path });
-        Ok(fs::write(&self.settings, settings.to_string())?)
+        self.change_settings(|s| {
+            s.library = Some(path.into());
+            Ok(())
+        })
     }
 
     pub fn library(&self) -> Result<Arc<Library>> {

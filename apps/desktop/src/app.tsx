@@ -5,6 +5,7 @@ import {
   Images,
   ListChecks,
   Plus,
+  Settings,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -30,6 +31,7 @@ import { ipc, onFilesDropped } from "./ipc";
 import { Jobs } from "./jobs";
 import { LibraryScreen } from "./library";
 import { isActive, jobTitle } from "./logic";
+import { SettingsScreen } from "./settings";
 import { Dialog, ErrorBox, Progress, TextField } from "./ui";
 
 export type Route =
@@ -41,7 +43,8 @@ export type Route =
   | { at: "asset"; ids: string[]; index: number; review: boolean }
   /** 비우면 승인된 에셋을 모두 내보낸다. */
   | { at: "export"; revisionIds: string[] }
-  | { at: "jobs"; jobId: string | null };
+  | { at: "jobs"; jobId: string | null }
+  | { at: "settings" };
 
 /** 모든 화면이 받는 값. */
 export type Screen = {
@@ -57,6 +60,7 @@ const MENU = [
   ["library", "라이브러리", Images, { at: "library" }],
   ["export", "내보내기", Download, { at: "export", revisionIds: [] }],
   ["jobs", "작업", ListChecks, { at: "jobs", jobId: null }],
+  ["settings", "설정", Settings, { at: "settings" }],
 ] as const;
 
 export function App() {
@@ -251,6 +255,7 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
           {route.at === "export" && (
             <ExportScreen {...screen} revisionIds={route.revisionIds} />
           )}
+          {route.at === "settings" && <SettingsScreen {...screen} />}
           {route.at === "jobs" && <Jobs go={go} jobId={route.jobId} />}
         </div>
       </main>

@@ -193,6 +193,31 @@ export function SheetPanel(props: {
   );
 }
 
+/** 앱이 그리지 못하는 ASE 파일을 PC에 깔린 Aseprite로 펼친다. */
+export function AsepritePanel(props: {
+  project: Project;
+  revision: Revision;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, revision, onSaved } = props;
+  const { working, error, start } = useRevisionJob(onSaved);
+  return (
+    <section className="panel space-y-2">
+      <h2>Aseprite</h2>
+      <p>타일맵처럼 앱이 읽지 못하는 내용도 Aseprite가 그린 그대로 펼칩니다.</p>
+      <ErrorBox error={error} />
+      <button
+        type="button"
+        className="btn"
+        disabled={working}
+        onClick={() => start(() => ipc.sheetAseprite(project.id, revision.id))}
+      >
+        Aseprite로 펼치기
+      </button>
+    </section>
+  );
+}
+
 /** SVG는 크기가 없는 그림이라, 쓸 크기를 정해 새로 그린다. */
 export function VectorPanel(props: {
   project: Project;

@@ -10,6 +10,7 @@ license = "LicenseRef-Proprietary"
 publish = false
 
 [workspace.dependencies]
+studio-adapters = { path = "crates/adapters" }
 studio-core = { path = "crates/core" }
 studio-storage = { path = "crates/storage" }
 studio-processing = { path = "crates/processing" }
@@ -22,6 +23,7 @@ gif = "0.14.2"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 moxcms = "0.9.3"
 png = "0.18.1"
+process-wrap = { version = "=11.0.0", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }
 rayon = "1.12.0"
 resvg = { version = "0.51.0", default-features = false, features = ["raster-images"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
