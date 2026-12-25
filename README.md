@@ -5,6 +5,7 @@
 - 현재 상태: 1단계(PNG 가져오기 → 도트 변환 → 승인 → 내보내기) 완료. 2단계(대량 처리와 픽셀 품질) 진행 중
 - 검증 결과: [1단계](docs/verification/phase1.md) · [2단계](docs/verification/phase2.md)
 - [구현 계획](docs/implementation-plan.md) · [아키텍처](docs/architecture.md) · [기능 명세](docs/feature-specification.md) · [수용 기준](docs/acceptance.md) · [ADR](docs/adr/README.md)
+- [PixelLab·Retro Diffusion을 MCP로 쓰기](docs/mcp-pixel-services.md)
 
 ## 개발
 
