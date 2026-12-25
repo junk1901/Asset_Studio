@@ -1,4 +1,5 @@
 // 화면이 보여 줄 문구와 판단. 화면 부품과 Rust 호출을 쓰지 않는다.
+
 import type { AppError } from "./bindings/AppError";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Category } from "./bindings/Category";
@@ -8,6 +9,7 @@ import type { ImportOutcome } from "./bindings/ImportOutcome";
 import type { Job } from "./bindings/Job";
 import type { JobKind } from "./bindings/JobKind";
 import type { JobState } from "./bindings/JobState";
+import type { LicenseTerms } from "./bindings/LicenseTerms";
 import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
@@ -140,6 +142,32 @@ export const SERVICE: Record<Service, string> = {
 export const SERVICE_URL: Record<Service, string> = {
   retro_diffusion: "https://retrodiffusion.ai",
   pixellab: "https://www.pixellab.ai",
+};
+const TERMS_URL: Record<Service, string> = {
+  retro_diffusion: "https://retrodiffusion.ai/terms",
+  pixellab: "https://www.pixellab.ai/termsofservice",
+};
+/** 2026-12-26에 읽은 약관으로 채운다. 약관은 바뀌므로 이름에 채운 날짜를 넣어 구분한다. */
+export const serviceTerms = (
+  service: Service,
+  today = new Date(),
+): LicenseTerms => ({
+  name: `${SERVICE[service]} 약관 (${today.toLocaleDateString("sv")})`,
+  spdx: null,
+  source_url: TERMS_URL[service],
+  creator: null,
+  commercial_use: "yes",
+  modification: "yes",
+  attribution_text: null,
+  share_alike: false,
+  terms_captured_at: null,
+});
+/** 채운 약관에서 사용자가 알아야 할 조건. */
+export const TERMS_NOTE: Record<Service, string> = {
+  retro_diffusion:
+    "만든 그림은 사용자의 것입니다. 결제를 환불하거나 취소하면 그 돈으로 만든 그림의 권리가 사라지고, 그림으로 다른 AI를 학습시킬 수 없습니다.",
+  pixellab:
+    "만든 그림은 사용자의 것이고 상업용으로 쓸 수 있습니다. 그림으로 다른 AI를 학습시킬 수 없습니다.",
 };
 /** 서비스마다 고를 수 있는 그림체. 비용은 서비스에 물어서 보여 준다. */
 export const STYLES: Record<Service, Record<string, string>> = {

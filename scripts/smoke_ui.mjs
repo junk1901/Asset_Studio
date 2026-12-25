@@ -264,6 +264,15 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("비용 확인하기"); await press("$0.05 쓰고 만들기"); await press("에셋 열기"); await heading("blue knight"); await see("Retro Diffusion, rd_lite"); await see("https://retrodiffusion.ai"); await see("설명: blue knight"); await see("비용: $0.05")`);
   await shot("generated");
   check("승인한 뒤에 한 번만 보내고 비용을 남긴다", orders.paid === 1, orders);
+  // 서비스 약관을 버튼으로 채우고 사본만 넣으면 상업용으로 쓸 수 있다.
+  await run(`await see("상업용으로 내보낼 수 없음"); await press("고치기"); await fill("라이선스 추가", "새 라이선스 입력"); await press("Retro Diffusion 약관으로 채우기"); await see("PDF로 저장한 뒤"); await press("저장"); await see("증빙 파일 없음"); await see("상업용으로 내보낼 수 없음")`);
+  const proof = join(temp, "terms.pdf");
+  writeFileSync(proof, "%PDF-1.7 terms");
+  pick(proof);
+  await run(`await press("고치기"); await press("연결 끊기"); await fill("라이선스 추가", "새 라이선스 입력"); await press("Retro Diffusion 약관으로 채우기"); await press("증빙 파일 고르기"); await see("terms.pdf")`);
+  await shot("service-terms");
+  await run(`await press("저장"); await see("상업용으로 쓸 수 있음"); await see("(증빙 있음)")`);
+  check("서비스 약관은 사본을 넣어야 확인된다", true);
   await run(`await press("설정"); await fill("PixelLab API 키", ${JSON.stringify(secret)}); await press("PixelLab 키 저장"); await see("PixelLab: 키를 저장했습니다"); await press("그림 생성"); await fill("서비스", "PixelLab"); await fill("설명", "red knight"); await press("비용 확인하기"); await see("많아야 약 $0.01가 듭니다"); await see("가격표로 어림했습니다"); await see("남은 횟수: 40번")`);
   await shot("generate-pixellab");
   await run(`await press("$0.01 쓰고 만들기"); await press("에셋 열기"); await heading("red knight"); await see("PixelLab, pixflux"); await see("https://www.pixellab.ai"); await see("비용: $0.00 (무료나 구독 횟수를 씀)")`);

@@ -81,6 +81,8 @@ pub fn evaluate(source: &SourceInfo, licenses: &[License]) -> (RightsState, Vec<
         }
     };
     let no_creator = blank(source.creator.as_deref());
+    // AI 그림은 사람 대신 만든 서비스가 적혀 있으면 누가 만들었는지 알 수 있다.
+    let by_service = source.origin == SourceOrigin::AiGenerated && !blank(source.tool.as_deref());
     if licenses.is_empty() {
         match source.origin {
             SourceOrigin::SelfMade => need(no_creator, "creator"),
@@ -91,7 +93,10 @@ pub fn evaluate(source: &SourceInfo, licenses: &[License]) -> (RightsState, Vec<
     }
     for License { terms: t, .. } in licenses {
         need(blank(Some(&t.name)), "name");
-        need(no_creator && blank(t.creator.as_deref()), "creator");
+        need(
+            no_creator && !by_service && blank(t.creator.as_deref()),
+            "creator",
+        );
         need(
             blank(source.url.as_deref()) && blank(t.source_url.as_deref()),
             "source_url",
@@ -240,6 +245,20 @@ mod tests {
                 Restricted
             );
         }
+    }
+
+    #[test]
+    fn ai_picture_needs_the_service_name_instead_of_a_creator() {
+        let mut l = cc_by();
+        l.terms.creator = None;
+        l.proof_hash = Some("h".into());
+        let mut s = source(SourceOrigin::AiGenerated, None);
+        let missing = (Unknown, vec!["creator".to_owned()]);
+        assert_eq!(evaluate(&s, std::slice::from_ref(&l)), missing);
+        s.tool = Some("PixelLab".into());
+        assert_eq!(evaluate(&s, std::slice::from_ref(&l)), (Cleared, vec![]));
+        s.origin = SourceOrigin::Editor;
+        assert_eq!(evaluate(&s, &[l]), missing, "AI가 아니면 제작자가 필요하다");
     }
 
     #[test]

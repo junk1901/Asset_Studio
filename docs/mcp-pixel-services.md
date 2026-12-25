@@ -72,7 +72,10 @@ default_tools_approval_mode = "prompt"
    | 출처 주소 | 서비스 주소 | `https://retrodiffusion.ai` |
 
 4. 가져온 뒤 에셋 화면의 "출처와 권리"에서 적은 내용을 확인한다.
-5. 상업용으로 쓰려면 만든 날의 약관 사본을 증빙으로 연결한다: [Retro Diffusion 약관](https://retrodiffusion.ai/terms), [PixelLab 약관](https://www.pixellab.ai/termsofservice).
+5. 상업용으로 쓰려면 만든 날의 약관 사본을 증빙으로 연결한다.
+   1. 브라우저에서 [Retro Diffusion 약관](https://retrodiffusion.ai/terms)이나 [PixelLab 약관](https://www.pixellab.ai/termsofservice)을 열고 `Ctrl+P`로 PDF를 저장한다.
+   2. 에셋 화면의 "출처와 권리"에서 "고치기"를 누르고, "라이선스 추가"에서 "새 라이선스 입력"을 고른 뒤 "PixelLab 약관으로 채우기"를 누른다.
+   3. "증빙 파일 고르기"로 PDF를 넣고 저장한다. 다음 그림부터는 목록에서 같은 라이선스를 고른다. 약관이 바뀌면 새로 등록한다.
 
 프롬프트와 비용은 자동으로 기록되지 않는다. 남기려면 태그나 파일 이름에 적는다.
 
