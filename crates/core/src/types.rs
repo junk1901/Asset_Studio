@@ -1,0 +1,101 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// DB에 저장하는 문자열과 1:1로 대응하는 열거형을 만든다.
+macro_rules! str_enum {
+    ($(#[$doc:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+        #[ts(export)]
+        pub enum $name {
+            $(#[serde(rename = $text)] $variant,)+
+        }
+
+        impl $name {
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            pub fn as_str(self) -> &'static str {
+                match self { $(Self::$variant => $text,)+ }
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = crate::AppError;
+            fn from_str(s: &str) -> crate::Result<Self> {
+                match s {
+                    $($text => Ok(Self::$variant),)+
+                    _ => Err(crate::AppError::new(crate::ErrorCode::InvalidInput)
+                        .with_detail(format!("{}: {s}", stringify!($name)))),
+                }
+            }
+        }
+    };
+}
+
+str_enum!(Category {
+    Character = "character", Prop = "prop", Building = "building", Tile = "tile", Ui = "ui",
+    Vfx = "vfx", Audio = "audio", Palette = "palette", Reference = "reference",
+    BaseMesh = "base_mesh", Other = "other",
+});
+str_enum!(
+    /// 에셋을 얻은 방법.
+    SourceOrigin {
+        SelfMade = "self_made", Store = "store", Editor = "editor",
+        AiGenerated = "ai_generated", Derived = "derived", Unknown = "unknown",
+    }
+);
+str_enum!(RightsState {
+    Unknown = "unknown", ReviewRequired = "review_required",
+    Cleared = "cleared", Restricted = "restricted",
+});
+str_enum!(RevisionOrigin {
+    Original = "original", Derived = "derived", ExternalEdit = "external_edit",
+});
+str_enum!(RevisionState {
+    Draft = "draft", InReview = "in_review", Approved = "approved",
+    Rejected = "rejected", Superseded = "superseded",
+});
+str_enum!(JobKind {
+    Import = "import", Pipeline = "pipeline", Export = "export", Maintenance = "maintenance",
+});
+str_enum!(JobState {
+    Queued = "queued", Running = "running", AwaitingReview = "awaiting_review",
+    Succeeded = "succeeded", Failed = "failed", Cancelled = "cancelled",
+    Interrupted = "interrupted",
+});
+str_enum!(NodeState {
+    Pending = "pending", Running = "running", AwaitingReview = "awaiting_review",
+    Succeeded = "succeeded", Failed = "failed", Cancelled = "cancelled", Skipped = "skipped",
+});
+str_enum!(Severity { Error = "error", Warn = "warn", Info = "info" });
+str_enum!(Decision { Approved = "approved", Rejected = "rejected", Revoked = "revoked" });
+str_enum!(
+    /// 라이선스 조건. 모르면 `Unknown`이며 허용으로 해석하지 않는다.
+    Permission { Yes = "yes", No = "no", Unknown = "unknown" }
+);
+str_enum!(MediaKind {
+    Image = "image", Sheet = "sheet", Model = "model", Audio = "audio", Video = "video",
+    Palette = "palette", Document = "document", Other = "other",
+});
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DB의 CHECK 제약, serde 이름, `as_str`이 서로 어긋나지 않는지 본다.
+    #[test]
+    fn enum_text_round_trips() {
+        for s in JobState::ALL {
+            assert_eq!(serde_json::to_value(s).unwrap(), s.as_str());
+            assert_eq!(s.as_str().parse::<JobState>().unwrap(), *s);
+        }
+        assert!("Running".parse::<JobState>().is_err());
+    }
+
+    #[test]
+    fn ids_sort_by_creation() {
+        let ids: Vec<_> = (0..100).map(|_| crate::new_id()).collect();
+        assert!(ids.is_sorted());
+        assert_eq!(ids[0].len(), 36);
+    }
+}
