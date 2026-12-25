@@ -56,7 +56,11 @@ pub enum Op {
     CropTrim(CropTrim),
     PixelResize(PixelResize),
     Pad(Pad),
+    /// 색을 맞추기 전에 프레임 사이의 작은 색 변화를 없앤다.
+    Stabilize(Stabilize),
     PaletteMap(PaletteMap),
+    Despeckle(Despeckle),
+    Outline(Outline),
     /// 여러 그림을 받으므로 다른 처리와 이을 수 없다.
     SheetPack(SheetPack),
     /// 그림은 그대로 두고 프레임의 자리만 정한다.
@@ -65,12 +69,12 @@ pub enum Op {
 }
 
 macro_rules! params {
-    ($($(#[$doc:meta])* $name:ident { $($field:ident: $ty:ty),* $(,)? })+) => {$(
+    ($($(#[$doc:meta])* $name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? })+) => {$(
         $(#[$doc])*
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
         #[serde(deny_unknown_fields)]
         #[ts(export)]
-        pub struct $name { $(pub $field: $ty,)* }
+        pub struct $name { $($(#[$attr])* pub $field: $ty,)* }
     )+};
 }
 
@@ -81,7 +85,14 @@ params! {
     CropTrim {}
     PixelResize { method: ScaleMethod, width: u32, height: u32, fit: Fit, align: VerticalAlign }
     Pad { left: u32, top: u32, right: u32, bottom: u32 }
-    PaletteMap { space: ColorSpace, palette_revision_id: String }
+    /// `dither`는 섞는 세기(0~100)이고, 0이면 가장 가까운 색만 쓴다.
+    PaletteMap { space: ColorSpace, palette_revision_id: String, #[serde(default)] dither: u8 }
+    /// 앞 프레임과의 색 차이가 `tolerance`(OKLab 거리의 100배) 이하면 앞 프레임의 색을 이어 쓴다.
+    Stabilize { tolerance: u8 }
+    /// 이웃에 같은 색이 없는 픽셀을 없앤다.
+    Despeckle {}
+    /// 바깥에 한 픽셀 두께의 선을 두른다. `color`가 없으면 그림에서 가장 어두운 색을 쓴다.
+    Outline { color: Option<[u8; 3]> }
     /// 프레임을 시트 한 장에 놓는다. `columns`가 있으면 같은 크기의 칸에 순서대로, 없으면 투명한
     /// 가장자리를 자르고 빈틈없이 놓는다. `extrude`는 옆 프레임이 비치지 않도록 가장자리 색을 늘리는
     /// 폭이다. `duration_ms`는 시간이 없는 그림 한 장을 보여 줄 시간이다.
@@ -170,6 +181,7 @@ impl Recipe {
             let map = PaletteMap {
                 space: ColorSpace::Oklab,
                 palette_revision_id: id.clone(),
+                dither: 0,
             };
             ops.push(("palette", Op::PaletteMap(map)));
         }
@@ -321,5 +333,23 @@ mod tests {
         let unknown =
             r#"{"key":"a","type":"alpha_clean","version":1,"params":{"thresh":1},"inputs":{}}"#;
         assert!(serde_json::from_str::<Node>(unknown).is_err());
+    }
+
+    #[test]
+    fn finishing_steps_are_off_unless_chosen() {
+        let preset = StylePreset {
+            palette_revision_id: Some("p".into()),
+            ..Default::default()
+        };
+        let made = Recipe::from_preset("x", &preset);
+        assert!(made.nodes.iter().all(|n| match &n.op {
+            Op::PaletteMap(p) => p.dither == 0,
+            Op::Despeckle(_) | Op::Outline(_) | Op::Stabilize(_) => false,
+            _ => true,
+        }));
+        // 디더링이 생기기 전에 저장한 레시피도 읽는다.
+        let old = r#"{"type":"palette_map","params":{"space":"oklab","palette_revision_id":"p"}}"#;
+        let op: Op = serde_json::from_str(old).unwrap();
+        assert!(matches!(op, Op::PaletteMap(PaletteMap { dither: 0, .. })));
     }
 }

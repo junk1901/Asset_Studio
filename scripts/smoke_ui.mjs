@@ -173,6 +173,12 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await sleep(200);
   check("움직이는 그림을 펼치고 프레임을 넘겨 본다", before !== (await frame()));
   await shot("anim");
+  // 다듬기 (REQ-M06-05, 06)
+  await run(`await tick("외곽선 두르기"); await tick("혼자 있는 픽셀 없애기"); await tick("프레임 사이의 깜빡임 줄이기"); await press("미리보기")`);
+  await sleep(1500);
+  await shot("finish");
+  await run(`await press("새 결과로 저장"); await see("3번 결과")`);
+  check("다듬는 단계를 켜고 저장한다", true);
 
   // 규격
   await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64")`);

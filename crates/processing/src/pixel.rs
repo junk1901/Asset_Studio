@@ -187,7 +187,7 @@ pub fn oklab([r, g, b]: [u8; 3]) -> [f32; 3] {
     ]
 }
 
-fn nearest_in(color: [f32; 3], palette: &[[f32; 3]]) -> usize {
+pub(crate) fn nearest_in(color: [f32; 3], palette: &[[f32; 3]]) -> usize {
     let mut best = (0, f32::INFINITY);
     for (i, p) in palette.iter().enumerate() {
         let d: f32 = color.iter().zip(p).map(|(a, b)| (a - b) * (a - b)).sum();
@@ -204,12 +204,17 @@ pub fn nearest_index(color: [u8; 3], palette: &[[u8; 3]]) -> usize {
     nearest_in(oklab(color), &lab)
 }
 
-/// 모든 색을 팔레트 색으로 바꾼다. 투명도는 유지하고 완전히 투명한 픽셀은 비운다.
-pub fn palette_map(im: &RgbaImage, palette: &[[u8; 3]]) -> Result<RgbaImage> {
+pub(crate) fn check_palette(palette: &[[u8; 3]]) -> Result<()> {
     if palette.is_empty() || palette.len() > 256 {
         return Err(AppError::new(ErrorCode::PaletteInvalid)
             .with_detail(format!("색 {}개, 허용 1~256개", palette.len())));
     }
+    Ok(())
+}
+
+/// 모든 색을 팔레트 색으로 바꾼다. 투명도는 유지하고 완전히 투명한 픽셀은 비운다.
+pub fn palette_map(im: &RgbaImage, palette: &[[u8; 3]]) -> Result<RgbaImage> {
+    check_palette(palette)?;
     let lab: Vec<_> = palette.iter().map(|c| oklab(*c)).collect();
     let mut out = im.clone();
     // 픽셀마다 독립이라 스레드 수가 결과에 영향을 주지 않는다.

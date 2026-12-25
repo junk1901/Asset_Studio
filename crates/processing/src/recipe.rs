@@ -8,7 +8,7 @@ use studio_core::{
     recipe::{Fit, Op},
 };
 
-use crate::{pixel, snap::pixel_snap};
+use crate::{finish, pixel, snap::pixel_snap};
 
 /// 레시피를 순서대로 실행한다. 같은 입력이면 항상 같은 결과가 나온다.
 pub fn run_recipe(
@@ -32,17 +32,26 @@ pub fn run_frames(
     recipe.validate()?;
     for node in &recipe.nodes {
         cancel.check()?;
-        let together = match &node.op {
-            Op::CropTrim(_) if frames.len() > 1 => shared_bounds(&frames)?,
-            _ => None,
-        };
+        let mut op = node.op.clone();
+        let mut together = None;
+        match &mut op {
+            Op::CropTrim(_) if frames.len() > 1 => together = shared_bounds(&frames)?,
+            Op::Stabilize(p) => {
+                same_size(&frames)?;
+                finish::stabilize(&mut frames, p.tolerance);
+                continue;
+            }
+            // 프레임마다 다른 색을 고르면 선이 깜빡인다.
+            Op::Outline(p) if p.color.is_none() => p.color = finish::darkest(&frames),
+            _ => {}
+        }
         frames = frames
             .par_iter()
             .map(|im| {
                 cancel.check()?;
                 match together {
                     Some(rect) => pixel::crop(im, rect),
-                    None => run_op(&node.op, im, palettes),
+                    None => run_op(&op, im, palettes),
                 }
             })
             .collect::<Result<_>>()?;
@@ -50,8 +59,7 @@ pub fn run_frames(
     Ok(frames)
 }
 
-/// 어느 프레임에서든 보이는 픽셀을 모두 담는 자리.
-fn shared_bounds(frames: &[RgbaImage]) -> Result<Option<Rect>> {
+fn same_size(frames: &[RgbaImage]) -> Result<()> {
     if frames
         .iter()
         .any(|f| f.dimensions() != frames[0].dimensions())
@@ -59,6 +67,12 @@ fn shared_bounds(frames: &[RgbaImage]) -> Result<Option<Rect>> {
         return Err(AppError::new(ErrorCode::InvalidInput)
             .with_detail("프레임의 크기가 서로 달라 함께 변환할 수 없습니다"));
     }
+    Ok(())
+}
+
+/// 어느 프레임에서든 보이는 픽셀을 모두 담는 자리.
+fn shared_bounds(frames: &[RgbaImage]) -> Result<Option<Rect>> {
+    same_size(frames)?;
     let all = frames.iter().filter_map(|f| pixel::trim(f).map(|t| t.1));
     Ok(all.reduce(|a, b| {
         let (x, y) = (a.x.min(b.x), a.y.min(b.y));
@@ -101,8 +115,19 @@ pub fn run_op(
             let palette = palettes.get(&p.palette_revision_id).ok_or_else(|| {
                 AppError::new(ErrorCode::NotFound).with_detail(&p.palette_revision_id)
             })?;
-            pixel::palette_map(im, palette)?
+            if p.dither > 0 {
+                finish::dither(im, palette, p.dither)?
+            } else {
+                pixel::palette_map(im, palette)?
+            }
         }
+        // 한 장에는 비교할 앞 프레임이 없다.
+        Op::Stabilize(_) => im.clone(),
+        Op::Despeckle(_) => finish::despeckle(im),
+        Op::Outline(p) => match p.color.or_else(|| finish::darkest([im])) {
+            Some(color) => finish::outline(im, color),
+            None => im.clone(),
+        },
         Op::SheetPack(_) | Op::SheetSplit(_) | Op::SheetUnfold(_) => {
             return Err(AppError::new(ErrorCode::InvalidInput)
                 .with_detail("시트로 묶거나 나누는 일은 다른 처리와 함께 할 수 없습니다"));

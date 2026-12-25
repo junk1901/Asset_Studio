@@ -20,7 +20,9 @@ import {
   rowStatus,
   sequenceNotes,
   timeAgo,
+  withOutline,
   withSnap,
+  withStep,
 } from "./logic";
 
 const row: AssetRow = {
@@ -281,4 +283,43 @@ describe("스프라이트 시트", () => {
       baseOf(all, all.find((r) => r.id === id) as Revision).id;
     expect(["a", "b", "c", "d"].map(base)).toEqual(["a", "a", "c", "c"]);
   });
+});
+
+test("다듬는 단계는 정해진 순서로 들어가고 빼면 원래대로다", () => {
+  const node = (key: string, type: string, params: object) => ({
+    ...{ key, type, params, version: 1 },
+    inputs: { image: "" },
+  });
+  const size = { method: "nearest", width: 128, height: 116, align: "bottom" };
+  const plain = withSnap(
+    {
+      schema_version: 1,
+      preset_revision_id: null,
+      tools: [],
+      nodes: [
+        node("alpha", "alpha_clean", { threshold: 128, mode: "binary" }),
+        node("scale", "pixel_resize", { ...size, fit: "contain" }),
+        node("pad", "pad", { left: 0, top: 0, right: 0, bottom: 12 }),
+        node("palette", "palette_map", { dither: 0 }),
+        node("dots", "pixel_resize", size),
+      ],
+    } as unknown as Recipe,
+    null,
+  );
+  let on = withStep(plain, "despeckle", { type: "despeckle", params: {} });
+  on = withOutline(on, { color: null });
+  on = withStep(on, "stabilize", {
+    type: "stabilize",
+    params: { tolerance: 4 },
+  });
+  expect(on.nodes.map((n) => n.key).join(" ")).toBe(
+    "alpha scale room pad stabilize palette despeckle outline dots",
+  );
+  expect(on.nodes.at(-1)?.inputs.image).toBe("outline.image");
+  expect(on.nodes[1]?.params).toMatchObject({ width: 126, height: 114 });
+  // 색만 바꾸면 크기를 또 줄이지 않는다.
+  on = withOutline(on, { color: [1, 2, 3] });
+  expect(on.nodes[1]?.params).toMatchObject({ width: 126, height: 114 });
+  on = withStep(withOutline(on, null), "stabilize", null);
+  expect(withStep(on, "despeckle", null)).toEqual(plain);
 });
