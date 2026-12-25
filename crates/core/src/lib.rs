@@ -1,8 +1,10 @@
 //! 도메인 타입과 규칙. 파일, DB, 네트워크에 접근하지 않는다.
 
+pub mod dto;
 pub mod error;
 pub mod types;
 
+pub use dto::*;
 pub use error::{AppError, ErrorCode, Result, UserAction};
 pub use types::*;
 
