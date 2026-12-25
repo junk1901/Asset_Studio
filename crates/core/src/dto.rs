@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::{AppError, Category, ImportOutcome, SourceOrigin, SupportGrade};
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Project {
@@ -13,4 +15,43 @@ pub struct Project {
     pub export_profile_id: Option<String>,
     pub created_at: i64,
     pub archived_at: Option<i64>,
+}
+
+/// 에셋의 출처. 사용자가 입력하며 모르는 항목은 비워 둔다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct SourceInfo {
+    pub origin: SourceOrigin,
+    pub url: Option<String>,
+    pub creator: Option<String>,
+    pub tool: Option<String>,
+    pub tool_version: Option<String>,
+}
+
+/// 여러 파일에 함께 적용하는 가져오기 설정.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ImportOptions {
+    pub project_id: String,
+    pub category: Category,
+    pub source: SourceInfo,
+    /// 읽을 수 없는 파일도 보관한다.
+    pub keep_unreadable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ImportReport {
+    pub file_name: String,
+    pub outcome: ImportOutcome,
+    /// 새로 만든 에셋. `duplicate`이면 이미 있던 에셋이다.
+    pub asset_id: Option<String>,
+    pub format: String,
+    pub grade: SupportGrade,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub warnings: Vec<AppError>,
+    pub error: Option<AppError>,
 }

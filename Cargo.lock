@@ -556,6 +556,15 @@ dependencies = [
 [[package]]
 name = "studio-workflow"
 version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "studio-core",
+ "studio-processing",
+ "studio-storage",
+ "tempfile",
+]
 
 [[package]]
 name = "syn"

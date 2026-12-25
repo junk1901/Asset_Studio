@@ -81,6 +81,10 @@ str_enum!(
     /// 파일을 어디까지 다룰 수 있는지. 보관 → 미리보기 → 변환 순으로 넓어진다.
     SupportGrade { Store = "store", Preview = "preview", Transform = "transform" }
 );
+str_enum!(ImportOutcome {
+    Imported = "imported", StoredOnly = "stored_only",
+    Duplicate = "duplicate", Rejected = "rejected",
+});
 
 #[cfg(test)]
 mod tests {
