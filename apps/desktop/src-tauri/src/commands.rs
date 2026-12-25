@@ -217,8 +217,10 @@ pub fn revision_findings(s: S, revision_id: String) -> Result<Vec<Finding>> {
 }
 
 #[tauri::command(async)]
-pub fn revision_compare(s: S, a: String, b: String) -> Result<DiffStats> {
-    pipeline::compare(&*s.library()?, &a, &b)
+pub fn revision_compare(s: S, a: String, b: String) -> Result<Comparison> {
+    let (stats, mask) = pipeline::compare(&*s.library()?, &a, &b)?;
+    let diff_id = s.keep_preview(encode_png(&mask)?);
+    Ok(Comparison { stats, diff_id })
 }
 
 #[tauri::command(async)]

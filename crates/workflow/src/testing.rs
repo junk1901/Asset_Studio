@@ -3,10 +3,11 @@
 use std::{fs, path::PathBuf, sync::Arc};
 
 use studio_core::{
-    Category, ImportOptions, JobKind, PresetRevision, Recipe, SourceInfo, SourceOrigin, StylePreset,
+    Category, ImportOptions, JobKind, JobState, PresetRevision, Recipe, SourceInfo, SourceOrigin,
+    StylePreset,
 };
 use studio_processing::{Rgba, RgbaImage, encode_png};
-use studio_storage::{Library, job, preset, project, revision};
+use studio_storage::{Library, asset, job, preset, project, revision};
 
 use crate::{Item, import::import_file, pipeline};
 
@@ -99,18 +100,24 @@ impl Env {
 
     /// 작업 기록을 하나 만들고 변환을 실행한다.
     pub fn convert(&self, revision_id: &str, recipe: &Recipe) -> String {
-        let attempt = self
+        let (job, attempt) = self
             .lib
             .write(|tx| {
                 let job = job::create(tx, JobKind::Pipeline, Some(&self.project), "{}", 1)?;
-                job::begin(tx, &job::nodes(tx, &job)?[0].id)
+                job::claim(tx, &job)?;
+                let attempt = job::begin(tx, &job::nodes(tx, &job)?[0].id)?;
+                Ok((job, attempt))
             })
             .unwrap();
         let item = Item {
             attempt: Some(attempt),
             ..Default::default()
         };
-        pipeline::run(&self.lib, revision_id, recipe, &item).unwrap()
+        let made = pipeline::run(&self.lib, revision_id, recipe, &item).unwrap();
+        self.lib
+            .write(|tx| job::finish(tx, &job, JobState::Succeeded))
+            .unwrap();
+        made
     }
 
     pub fn count(&self, table: &str) -> u32 {
@@ -136,6 +143,39 @@ fn make_demo_library() {
             env.convert(&original, &recipe);
         }
     }
+    // 목록을 1만 건으로 확인하기 위한 프로젝트. 그림 하나를 함께 쓰고 분류만 다르게 한다.
+    let hash = env
+        .lib
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT hash FROM blob WHERE format = 'png' LIMIT 1",
+                [],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .unwrap();
+    env.lib
+        .write(|tx| {
+            let many = project::create(tx, "대량 목록", "")?.id;
+            for i in 0..10_000 {
+                let new = asset::NewOriginal {
+                    project_id: &many,
+                    category: if i % 4 == 0 {
+                        Category::Tile
+                    } else {
+                        Category::Prop
+                    },
+                    file_name: &format!("대량 {i:05}.png"),
+                    hash: &hash,
+                    source: &Env::source(SourceOrigin::Unknown),
+                    original_path: "",
+                    detail: serde_json::json!({}),
+                };
+                asset::insert_original(tx, &new)?;
+            }
+            Ok(())
+        })
+        .unwrap();
     let Env { dir, lib, .. } = env;
     drop(lib);
     fs::rename(dir.path().join("lib"), target).unwrap();

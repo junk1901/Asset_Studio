@@ -5,8 +5,8 @@ import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetPage } from "./bindings/AssetPage";
+import type { Comparison } from "./bindings/Comparison";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
-import type { DiffStats } from "./bindings/DiffStats";
 import type { ExportItemRequest } from "./bindings/ExportItemRequest";
 import type { ExportPlan } from "./bindings/ExportPlan";
 import type { ExportUsage } from "./bindings/ExportUsage";
@@ -103,7 +103,7 @@ export const ipc = {
   revisionFindings: (revisionId: string) =>
     call<Finding[]>("revision_findings", { revisionId }),
   revisionCompare: (a: string, b: string) =>
-    call<DiffStats>("revision_compare", { a, b }),
+    call<Comparison>("revision_compare", { a, b }),
   revisionDecide: (request: DecisionRequest) =>
     call<Revision>("revision_decide", { request }),
 

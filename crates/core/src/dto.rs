@@ -83,6 +83,15 @@ pub struct DiffStats {
     pub scaled: bool,
 }
 
+/// 비교 결과와, 다른 픽셀만 표시한 그림.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Comparison {
+    pub stats: DiffStats,
+    /// `preview` 주소로 그림을 읽을 때 쓴다.
+    pub diff_id: String,
+}
+
 /// 저장된 프리셋 리비전. `spec`은 바뀌지 않는다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -212,6 +221,7 @@ pub struct ExportRequest {
 pub struct ExportPlanItem {
     pub revision_id: String,
     pub asset_id: String,
+    pub asset_name: String,
     pub path: String,
     pub rights: Rights,
 }
@@ -249,6 +259,8 @@ pub struct AssetRow {
     pub rights: RightsState,
     pub created_at: i64,
     pub revision_count: u32,
+    /// 첫 리비전. 변환은 항상 원본에서 시작한다.
+    pub original_id: String,
     /// 최신 리비전.
     pub revision_id: String,
     pub state: RevisionState,

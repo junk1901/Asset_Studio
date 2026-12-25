@@ -123,8 +123,8 @@ pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Re
         })
 }
 
-/// 두 리비전의 픽셀 차이.
-pub fn compare(lib: &Library, a: &str, b: &str) -> Result<DiffStats> {
+/// 두 리비전의 픽셀 차이와, 다른 픽셀만 표시한 그림.
+pub fn compare(lib: &Library, a: &str, b: &str) -> Result<(DiffStats, RgbaImage)> {
     Ok(pixel::diff(&load_image(lib, a)?, &load_image(lib, b)?))
 }
 
@@ -283,7 +283,9 @@ mod tests {
             &Env::picture(9),
             Env::source(SourceOrigin::Unknown),
         );
-        let d = compare(&env.lib, &a, &b).unwrap();
+        let (d, mask) = compare(&env.lib, &a, &b).unwrap();
+        let marked = mask.pixels().filter(|p| p.0[3] > 0).count();
+        assert_eq!(marked as u64, d.changed);
         assert_eq!(
             (d.changed, d.total, d.max_channel_diff),
             (60 * 140, 16_000, 8)
