@@ -12,11 +12,15 @@ import {
   ITEM_STATE,
   isActive,
   isPalette,
+  mostUseful,
   notice,
   OUTCOME,
 } from "./logic";
 import { EMPTY_SOURCE, SourceFields } from "./source";
 import { CheckBox, Choice, ErrorBox } from "./ui";
+
+/** 한 번에 그리는 줄. 폴더에는 파일이 수천 개 있을 수 있다. */
+const ROWS = 200;
 
 /** 한 번에 고른 파일. 가져오기를 시작하면 작업 하나가 된다. */
 export type Batch = { token: string; names: string[]; jobId: string | null };
@@ -165,10 +169,15 @@ export function ImportScreen(
 
 function BatchRows({ batch, go }: { batch: Batch; go: Screen["go"] }) {
   const items = useItems(batch.jobId);
-  return batch.names.map((name, i) => {
+  const lines = mostUseful(batch.names.length, ROWS, (i) => {
+    const item = items.data?.[i];
+    return Boolean(item?.error || (item && report(item)?.warnings.length));
+  });
+  const hidden = batch.names.length - lines.length;
+  const rows = lines.map((i) => {
+    const name = batch.names[i];
     const item = items.data?.[i];
     return (
-      // biome-ignore lint/suspicious/noArrayIndexKey: 순서가 바뀌지 않고 이름은 겹칠 수 있다
       <tr key={i}>
         <td>{name}</td>
         <td className="whitespace-nowrap">{item && <Result item={item} />}</td>
@@ -176,6 +185,19 @@ function BatchRows({ batch, go }: { batch: Batch; go: Screen["go"] }) {
       </tr>
     );
   });
+  return (
+    <>
+      {rows}
+      {hidden > 0 && (
+        <tr>
+          <td colSpan={3} className="text-soft">
+            그 밖에 {hidden.toLocaleString()}개. 실패했거나 알릴 것이 있는
+            줄부터 보여 줍니다.
+          </td>
+        </tr>
+      )}
+    </>
+  );
 }
 
 const report = (item: JobItem): ImportReport | null =>

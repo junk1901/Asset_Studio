@@ -10,4 +10,8 @@ export type AssetFilter = { project_id: string | null, category: Category | null
 /**
  * 최신 리비전의 상태.
  */
-state: RevisionState | null, };
+state: RevisionState | null, 
+/**
+ * 이름이나 태그에 들어 있는 글자. 빈칸으로 나눈 낱말이 모두 있어야 한다.
+ */
+text: string | null, };

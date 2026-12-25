@@ -32,6 +32,7 @@ import {
 import { ALPHA, PresetDialog, SCALE } from "./preset";
 import { SheetPanel, VectorPanel } from "./sheet";
 import { SourceDialog } from "./source";
+import { TagDialog } from "./tags";
 import {
   CheckBox,
   Choice,
@@ -137,6 +138,7 @@ function Detail(
   const [preview, setPreview] = useState<PreviewInfo | null>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [editing, setEditing] = useState(false);
+  const [tagging, setTagging] = useState(false);
   const right = revisions.find((r) => r.id === rightId) ?? revisions[0];
   const left = revisions.find((r) => r.id === leftId && r.id !== right?.id);
   const presets = usePresets().data;
@@ -317,6 +319,17 @@ function Detail(
             onSaved={pick}
           />
         )}
+        <section className="panel space-y-2">
+          <h2>태그</h2>
+          <p>{detail.row.tags.join(", ") || "붙인 태그가 없습니다."}</p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setTagging(true)}
+          >
+            태그 바꾸기
+          </button>
+        </section>
         <section className="panel space-y-1">
           <h2>원본 파일</h2>
           <p>
@@ -350,6 +363,13 @@ function Detail(
           )}
         </section>
       </div>
+      {tagging && (
+        <TagDialog
+          rows={[detail.row]}
+          onClose={() => setTagging(false)}
+          onSaved={() => setTagging(false)}
+        />
+      )}
       {editing && (
         <SourceDialog
           assetIds={[detail.row.id]}

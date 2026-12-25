@@ -84,6 +84,9 @@ export const ipc = {
   assetGet: (id: string) => call<AssetDetail>("asset_get", { id }),
   assetRename: (id: string, name: string) =>
     call<null>("asset_rename", { id, name }),
+  tagList: () => call<string[]>("tag_list"),
+  tagChange: (assetIds: string[], add: string[], remove: string[]) =>
+    call<null>("tag_change", { assetIds, add, remove }),
 
   sourceSet: (assetId: string, source: SourceInfo) =>
     call<null>("source_set", { assetId, source }),

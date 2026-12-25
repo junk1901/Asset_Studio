@@ -11,4 +11,8 @@ base_id: string,
 /**
  * 최신 리비전.
  */
-revision_id: string, state: RevisionState, format: string, width: number | null, height: number | null, };
+revision_id: string, state: RevisionState, format: string, width: number | null, height: number | null, 
+/**
+ * 가나다순.
+ */
+tags: Array<string>, };

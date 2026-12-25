@@ -386,3 +386,27 @@ export const notice = (e: AppError) =>
   ].includes(e.code)
     ? `${e.message}: ${e.detail}`
     : e.message;
+
+/** 쉼표로 나눠 적은 태그. 한글은 완성된 글자로 맞춘다. */
+export const parseTags = (text: string): string[] => [
+  ...new Set(
+    text
+      .normalize("NFC")
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean),
+  ),
+];
+
+/** 줄이 너무 많으면 볼 필요가 있는 것부터 `limit`개만 고른다. 고른 줄의 순서는 그대로다. */
+export function mostUseful(
+  count: number,
+  limit: number,
+  needsLook: (index: number) => boolean,
+): number[] {
+  const all = Array.from({ length: count }, (_, i) => i);
+  if (count <= limit) return all;
+  const first = all.filter(needsLook).slice(0, limit);
+  const rest = all.filter((i) => !needsLook(i)).slice(0, limit - first.length);
+  return [...first, ...rest].sort((a, b) => a - b);
+}

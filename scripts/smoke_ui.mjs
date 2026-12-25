@@ -24,6 +24,8 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("보이는 줄만 그린다", (await run(`await tile("대량"); return all('[role="option"]').length`)) < 200);
   await run(`await fill("분류", "타일"); await heading("에셋 2,500개")`);
   check("TC-M03-01 필터 결과 수가 맞다", true);
+  await run(`await fill("이름이나 태그 찾기", "대량 0123"); await heading("에셋 2개"); await see("대량 01232"); await fill("이름이나 태그 찾기", ""); await heading("에셋 2,500개")`);
+  check("1만 건에서 글자로 찾는다", true);
   await run(`(await tile("대량")).parentElement.parentElement.focus()`);
   await key("End", 35);
   const end = await run(`return (await wait("마지막 에셋", () => {
@@ -199,6 +201,13 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await sleep(800);
   await shot("svg");
   check("SVG를 고른 크기로 그린다", true);
+
+  // 태그와 검색 (REQ-M03-02)
+  await run(`await press("목록"); (await tile("slime")).click(); (await tile("ball")).click(); await see("2개 선택"); await press("태그"); await fill("붙일 태그", "한복, 밤 풍경"); await press("저장"); await see("에셋 2개의 태그를 바꿨습니다")`);
+  await run(`await fill("이름이나 태그 찾기", "한복"); await heading("에셋 2개")`);
+  await shot("search");
+  await run(`await openTile("slime"); await heading("slime"); await see("밤 풍경, 한복"); await press("목록"); await press("조건 지우기")`);
+  check("태그를 붙이고 두 글자로 찾는다", true);
 
   // 폴더와 ZIP (REQ-M02-06, 07)
   pick(join(process.cwd(), "tests/fixtures/bundle"));

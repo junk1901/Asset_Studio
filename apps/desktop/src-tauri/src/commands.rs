@@ -4,7 +4,7 @@
 
 use studio_core::*;
 use studio_processing::encode_png;
-use studio_storage::{asset, license as licenses, preset, project, revision};
+use studio_storage::{asset, license as licenses, preset, project, revision, tag};
 use studio_workflow::{export, jobs::JobSpec, license, pipeline, review, sheet};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 
@@ -159,6 +159,22 @@ pub fn asset_get(s: S, id: String) -> Result<AssetDetail> {
 #[tauri::command(async)]
 pub fn asset_rename(s: S, id: String, name: String) -> Result<()> {
     s.library()?.write(|tx| asset::rename(tx, &id, &name))
+}
+
+#[tauri::command(async)]
+pub fn tag_list(s: S) -> Result<Vec<String>> {
+    s.library()?.read(tag::list)
+}
+
+#[tauri::command(async)]
+pub fn tag_change(
+    s: S,
+    asset_ids: Vec<String>,
+    add: Vec<String>,
+    remove: Vec<String>,
+) -> Result<()> {
+    s.library()?
+        .write(|tx| tag::change(tx, &asset_ids, &add, &remove))
 }
 
 // ---- 출처와 라이선스

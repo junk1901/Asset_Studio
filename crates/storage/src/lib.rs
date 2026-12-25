@@ -10,6 +10,7 @@ mod migrate;
 pub mod preset;
 pub mod project;
 pub mod revision;
+pub mod tag;
 
 pub use blob::{Open, Source, Staged, Stored};
 pub use library::Library;

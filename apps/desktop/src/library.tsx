@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   type Dispatch,
@@ -27,6 +27,7 @@ import {
 import { PresetDialog } from "./preset";
 import { PackDialog } from "./sheet";
 import { SourceDialog } from "./source";
+import { TagDialog } from "./tags";
 import { Choice, ErrorBox, Status, Thumb, useSize } from "./ui";
 
 const TILE = 150;
@@ -50,14 +51,18 @@ export function LibraryScreen(
     queryFn: ({ pageParam }) => ipc.assetList(filter, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next,
+    // 글자를 칠 때마다 목록이 비었다 차지 않게 한다.
+    placeholderData: keepPreviousData,
   });
   const rows = assets.data?.pages.flatMap((p) => p.rows) ?? [];
   const total = assets.data?.pages[0]?.total ?? 0;
-  const [dialog, setDialog] = useState<"source" | "preset" | "sheet" | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<
+    "source" | "preset" | "sheet" | "tags" | null
+  >(null);
   const { busy, error, run } = useAction();
-  const filtered = Boolean(filter.category || filter.rights || filter.state);
+  const filtered = Boolean(
+    filter.category || filter.rights || filter.state || filter.text?.trim(),
+  );
   const change = (f: Partial<AssetFilter>) => {
     Object.assign(props.place, { scroll: 0, focus: 0 });
     setFilter({ ...filter, ...f });
@@ -88,6 +93,14 @@ export function LibraryScreen(
     <div className="flex h-full flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-2">에셋 {total.toLocaleString()}개</h1>
+        <input
+          type="search"
+          className="field w-56"
+          aria-label="이름이나 태그 찾기"
+          placeholder="이름이나 태그 찾기"
+          value={filter.text ?? ""}
+          onChange={(e) => change({ text: e.target.value || null })}
+        />
         <Choice
           inline
           label="분류"
@@ -184,6 +197,13 @@ export function LibraryScreen(
           <button
             type="button"
             className="btn"
+            onClick={() => setDialog("tags")}
+          >
+            태그
+          </button>
+          <button
+            type="button"
+            className="btn"
             disabled={approved.length === 0}
             onClick={() =>
               go({
@@ -209,6 +229,17 @@ export function LibraryScreen(
             setDialog(null);
             clear();
             notify(text);
+          }}
+        />
+      )}
+      {dialog === "tags" && (
+        <TagDialog
+          rows={picked}
+          onClose={() => setDialog(null)}
+          onSaved={() => {
+            setDialog(null);
+            clear();
+            notify(`에셋 ${picked.length}개의 태그를 바꿨습니다`);
           }}
         />
       )}
