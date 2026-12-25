@@ -1,6 +1,7 @@
 use std::{
     io::Cursor,
     panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
 };
 
 use image::{
@@ -37,6 +38,26 @@ pub struct Decoded {
     pub has_icc: bool,
     /// 읽기는 했지만 사용자가 알아야 하는 점.
     pub issues: Vec<AppError>,
+}
+
+/// 이미지 하나를 처리할 때 동시에 갖는 사본 수. 16비트 원본은 픽셀당 8바이트라 둘로 센다.
+const COPIES: u64 = 4;
+
+/// `width`×`height` 이미지를 처리하는 데 드는 메모리의 어림값(바이트).
+pub fn image_memory((width, height): (u32, u32)) -> u64 {
+    u64::from(width) * u64::from(height) * 4 * COPIES
+}
+
+/// 파일의 머리말만 읽어 이미지 크기를 알아낸다. 이미지가 아니거나 너무 커서 거부할 파일이면 `None`이다.
+pub fn dimensions(path: &Path, limits: &Limits) -> Option<(u32, u32)> {
+    let size = guard(ErrorCode::DecoderPanic, || {
+        ImageReader::open(path)?
+            .with_guessed_format()?
+            .into_dimensions()
+            .map_err(image_error)
+    });
+    size.ok()
+        .filter(|(w, h)| u64::from(*w) * u64::from(*h) <= limits.max_pixels)
 }
 
 /// PNG·JPEG·WebP·BMP를 작업용 이미지로 바꾼다. 색 프로필과 회전 정보를 적용한다.

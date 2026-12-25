@@ -1,6 +1,6 @@
 //! 타입이 있는 노드 그래프. 실행하기 전에 검사하고, 같은 일은 저장된 결과를 다시 쓴다.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -8,10 +8,13 @@ use studio_core::{
     AppError, Cancel, ErrorCode, JobOutput, JobState, NodeState, PortType, PortValue, Result,
     recipe::Op,
 };
-use studio_processing::{Limits, decode, encode_png, guard, run_op};
+use studio_processing::{Limits, decode, encode_png, run_op};
 use studio_storage::{Library, Source, job};
 
-use crate::pipeline;
+use crate::{
+    pipeline,
+    scheduler::{Amounts, Context, Ended},
+};
 
 /// 작업에 그대로 저장하는 그래프. 노드의 형식은 레시피와 같다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,9 +73,13 @@ pub struct Output {
 }
 
 /// 실행할 수 있는 노드 종류.
-pub trait Nodes {
+pub trait Nodes: Sync {
     /// 모르는 종류, 버전, 파라미터는 오류로 돌려준다.
     fn describe(&self, node: &NodeSpec) -> Result<Traits>;
+    /// 실행하는 데 필요한 자원. 남을 때까지 기다렸다가 시작한다.
+    fn need(&self, _node: &NodeSpec, _inputs: &BTreeMap<String, PortValue>) -> Amounts {
+        Amounts::memory(0)
+    }
     fn run(
         &self,
         node: &NodeSpec,
@@ -100,152 +107,229 @@ pub struct Waiting {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
-    /// `awaiting_review`면 `waiting`에 답한 뒤 `job::requeue`하고 다시 실행한다.
+    /// `awaiting_review`면 `waiting`에 답한 뒤 `job::requeue`하고 다시 실행한다. 취소와 앱 종료는
+    /// 모두 `cancelled`다.
     pub state: JobState,
     pub waiting: Vec<Waiting>,
 }
 
 type Values = BTreeMap<String, PortValue>;
 
-/// 그래프를 검사하고 대기 작업으로 저장한다.
-pub fn submit(lib: &Library, project_id: &str, graph: &Graph, nodes: &dyn Nodes) -> Result<String> {
-    plan(graph, nodes)?;
-    let json = serde_json::to_string(graph)?;
-    let rows = graph
-        .nodes
-        .iter()
-        .map(|n| (n.key.as_str(), n.kind.as_str(), n.version));
-    lib.write(|tx| job::create_graph(tx, project_id, &json, rows))
+impl Graph {
+    /// 작업 기록에 남길 노드의 이름, 종류, 버전.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (&str, &str, u32)> {
+        self.nodes
+            .iter()
+            .map(|n| (n.key.as_str(), n.kind.as_str(), n.version))
+    }
 }
 
-/// 대기 중인 그래프 작업을 실행한다. 이미 성공한 노드는 저장된 결과를 쓴다.
-// ponytail: 노드를 하나씩 실행한다. 동시 실행과 앱 작업 목록 연결은 T2-02에서 더한다.
+/// 실행할 수 있는 그래프인지 본다.
+pub fn check(graph: &Graph, nodes: &dyn Nodes) -> Result<()> {
+    plan(graph, nodes).map(drop)
+}
+
+/// 실행 중인 그래프 작업을 끝까지 진행한다. 이미 성공한 노드는 저장된 결과를 쓴다. 노드 하나가
+/// 끝날 때마다 `tick`을 부른다. 작업 상태는 부른 쪽이 `Outcome::state`로 기록한다.
 pub fn run(
-    lib: &Library,
+    context: Context<'_>,
     job_id: &str,
+    graph: &Graph,
     nodes: &dyn Nodes,
     choices: &BTreeMap<String, Choice>,
-    cancel: &Cancel,
+    tick: &mut dyn FnMut(),
 ) -> Result<Outcome> {
-    let graph: Graph = serde_json::from_str(&lib.read(|c| job::graph(c, job_id))?)?;
-    let planned = plan(&graph, nodes)?;
-    if !lib.write(|tx| job::claim(tx, job_id))? {
-        return Err(AppError::new(ErrorCode::InvalidState).with_detail("기다리는 작업이 아닙니다"));
-    }
-    let run = Run {
-        lib,
-        job_id,
-        nodes,
+    let planned = plan(graph, nodes)?;
+    let rows = context.lib.read(|c| job::nodes(c, job_id))?;
+    let mut board = Board {
+        run: Run {
+            context,
+            job_id,
+            nodes,
+        },
+        graph,
         choices,
-        cancel,
+        tick,
+        left: vec![],
+        active: BTreeSet::new(),
+        made: BTreeMap::new(),
+        dead: BTreeSet::new(),
+        waiting: vec![],
+        stopped: false,
     };
-    run.all(&graph, &planned).inspect_err(|_| {
-        // 라이브러리에 쓸 수 없을 때라 기록도 실패할 수 있다.
-        let _ = lib.write(|tx| job::finish(tx, job_id, JobState::Failed));
+    for node in &planned {
+        let key = node.spec.key.as_str();
+        let row = rows.iter().find(|r| r.key == key).ok_or_else(|| {
+            AppError::new(ErrorCode::Internal).with_detail(format!("노드 기록이 없습니다: {key}"))
+        })?;
+        if row.state == NodeState::Succeeded {
+            board.made.insert(key, values(row.output.as_ref())?);
+        } else {
+            board.left.push((node, &row.id));
+        }
+    }
+
+    let run = board.run;
+    let mut queue = VecDeque::new();
+    board.advance(&mut queue)?;
+    context.scheduler.run(
+        queue,
+        |task: &Task<'_>| nodes.need(task.node.spec, &task.inputs),
+        |task| {
+            // 돈이 드는 노드는 저절로 다시 실행하지 않는다.
+            let retry = !task.node.traits.nondeterministic;
+            let ended = context.attempt(task.row_id, retry, |attempt| {
+                run.one(task.node, &task.inputs, attempt)
+            })?;
+            Ok((task, ended))
+        },
+        |(task, ended), queue| board.finished(&task, ended, queue),
+    )?;
+
+    let state = if board.stopped {
+        JobState::Cancelled
+    } else if !board.waiting.is_empty() {
+        JobState::AwaitingReview
+    } else if !board.dead.is_empty() {
+        JobState::Failed
+    } else {
+        JobState::Succeeded
+    };
+    Ok(Outcome {
+        state,
+        waiting: board.waiting,
     })
 }
 
-struct Run<'a> {
-    lib: &'a Library,
-    job_id: &'a str,
-    nodes: &'a dyn Nodes,
-    choices: &'a BTreeMap<String, Choice>,
-    cancel: &'a Cancel,
+/// 바로 실행할 수 있는 노드.
+struct Task<'a> {
+    node: &'a Planned<'a>,
+    row_id: &'a str,
+    inputs: Values,
+    cache_key: String,
 }
 
-impl Run<'_> {
-    fn all(&self, graph: &Graph, planned: &[Planned<'_>]) -> Result<Outcome> {
-        let lib = self.lib;
-        let rows = lib.read(|c| job::nodes(c, self.job_id))?;
-        let mut made: BTreeMap<&str, Values> = BTreeMap::new();
-        // 실패했거나 건너뛴 노드.
-        let mut dead: BTreeSet<&str> = BTreeSet::new();
-        let mut waiting = vec![];
-        let mut cancelled = false;
+/// 그래프가 어디까지 진행됐는지. 한 스레드만 고친다.
+struct Board<'a> {
+    run: Run<'a>,
+    graph: &'a Graph,
+    choices: &'a BTreeMap<String, Choice>,
+    tick: &'a mut dyn FnMut(),
+    /// 아직 시작하지 않은 노드와 그 기록 ID. 앞 노드가 항상 앞에 있다.
+    left: Vec<(&'a Planned<'a>, &'a str)>,
+    /// 대기열에 넣었거나 실행 중인 일의 캐시 키.
+    active: BTreeSet<String>,
+    made: BTreeMap<&'a str, Values>,
+    /// 실패했거나 건너뛴 노드.
+    dead: BTreeSet<&'a str>,
+    waiting: Vec<Waiting>,
+    stopped: bool,
+}
 
-        for node in planned {
-            if self.cancel.is_cancelled() {
-                cancelled = true;
-                break;
+impl<'a> Board<'a> {
+    fn finished(
+        &mut self,
+        task: &Task<'a>,
+        ended: Ended<Values>,
+        queue: &mut VecDeque<Task<'a>>,
+    ) -> Result<()> {
+        let key = task.node.spec.key.as_str();
+        self.active.remove(&task.cache_key);
+        match ended {
+            Ended::Done(outputs) => {
+                self.made.insert(key, outputs);
             }
+            Ended::Failed => {
+                self.dead.insert(key);
+            }
+            Ended::Stopped => self.stopped = true,
+        }
+        if self.stopped {
+            queue.clear();
+            return Ok(());
+        }
+        (self.tick)();
+        if self.halted() {
+            self.left
+                .extend(queue.drain(..).map(|t| (t.node, t.row_id)));
+        }
+        self.advance(queue)
+    }
+
+    /// 첫 실패에서 모두 멈추기로 했고, 실패한 노드가 있다.
+    fn halted(&self) -> bool {
+        self.graph.stop_on_first_failure && !self.dead.is_empty()
+    }
+
+    /// 시작하지 않은 노드를 차례로 보며 건너뛰거나, 저장된 결과로 끝내거나, 대기열에 넣는다.
+    fn advance(&mut self, queue: &mut VecDeque<Task<'a>>) -> Result<()> {
+        let lib = self.run.context.lib;
+        for (node, row_id) in std::mem::take(&mut self.left) {
             let key = node.spec.key.as_str();
-            let row = rows.iter().find(|r| r.key == key).ok_or_else(|| {
-                AppError::new(ErrorCode::Internal)
-                    .with_detail(format!("노드 기록이 없습니다: {key}"))
-            })?;
-            if row.state == NodeState::Succeeded {
-                made.insert(key, values(row.output.as_ref())?);
+            if self.halted() || upstream(node.spec).any(|k| self.dead.contains(k)) {
+                lib.write(|tx| job::skip(tx, row_id))?;
+                self.dead.insert(key);
+                (self.tick)();
                 continue;
             }
-            let stopped = graph.stop_on_first_failure && !dead.is_empty();
-            if stopped || upstream(node.spec).any(|k| dead.contains(k)) {
-                lib.write(|tx| job::skip(tx, &row.id))?;
-                dead.insert(key);
+            // 앞 노드가 실행 중이거나 사용자의 선택을 기다린다.
+            let Some(inputs) = inputs(self.graph, node.spec, &self.made) else {
+                self.left.push((node, row_id));
                 continue;
-            }
-            let Some(inputs) = inputs(graph, node.spec, &made) else {
-                continue; // 앞 노드가 사용자의 선택을 기다린다.
             };
             let cache_key = cache_key(node.spec, &node.traits, &inputs);
-            let previous = self.previous(&cache_key)?;
+            // 같은 일이 실행 중이면 끝난 뒤 그 결과를 쓴다.
+            if !node.traits.nondeterministic && self.active.contains(&cache_key) {
+                self.left.push((node, row_id));
+                continue;
+            }
+            let previous = self.run.previous(&cache_key)?;
             let reuse = match (node.traits.nondeterministic, self.choices.get(key)) {
                 (false, _) => previous,
                 (true, Some(Choice::Generate)) => None,
                 (true, Some(Choice::Reuse)) if previous.is_some() => previous,
                 (true, _) => {
-                    waiting.push(Waiting {
+                    self.waiting.push(Waiting {
                         key: key.to_owned(),
                         previous,
                     });
                     continue;
                 }
             };
+            lib.write(|tx| {
+                job::set_cache_key(tx, row_id, &cache_key)?;
+                reuse
+                    .iter()
+                    .try_for_each(|from| job::reuse(tx, row_id, from))
+            })?;
             if let Some(from) = reuse {
-                lib.write(|tx| {
-                    job::set_cache_key(tx, &row.id, &cache_key)?;
-                    job::reuse(tx, &row.id, &from)
-                })?;
-                made.insert(key, values(Some(&from.output))?);
+                self.made.insert(key, values(Some(&from.output))?);
+                (self.tick)();
                 continue;
             }
-            let attempt = lib.write(|tx| {
-                job::set_cache_key(tx, &row.id, &cache_key)?;
-                job::begin(tx, &row.id)
-            })?;
-            match guard(ErrorCode::Internal, || self.one(node, &inputs, &attempt)) {
-                Ok(outputs) => {
-                    made.insert(key, outputs);
-                }
-                Err(e) => {
-                    lib.write(|tx| job::fail(tx, &attempt, &e))?;
-                    if e.code == ErrorCode::Cancelled {
-                        cancelled = true;
-                        break;
-                    }
-                    dead.insert(key);
-                }
-            }
+            self.active.insert(cache_key.clone());
+            queue.push_back(Task {
+                node,
+                row_id,
+                inputs,
+                cache_key,
+            });
         }
-
-        let state = if cancelled {
-            JobState::Cancelled
-        } else if !waiting.is_empty() {
-            JobState::AwaitingReview
-        } else if !dead.is_empty() {
-            JobState::Failed
-        } else {
-            JobState::Succeeded
-        };
-        lib.write(|tx| match state {
-            JobState::AwaitingReview => job::wait(tx, self.job_id),
-            _ => job::finish(tx, self.job_id, state),
-        })?;
-        Ok(Outcome { state, waiting })
+        Ok(())
     }
+}
 
+#[derive(Clone, Copy)]
+struct Run<'a> {
+    context: Context<'a>,
+    job_id: &'a str,
+    nodes: &'a dyn Nodes,
+}
+
+impl Run<'_> {
     /// 노드를 실행한다. 결과 파일과 성공 기록은 한 트랜잭션으로 남긴다.
     fn one(&self, node: &Planned<'_>, inputs: &Values, attempt: &job::Attempt) -> Result<Values> {
-        let made = self.nodes.run(node.spec, inputs, self.cancel)?;
+        let made = self.nodes.run(node.spec, inputs, self.context.cancel)?;
         let declared: BTreeMap<_, _> = node.traits.outputs.iter().copied().collect();
         let ports: BTreeSet<_> = made.iter().map(|o| o.port).collect();
         if made.len() != declared.len() || !ports.iter().eq(declared.keys()) {
@@ -257,11 +341,12 @@ impl Run<'_> {
         let cancel = if node.traits.nondeterministic {
             &keep
         } else {
-            self.cancel
+            self.context.cancel
         };
         let sources: Vec<_> = made.iter().map(|o| Source::Bytes(&o.bytes)).collect();
         let formats: Vec<_> = made.iter().map(|o| o.format).collect();
-        self.lib
+        self.context
+            .lib
             .stage(Some(self.job_id), &sources, cancel)?
             .commit(&formats, |tx, files| {
                 let outputs: Values = made
@@ -284,12 +369,12 @@ impl Run<'_> {
     /// 같은 일의 이전 결과. 파일이 없거나 손상되었으면 없는 것으로 본다.
     // ponytail: 확인하려고 파일을 끝까지 읽는다. 큰 영상을 다루면 크기만 보고 쓸 때 확인한다.
     fn previous(&self, cache_key: &str) -> Result<Option<job::Cached>> {
-        let Some(found) = self.lib.read(|c| job::cached(c, cache_key))? else {
+        let Some(found) = self.context.lib.read(|c| job::cached(c, cache_key))? else {
             return Ok(None);
         };
         let intact = values(Some(&found.output))?
             .values()
-            .all(|v| self.lib.read_blob(&v.hash).is_ok());
+            .all(|v| self.context.lib.read_blob(&v.hash).is_ok());
         Ok(intact.then_some(found))
     }
 }
@@ -468,6 +553,11 @@ impl Nodes for PixelNodes<'_> {
         })
     }
 
+    fn need(&self, node: &NodeSpec, inputs: &Values) -> Amounts {
+        let hash = inputs.get("image").map_or("", |v| v.hash.as_str());
+        pipeline::need(self.0, hash, &op(node).ok())
+    }
+
     fn run(&self, node: &NodeSpec, inputs: &Values, _: &Cancel) -> Result<Vec<Output>> {
         let op = op(node)?;
         let mut palettes = HashMap::new();
@@ -499,10 +589,14 @@ fn op(node: &NodeSpec) -> Result<Op> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Env;
+    use crate::{scheduler::Scheduler, testing::Env};
     use NodeState::{Cancelled, Failed, Pending, Skipped, Succeeded};
     use serde_json::json;
-    use std::{collections::HashSet, sync::Mutex};
+    use std::{
+        collections::HashSet,
+        sync::{Condvar, Mutex, atomic::AtomicBool},
+        time::Duration,
+    };
     use studio_core::{Recipe, SourceOrigin, StylePreset};
     use studio_storage::revision;
 
@@ -517,6 +611,8 @@ mod tests {
         preset: Option<String>,
         tool: Option<(String, String)>,
         model: Option<String>,
+        met: Mutex<u32>,
+        arrived: Condvar,
     }
 
     #[derive(Clone, Copy)]
@@ -528,6 +624,8 @@ mod tests {
         NoOutput,
         /// 결과를 받은 순간에 사용자가 취소한다.
         LateCancel,
+        /// 다른 `Meets` 노드가 함께 실행되기를 기다린다.
+        Meets,
     }
 
     impl Mock {
@@ -588,6 +686,17 @@ mod tests {
                     cancel.check()?;
                 }
                 Some(Trouble::LateCancel) => cancel.cancel(),
+                Some(Trouble::Meets) => {
+                    let mut met = self.met.lock().unwrap();
+                    *met += 1;
+                    self.arrived.notify_all();
+                    let wait = Duration::from_secs(10);
+                    let (_met, late) = self
+                        .arrived
+                        .wait_timeout_while(met, wait, |met| *met < 2)
+                        .unwrap();
+                    assert!(!late.timed_out(), "함께 실행되지 않았다");
+                }
                 None => {}
             }
             let mut text = format!("{} {} {:?}", node.kind, node.params, inputs);
@@ -725,13 +834,46 @@ mod tests {
         n
     }
 
-    fn start(env: &Env, g: &Graph, nodes: &Mock) -> String {
-        submit(&env.lib, &env.project, g, nodes).unwrap()
+    fn start(env: &Env, g: &Graph, nodes: &dyn Nodes) -> String {
+        check(g, nodes).unwrap();
+        let json = serde_json::to_string(g).unwrap();
+        env.lib
+            .write(|tx| job::create_graph(tx, &env.project, &json, g.rows()))
+            .unwrap()
     }
 
-    fn go(env: &Env, id: &str, nodes: &Mock, choices: &[(&str, Choice)]) -> Outcome {
+    /// 순서를 확인할 수 있도록 한 번에 하나씩 실행한다.
+    fn go(env: &Env, id: &str, nodes: &dyn Nodes, choices: &[(&str, Choice)]) -> Outcome {
+        go_with(env, id, nodes, choices, 1)
+    }
+
+    fn go_with(
+        env: &Env,
+        id: &str,
+        nodes: &dyn Nodes,
+        choices: &[(&str, Choice)],
+        threads: u32,
+    ) -> Outcome {
         let choices = choices.iter().map(|(k, c)| ((*k).into(), *c)).collect();
-        run(&env.lib, id, nodes, &choices, &Cancel::default()).unwrap()
+        assert!(env.lib.write(|tx| job::claim(tx, id)).unwrap());
+        let json = env.lib.read(|c| job::graph(c, id)).unwrap();
+        let g = serde_json::from_str(&json).unwrap();
+        let limits = Amounts {
+            threads,
+            ..Amounts::limits()
+        };
+        let scheduler = Scheduler::new(limits);
+        let context = Context {
+            lib: &env.lib,
+            scheduler: &scheduler,
+            cancel: &Cancel::default(),
+            closing: &AtomicBool::new(false),
+        };
+        let mut ticks = 0;
+        let done = run(context, id, &g, nodes, &choices, &mut || ticks += 1).unwrap();
+        env.lib.write(|tx| job::finish(tx, id, done.state)).unwrap();
+        assert!(ticks <= g.nodes.len());
+        done
     }
 
     fn again(env: &Env, id: &str, nodes: &Mock, choices: &[(&str, Choice)]) -> Outcome {
@@ -769,16 +911,6 @@ mod tests {
             node("a", "src", &[]),
             node("b", "edit", &[("image", "a.out")]),
         ])
-    }
-
-    #[test]
-    fn tc_m17_01_nothing_is_saved_when_a_graph_is_refused() {
-        let env = Env::new();
-        let g = graph(vec![node("b", "edit", &[])]);
-        let nodes = Mock::default();
-        assert!(submit(&env.lib, &env.project, &g, &nodes).is_err());
-        assert_eq!(env.count("job"), 0);
-        assert!(nodes.calls().is_empty());
     }
 
     #[test]
@@ -1090,8 +1222,40 @@ mod tests {
         g.stop_on_first_failure = true;
         let id = start(&env, &g, &nodes);
         assert_eq!(go(&env, &id, &nodes, &[]).state, JobState::Failed);
+        assert_eq!(nodes.calls(), ["a", "m", "b"]);
+        let states: Vec<_> = states(&env, &id).into_iter().map(|(_, s)| s).collect();
+        assert_eq!(
+            states,
+            [
+                Succeeded, Failed, Skipped, Skipped, Skipped, Succeeded, Skipped
+            ]
+        );
+    }
+
+    #[test]
+    fn unrelated_branches_run_at_the_same_time() {
+        let env = Env::new();
+        // 둘이 함께 실행되어야만 서로를 만나 끝난다.
+        let nodes = Mock::trouble(&[("b", Trouble::Meets), ("d", Trouble::Meets)]);
+        let id = start(&env, &branches(), &nodes);
+        let done = go_with(&env, &id, &nodes, &[], 2);
+        assert_eq!(done.state, JobState::Succeeded);
+    }
+
+    #[test]
+    fn the_same_work_in_one_graph_runs_once() {
+        let env = Env::new();
+        let nodes = Mock::default();
+        let mut g = chain();
+        g.nodes.push(node("same", "edit", &[("image", "a.out")]));
+        let id = start(&env, &g, &nodes);
+        assert_eq!(
+            go_with(&env, &id, &nodes, &[], 2).state,
+            JobState::Succeeded
+        );
         assert_eq!(nodes.calls(), ["a", "b"]);
-        assert!(states(&env, &id)[2..].iter().all(|(_, s)| *s == Skipped));
+        let made = find(&env, &id, "b").id;
+        assert_eq!(find(&env, &id, "same").reused_from, Some(made));
     }
 
     #[test]
@@ -1136,9 +1300,8 @@ mod tests {
             })
             .unwrap();
         env.lib.write(|tx| job::recover(tx)).unwrap();
-        let cancel = Cancel::default();
-        let e = run(&env.lib, &id, &nodes, &BTreeMap::new(), &cancel).unwrap_err();
-        assert_eq!(e.code, ErrorCode::InvalidState, "저절로 이어 하지 않는다");
+        let claimed = env.lib.write(|tx| job::claim(tx, &id)).unwrap();
+        assert!(!claimed, "저절로 이어 하지 않는다");
         assert_eq!(again(&env, &id, &nodes, &[]).state, JobState::Succeeded);
         assert_eq!(find(&env, &id, "a").attempts, 2);
     }
@@ -1174,9 +1337,8 @@ mod tests {
         }))
         .unwrap();
         let nodes = PixelNodes(&env.lib);
-        let id = submit(&env.lib, &env.project, &g, &nodes).unwrap();
-        let none = BTreeMap::new();
-        let done = run(&env.lib, &id, &nodes, &none, &Cancel::default()).unwrap();
+        let id = start(&env, &g, &nodes);
+        let done = go(&env, &id, &nodes, &[]);
         assert_eq!(done.state, JobState::Succeeded);
 
         let recipe = Recipe {

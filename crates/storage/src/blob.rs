@@ -8,6 +8,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::PoisonError,
 };
 
 use rusqlite::{Transaction, params};
@@ -203,6 +204,11 @@ impl Staged<'_> {
     }
 
     fn move_to_blobs(&self, from: &Path, hash: &str) -> Result<()> {
+        let _one = self
+            .lib
+            .moving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let to = self.lib.blob_path(hash)?;
         if to.is_file() {
             if hash_file(&to, &Cancel::default())? == hash {
@@ -304,6 +310,31 @@ mod tests {
     fn put(lib: &Library, bytes: &[u8]) -> Result<String> {
         lib.stage(None, &[Source::Bytes(bytes)], &Cancel::default())?
             .commit(&["bin"], |_, f| Ok(f[0].hash.clone()))
+    }
+
+    #[test]
+    fn same_content_can_be_stored_at_the_same_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        for round in 0..40_u32 {
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        let staged = lib
+                            .stage(
+                                None,
+                                &[Source::Bytes(&round.to_le_bytes())],
+                                &Cancel::default(),
+                            )
+                            .unwrap();
+                        start.wait();
+                        staged.commit(&["bin"], |_, _| Ok(())).unwrap();
+                    });
+                }
+            });
+        }
+        assert_eq!(count(&lib, "blob"), 40);
     }
 
     #[test]

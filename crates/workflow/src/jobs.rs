@@ -1,7 +1,7 @@
 //! 작업 실행기. 상태는 DB에 남기므로 앱이 꺼져도 이어서 실행할 수 있다.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -17,10 +17,15 @@ use studio_core::{
     AppError, Cancel, ErrorCode, ExportRequest, ImportOptions, Job, JobEvent, JobItem, JobKind,
     JobState, NodeState, Recipe, Result,
 };
-use studio_processing::guard;
 use studio_storage::{Library, job, revision};
 
-use crate::{Item, export, import::import_file, pipeline};
+use crate::{
+    Item, export,
+    graph::{self, Graph, PixelNodes},
+    import::{self, import_file},
+    pipeline,
+    scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
+};
 
 /// 다시 실행하는 데 필요한 모든 입력. `job.graph_json`에 저장한다.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +45,10 @@ pub enum JobSpec {
         /// 사용자가 확인한 계획. 실행할 때 내용이 달라졌으면 거부한다.
         plan_hash: String,
         overwrite: bool,
+    },
+    Graph {
+        project_id: String,
+        graph: Graph,
     },
 }
 
@@ -80,7 +89,7 @@ impl JobSpec {
     fn kind(&self) -> JobKind {
         match self {
             Self::Import { .. } => JobKind::Import,
-            Self::Pipeline { .. } => JobKind::Pipeline,
+            Self::Pipeline { .. } | Self::Graph { .. } => JobKind::Pipeline,
             Self::Export { .. } => JobKind::Export,
         }
     }
@@ -88,7 +97,7 @@ impl JobSpec {
     fn project_id(&self) -> &str {
         match self {
             Self::Import { options, .. } => &options.project_id,
-            Self::Pipeline { project_id, .. } => project_id,
+            Self::Pipeline { project_id, .. } | Self::Graph { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         }
     }
@@ -104,6 +113,21 @@ impl JobSpec {
             Self::Import { paths, .. } => paths.iter().map(name).collect(),
             Self::Pipeline { inputs, .. } => inputs.iter().map(|i| i.label.clone()).collect(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
+            Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
+        }
+    }
+
+    /// 항목 하나를 실행하는 데 필요한 자원. 그래프는 노드마다 따로 정한다.
+    fn need(&self, lib: &Library, index: usize) -> Amounts {
+        match self {
+            Self::Import { paths, .. } => import::need(&paths[index]),
+            Self::Pipeline { inputs, recipe, .. } => lib
+                .read(|c| revision::get(c, &inputs[index].revision_id))
+                .map_or(Amounts::memory(0), |r| {
+                    pipeline::need(lib, &r.hash, recipe.nodes.iter().map(|n| &n.op))
+                }),
+            // 파일을 하나씩 쓰고, 작업에 항목이 하나뿐이라 혼자 실행한다.
+            Self::Export { .. } | Self::Graph { .. } => Amounts::memory(0),
         }
     }
 
@@ -121,6 +145,8 @@ impl JobSpec {
                 plan_hash,
                 overwrite,
             } => export::run(lib, request, plan_hash, *overwrite, item).map(drop),
+            Self::Graph { .. } => Err(AppError::new(ErrorCode::Internal)
+                .with_detail("그래프는 항목으로 나눠 실행하지 않습니다")),
         }
     }
 }
@@ -129,14 +155,14 @@ type Sink = Box<dyn Fn(JobEvent) + Send + Sync>;
 
 struct Shared {
     lib: Arc<Library>,
+    scheduler: Scheduler,
     cancels: Mutex<HashMap<String, Cancel>>,
     closing: AtomicBool,
     sink: Sink,
 }
 
-/// 작업을 차례로 하나씩 실행한다. 버리면 실행 중인 작업을 멈추고, 그 작업은 다음 시작 때
+/// 작업은 차례로 하나씩, 작업 안의 항목은 동시에 실행한다. 버리면 실행 중인 작업을 멈추고, 그 작업은 다음 시작 때
 /// `interrupted`로 나타난다.
-// ponytail: 작업 스레드는 하나다. 메모리 예산과 동시 실행은 T2-02에서 더한다.
 pub struct Jobs {
     shared: Arc<Shared>,
     queue: Option<mpsc::Sender<String>>,
@@ -148,14 +174,22 @@ impl Jobs {
         lib: Arc<Library>,
         sink: impl Fn(JobEvent) + Send + Sync + 'static,
     ) -> Result<Self> {
+        Self::start_with(lib, Amounts::limits(), sink)
+    }
+
+    pub fn start_with(
+        lib: Arc<Library>,
+        limits: Amounts,
+        sink: impl Fn(JobEvent) + Send + Sync + 'static,
+    ) -> Result<Self> {
         lib.write(|tx| job::recover(tx))?;
-        // 화면이 멈추지 않도록 물리 코어 하나를 남긴다. SMT라 논리 코어의 절반을 물리 코어로 본다.
-        let cores = std::thread::available_parallelism().map_or(2, usize::from) / 2;
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(cores.saturating_sub(1).max(1))
-            .build()?;
+        // 그림 하나를 나눠 계산하는 스레드도 같은 수로 줄인다. 이미 정해져 있으면 그대로 쓴다.
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(limits.threads as usize)
+            .build_global();
         let shared = Arc::new(Shared {
             lib,
+            scheduler: Scheduler::new(limits),
             cancels: Mutex::default(),
             closing: AtomicBool::new(false),
             sink: Box::new(sink),
@@ -168,7 +202,7 @@ impl Jobs {
                     if shared.closing.load(Ordering::Relaxed) {
                         return;
                     }
-                    if let Err(e) = pool.install(|| shared.run(&id)) {
+                    if let Err(e) = shared.run(&id) {
                         shared.abandon(&id, &e);
                     }
                     shared.cancels().remove(&id);
@@ -189,16 +223,18 @@ impl Jobs {
                 AppError::new(ErrorCode::InvalidInput).with_detail("처리할 항목이 없습니다")
             );
         }
-        let graph = serde_json::to_string(spec)?;
-        let id = self.shared.lib.write(|tx| {
-            job::create(
-                tx,
-                spec.kind(),
-                Some(spec.project_id()),
-                &graph,
-                labels.len(),
-            )
-        })?;
+        let json = serde_json::to_string(spec)?;
+        let project = spec.project_id();
+        let id = if let JobSpec::Graph { graph: g, .. } = spec {
+            graph::check(g, &PixelNodes(&self.shared.lib))?;
+            self.shared
+                .lib
+                .write(|tx| job::create_graph(tx, project, &json, g.rows()))?
+        } else {
+            self.shared
+                .lib
+                .write(|tx| job::create(tx, spec.kind(), Some(project), &json, labels.len()))?
+        };
         self.enqueue(&id)?;
         Ok(id)
     }
@@ -240,13 +276,15 @@ impl Jobs {
         let labels = serde_json::from_str::<JobSpec>(&graph)?.labels();
         Ok(nodes
             .into_iter()
-            .map(|n| JobItem {
-                key: n.index.to_string(),
-                label: labels.get(n.index).cloned().unwrap_or_default(),
+            .zip(labels)
+            .map(|(n, label)| JobItem {
+                key: n.key,
+                label,
                 state: n.state,
                 attempts: n.attempts,
                 error: n.error,
                 output: n.output,
+                reused: n.reused_from.is_some(),
             })
             .collect())
     }
@@ -299,51 +337,43 @@ impl Shared {
             .read(|c| Ok((job::graph(c, id)?, job::nodes(c, id)?)))?;
         let spec: JobSpec = serde_json::from_str(&graph)?;
         let total = nodes.len() as u32;
-        let left: Vec<_> = nodes
-            .into_iter()
-            .filter(|n| n.state == NodeState::Pending)
-            .collect();
-        let mut done = total - left.len() as u32;
-        let mut failed = false;
+        let mut done = nodes
+            .iter()
+            .filter(|n| n.state == NodeState::Succeeded)
+            .count() as u32;
         let mut throttle = Throttle::default();
         self.emit(id, JobState::Running, done, total);
-
-        for node in left {
-            if cancel.is_cancelled() {
-                break;
-            }
-            let attempt = self.lib.write(|tx| job::begin(tx, &node.id))?;
-            let item = Item {
-                job_id: Some(id.to_owned()),
-                attempt: Some(attempt.clone()),
-                cancel: cancel.clone(),
-            };
-            if let Err(e) = guard(ErrorCode::Internal, || {
-                spec.run(&self.lib, node.index, &item)
-            }) {
-                // 앱을 닫는 중이면 기록을 그대로 두고 다음 시작 때 복구한다.
-                if self.closing.load(Ordering::Relaxed) {
-                    return Ok(());
-                }
-                self.lib.write(|tx| job::fail(tx, &attempt, &e))?;
-                if e.code == ErrorCode::Cancelled {
-                    break;
-                }
-                failed = true;
-            }
+        let mut tick = || {
             done += 1;
             if throttle.allow(Instant::now()) {
                 self.emit(id, JobState::Running, done, total);
             }
-        }
-        if self.closing.load(Ordering::Relaxed) && done < total {
+        };
+        let context = Context {
+            lib: &self.lib,
+            scheduler: &self.scheduler,
+            cancel: &cancel,
+            closing: &self.closing,
+        };
+        let state = if let JobSpec::Graph { graph, .. } = &spec {
+            // ponytail: 지금은 AI 노드가 없어 고를 것이 없다. T2-13에서 사용자의 선택을 넘긴다.
+            let choices = BTreeMap::new();
+            graph::run(
+                context,
+                id,
+                graph,
+                &PixelNodes(&self.lib),
+                &choices,
+                &mut tick,
+            )?
+            .state
+        } else {
+            run_items(context, id, &spec, nodes, &mut tick)?
+        };
+        // 앱을 닫는 중이면 기록을 그대로 두고 다음 시작 때 복구한다.
+        if state == JobState::Cancelled && self.closing.load(Ordering::Relaxed) {
             return Ok(());
         }
-        let state = match (done < total, failed) {
-            (true, _) => JobState::Cancelled,
-            (false, true) => JobState::Failed,
-            (false, false) => JobState::Succeeded,
-        };
         self.lib.write(|tx| job::finish(tx, id, state))?;
         self.emit(id, state, done, total);
         Ok(())
@@ -355,6 +385,57 @@ impl Shared {
         let _ = self.lib.write(|tx| job::finish(tx, id, JobState::Failed));
         self.emit(id, JobState::Failed, 0, 0);
     }
+}
+
+/// 서로 상관없는 항목을 상한 안에서 동시에 실행한다.
+fn run_items(
+    context: Context<'_>,
+    job_id: &str,
+    spec: &JobSpec,
+    nodes: Vec<job::Node>,
+    tick: &mut dyn FnMut(),
+) -> Result<JobState> {
+    let left = nodes
+        .into_iter()
+        .filter(|n| n.state == NodeState::Pending)
+        .enumerate()
+        .collect();
+    let turns = Arc::<Turns>::default();
+    let (mut failed, mut stopped) = (false, false);
+    context.scheduler.run(
+        left,
+        |(_, node): &(usize, job::Node)| spec.need(context.lib, node.index),
+        |(at, node)| {
+            let turn = Arc::new(Turn::new(turns.clone(), at));
+            context.attempt(&node.id, true, |attempt| {
+                let item = Item {
+                    job_id: Some(job_id.to_owned()),
+                    attempt: Some(attempt.clone()),
+                    cancel: context.cancel.clone(),
+                    turn: Some(turn.clone()),
+                };
+                spec.run(context.lib, node.index, &item)
+            })
+        },
+        |ended, queue| {
+            match ended {
+                Ended::Stopped => {
+                    stopped = true;
+                    queue.clear();
+                    return Ok(());
+                }
+                Ended::Failed => failed = true,
+                Ended::Done(()) => {}
+            }
+            tick();
+            Ok(())
+        },
+    )?;
+    Ok(match (stopped, failed) {
+        (true, _) => JobState::Cancelled,
+        (false, true) => JobState::Failed,
+        (false, false) => JobState::Succeeded,
+    })
 }
 
 /// 진행 이벤트를 초당 10회 이하로 줄인다. 상태가 바뀌는 이벤트에는 쓰지 않는다.
@@ -377,7 +458,7 @@ impl Throttle {
 mod tests {
     use super::*;
     use std::{fs, path::Path};
-    use studio_core::{Category, JobOutput, SourceInfo, SourceOrigin};
+    use studio_core::{Category, ImportOutcome, JobOutput, SourceInfo, SourceOrigin};
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::project;
 
@@ -587,6 +668,173 @@ mod tests {
         assert_eq!(made.parent_id.as_ref(), Some(&ids[2]));
         let e = JobSpec::pipeline(&env.lib, &env.project, &["없음".into()], recipe).unwrap_err();
         assert_eq!(e.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn tc_m19_04_only_failed_items_run_again() {
+        let env = Env::new();
+        let lib = env.open();
+        let (jobs, rx) = start(&lib);
+        let mut paths = env.pictures(97);
+        let late: Vec<_> = (0..3)
+            .map(|i| env.dir.path().join(format!("나중에 {i}.png")))
+            .collect();
+        for (path, at) in late.iter().zip([5, 50, 99]) {
+            paths.insert(at, path.clone());
+        }
+        let id = jobs.submit(&env.spec(paths)).unwrap();
+        let e = wait(&rx);
+        assert_eq!((e.state, e.done, e.total), (JobState::Failed, 100, 100));
+        let job = jobs.get(&id).unwrap();
+        assert_eq!((job.succeeded, job.failed), (97, 3));
+        assert_eq!(count(&lib, "asset"), 97);
+
+        for (i, path) in late.iter().enumerate() {
+            let side = 200 + i as u32;
+            fs::write(path, encode_png(&RgbaImage::new(side, side)).unwrap()).unwrap();
+        }
+        jobs.retry(&id).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Succeeded);
+        let again: Vec<_> = jobs
+            .items(&id)
+            .unwrap()
+            .into_iter()
+            .filter(|i| i.attempts > 1)
+            .map(|i| (i.label, i.attempts))
+            .collect();
+        let want = [0, 1, 2].map(|i| (format!("나중에 {i}.png"), 2));
+        assert_eq!(again, want);
+        assert_eq!(count(&lib, "job_attempt"), 103);
+        assert_eq!((count(&lib, "asset"), count(&lib, "revision")), (100, 100));
+    }
+
+    #[test]
+    fn the_same_picture_twice_in_one_job_makes_one_asset() {
+        let env = Env::new();
+        let lib = env.open();
+        let (jobs, rx) = start(&lib);
+        let picture = env.pictures(1).remove(0);
+        let id = jobs.submit(&env.spec(vec![picture; 40])).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Succeeded);
+        assert_eq!((count(&lib, "asset"), count(&lib, "blob")), (1, 1));
+        let outcomes: Vec<_> = jobs
+            .items(&id)
+            .unwrap()
+            .into_iter()
+            .map(|i| match i.output {
+                Some(JobOutput::Import(r)) => r.outcome,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(outcomes[0], ImportOutcome::Imported, "첫 파일이 등록된다");
+        assert!(outcomes[1..].iter().all(|o| *o == ImportOutcome::Duplicate));
+    }
+
+    #[test]
+    fn results_are_registered_in_the_order_of_the_list() {
+        let env = Env::new();
+        let lib = env.open();
+        let (jobs, rx) = start(&lib);
+        let mut paths = env.pictures(12);
+        // 큰 그림이 늦게 끝나고, 없는 파일이 끼어도 순서는 그대로다.
+        for at in [0, 5] {
+            let path = env.dir.path().join(format!("큰 그림 {at}.png"));
+            let picture = RgbaImage::from_pixel(1500, 1500 + at as u32, Rgba([9, 9, 9, 255]));
+            fs::write(&path, encode_png(&picture).unwrap()).unwrap();
+            paths.insert(at, path);
+        }
+        paths.insert(3, env.dir.path().join("없음.png"));
+        let id = jobs.submit(&env.spec(paths)).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Failed);
+        let listed: Vec<_> = jobs
+            .items(&id)
+            .unwrap()
+            .into_iter()
+            .filter_map(|i| match i.output {
+                Some(JobOutput::Import(r)) => r.asset_id,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(listed.len(), 14);
+        assert!(listed.is_sorted(), "ID는 만든 순서대로 커진다");
+    }
+
+    #[test]
+    fn tc_m19_03_work_over_the_memory_budget_still_finishes() {
+        let env = Env::new();
+        let lib = env.open();
+        let (tx, rx) = mpsc::channel();
+        let limits = Amounts {
+            memory: 1,
+            ..Amounts::limits()
+        };
+        let jobs = Jobs::start_with(lib.clone(), limits, move |e| drop(tx.send(e))).unwrap();
+        jobs.submit(&env.spec(env.pictures(10))).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Succeeded);
+        assert_eq!(count(&lib, "asset"), 10);
+    }
+
+    #[test]
+    fn a_file_in_use_is_tried_again_a_few_times() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let env = Env::new();
+        let lib = env.open();
+        let (jobs, rx) = start(&lib);
+        let picture = env.pictures(1).remove(0);
+        let lock = || fs::File::options().read(true).share_mode(0).open(&picture);
+        let held = lock().unwrap();
+        let id = jobs.submit(&env.spec(vec![picture.clone()])).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Failed);
+        let item = jobs.items(&id).unwrap().remove(0);
+        assert_eq!(item.attempts, 4, "처음 한 번과 자동 재시도 세 번");
+        assert_eq!(item.error.unwrap().code, ErrorCode::FileBusy);
+
+        jobs.retry(&id).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        drop(held);
+        assert_eq!(wait(&rx).state, JobState::Succeeded);
+    }
+
+    #[test]
+    fn graph_job_runs_and_says_what_was_reused() {
+        use crate::testing::Env;
+        let env = Env::new();
+        let preset = env.use_preset();
+        let recipe = Recipe::from_preset(&preset.id, &preset.spec);
+        let source = Env::source(SourceOrigin::SelfMade);
+        let (_, original) = env.import("원화.png", &Env::picture(1), source);
+        let hash = env.lib.read(|c| revision::get(c, &original)).unwrap().hash;
+        let graph: Graph = serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "inputs": { "$input": { "type": "image", "hash": hash } },
+            "nodes": recipe.nodes,
+        }))
+        .unwrap();
+        let spec = |graph| JobSpec::Graph {
+            project_id: env.project.clone(),
+            graph,
+        };
+        let (jobs, rx) = start(&env.lib);
+        for reused in [false, true] {
+            let id = jobs.submit(&spec(graph.clone())).unwrap();
+            let e = wait(&rx);
+            assert_eq!(e.state, JobState::Succeeded);
+            assert_eq!((e.done, e.total), (e.total, recipe.nodes.len() as u32));
+            let items = jobs.items(&id).unwrap();
+            let names = |list: Vec<&str>| list.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            assert_eq!(
+                items.iter().map(|i| i.label.clone()).collect::<Vec<_>>(),
+                names(recipe.nodes.iter().map(|n| n.key.as_str()).collect())
+            );
+            assert!(items.iter().all(|i| i.key == i.label && i.reused == reused));
+        }
+
+        let before = env.count("job");
+        let mut wrong = graph;
+        wrong.nodes[0].inputs.clear();
+        let e = jobs.submit(&spec(wrong)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidInput);
+        assert_eq!(env.count("job"), before, "거부한 그래프는 저장하지 않는다");
     }
 
     #[test]

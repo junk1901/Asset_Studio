@@ -7,13 +7,15 @@ use studio_core::{
     AppError, Cancel, DiffStats, ErrorCode, Finding, JobOutput, MediaKind, Recipe, Result,
     Severity,
     palette::{self, Color},
+    recipe::Op,
 };
 use studio_processing::{
-    Limits, RgbaImage, check_image, decode, encode_png, guard, pixel, run_recipe,
+    Limits, RgbaImage, check_image, decode, dimensions, encode_png, guard, image_memory, pixel,
+    run_recipe,
 };
 use studio_storage::{Library, Source, asset, preset, revision};
 
-use crate::Item;
+use crate::{Item, scheduler::Amounts};
 
 /// 저장하지 않은 변환 결과.
 #[derive(Debug)]
@@ -57,6 +59,34 @@ pub fn check(lib: &Library, image: &RgbaImage, preset_revision_id: &str) -> Resu
     }))
 }
 
+/// 저장된 이미지를 `ops`로 처리하는 데 필요한 자원. 파일을 읽을 수 없으면 실행할 때 오류로 알린다.
+pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>) -> Amounts {
+    let limits = Limits::default();
+    let Some((path, input)) = lib
+        .blob_path(hash)
+        .ok()
+        .and_then(|p| dimensions(&p, &limits).map(|size| (p, size)))
+    else {
+        return Amounts::memory(0);
+    };
+    // 자르기는 크기를 줄이기만 하므로 가장 큰 결과만 찾는다.
+    let mut size = input;
+    let mut largest = 0;
+    for op in ops {
+        size = match op {
+            Op::PixelResize(p) => (p.width, p.height),
+            Op::Pad(p) => (
+                size.0.saturating_add(p.left).saturating_add(p.right),
+                size.1.saturating_add(p.top).saturating_add(p.bottom),
+            ),
+            Op::AlphaClean(_) | Op::CropTrim(_) | Op::PaletteMap(_) => size,
+        };
+        largest = largest.max(image_memory(size));
+    }
+    let file = std::fs::metadata(path).map_or(0, |m| m.len());
+    Amounts::memory(file + image_memory(input).max(largest))
+}
+
 /// 결과를 계산만 한다. 설정을 바꾸며 미리 볼 때 쓴다.
 pub fn preview(
     lib: &Library,
@@ -98,29 +128,30 @@ pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Re
         .rsplit_once('.')
         .map_or(parent.file_name.as_str(), |(stem, _)| stem);
     let file_name = format!("{stem}.png");
-    lib.stage(item.job_id.as_deref(), &[Source::Bytes(&png)], &item.cancel)?
-        .commit(&["png"], |tx, files| {
-            let hash = &files[0].hash;
-            asset::insert_media(tx, hash, &media)?;
-            let id = revision::insert_derived(
-                tx,
-                &revision::NewDerived {
-                    parent: &parent,
-                    recipe,
-                    node_run_id: &attempt.node_id,
-                    file_name: &file_name,
-                    hash,
-                },
-            )?;
-            revision::set_findings(tx, &id, &findings)?;
-            item.succeed(
-                tx,
-                &JobOutput::Revision {
-                    revision_id: id.clone(),
-                },
-            )?;
-            Ok(id)
-        })
+    let staged = lib.stage(item.job_id.as_deref(), &[Source::Bytes(&png)], &item.cancel)?;
+    item.wait_turn()?;
+    staged.commit(&["png"], |tx, files| {
+        let hash = &files[0].hash;
+        asset::insert_media(tx, hash, &media)?;
+        let id = revision::insert_derived(
+            tx,
+            &revision::NewDerived {
+                parent: &parent,
+                recipe,
+                node_run_id: &attempt.node_id,
+                file_name: &file_name,
+                hash,
+            },
+        )?;
+        revision::set_findings(tx, &id, &findings)?;
+        item.succeed(
+            tx,
+            &JobOutput::Revision {
+                revision_id: id.clone(),
+            },
+        )?;
+        Ok(id)
+    })
 }
 
 /// 두 리비전의 픽셀 차이와, 다른 픽셀만 표시한 그림.
@@ -133,6 +164,30 @@ mod tests {
     use super::*;
     use crate::testing::Env;
     use studio_core::{AppError, RevisionOrigin, RevisionState, SourceOrigin, StylePreset};
+
+    #[test]
+    fn tc_m19_03_memory_is_estimated_from_input_and_result_size() {
+        let env = Env::new();
+        let png = Env::picture(1); // 100×160
+        let (_, id) = env.import("a.png", &png, Env::source(SourceOrigin::SelfMade));
+        let hash = env.lib.read(|c| revision::get(c, &id)).unwrap().hash;
+        let need = |side| {
+            let mut preset = StylePreset::default();
+            (preset.canvas.width, preset.canvas.height) = (side, side);
+            let recipe = Recipe::from_preset("", &preset);
+            super::need(&env.lib, &hash, recipe.nodes.iter().map(|n| &n.op)).memory
+        };
+        let file = png.len() as u64;
+        assert_eq!(need(64), file + 100 * 160 * 16, "원본이 더 크다");
+        assert!(need(1024) >= file + 1024 * 1024 * 16, "결과가 더 크다");
+        // 이미지로 읽을 수 없으면 실행할 때 오류로 알린다.
+        assert_eq!(super::need(&env.lib, "없음", []).memory, 0);
+
+        let path = env.file("b.png", &png);
+        assert_eq!(crate::import::need(&path).memory, file + 100 * 160 * 16);
+        let path = env.file("영상.mp4", &[0; 5000]);
+        assert_eq!(crate::import::need(&path).memory, 0, "복사만 한다");
+    }
 
     #[test]
     fn tc_m21_01_results_never_replace_older_revisions() {

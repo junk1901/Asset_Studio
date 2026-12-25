@@ -7,7 +7,7 @@ pub mod probe;
 pub mod recipe;
 
 pub use check::check_image;
-pub use decode::{Decoded, Limits, decode, encode_png, guard};
+pub use decode::{Decoded, Limits, decode, dimensions, encode_png, guard, image_memory};
 pub use image::{Rgba, RgbaImage};
 pub use probe::{Probe, probe};
 pub use recipe::{run_op, run_recipe};

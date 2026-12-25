@@ -78,6 +78,7 @@ error_codes! {
     PlanChanged = "PLAN_CHANGED", "확인한 뒤 내용이 바뀌었습니다. 다시 확인해 주세요", [Refresh];
     Cancelled = "CANCELLED", "작업을 취소했습니다", [Retry];
     Interrupted = "INTERRUPTED", "앱이 종료되어 작업이 중단되었습니다", [Retry];
+    FileBusy = "FILE_BUSY", "다른 프로그램이 파일을 사용하고 있습니다", [Retry];
     Io = "IO_ERROR", "파일을 읽거나 쓰지 못했습니다", [Retry, OpenLog];
     Internal = "INTERNAL", "내부 처리 중 오류가 발생했습니다", [OpenLog];
 }
@@ -133,8 +134,12 @@ impl From<ErrorCode> for AppError {
 impl<E: std::error::Error + 'static> From<E> for AppError {
     fn from(error: E) -> Self {
         let any: &dyn std::any::Any = &error;
-        let code = if any.is::<std::io::Error>() {
-            ErrorCode::Io
+        let code = if let Some(io) = any.downcast_ref::<std::io::Error>() {
+            match io.raw_os_error() {
+                // 다른 프로그램이 파일을 열어 두었거나 일부를 잠갔다.
+                Some(32 | 33) => ErrorCode::FileBusy,
+                _ => ErrorCode::Io,
+            }
         } else {
             ErrorCode::Internal
         };
@@ -168,6 +173,19 @@ mod tests {
         let v = serde_json::to_value(AppError::new(ErrorCode::LibraryLocked)).unwrap();
         assert_eq!(v["code"], "LIBRARY_LOCKED");
         assert_eq!(v["retriable"], true);
+    }
+
+    #[test]
+    fn a_locked_file_is_told_apart_from_other_file_errors() {
+        // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_ACCESS_DENIED
+        for (os, code) in [
+            (32, ErrorCode::FileBusy),
+            (33, ErrorCode::FileBusy),
+            (5, ErrorCode::Io),
+        ] {
+            let e: AppError = std::io::Error::from_raw_os_error(os).into();
+            assert_eq!(e.code, code);
+        }
     }
 
     #[test]

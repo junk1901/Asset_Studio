@@ -9,12 +9,12 @@ use studio_core::{
     MediaKind, Result, SupportGrade,
 };
 use studio_processing::{
-    Limits, Probe,
+    Limits, Probe, dimensions, image_memory,
     probe::{HEADER_BYTES, needs_full_read, probe},
 };
 use studio_storage::{Library, Source, asset};
 
-use crate::Item;
+use crate::{Item, scheduler::Amounts};
 
 /// 경로가 길면 Windows 파일 창은 `그림20~1.png` 같은 짧은 이름을 준다. 원래 이름으로 바꾼다.
 pub fn long_path(path: PathBuf) -> PathBuf {
@@ -28,6 +28,13 @@ pub fn long_path(path: PathBuf) -> PathBuf {
         Some(plain) if !plain.starts_with("UNC") => plain.into(),
         _ => path,
     }
+}
+
+/// 가져오는 데 필요한 자원. 이미지는 풀어서 검사하고 나머지는 조금씩 복사만 한다.
+pub fn need(path: &Path) -> Amounts {
+    let size = dimensions(path, &Limits::default());
+    let file = fs::metadata(path).map_or(0, |m| m.len());
+    Amounts::memory(size.map_or(0, |size| file + image_memory(size)))
 }
 
 /// 파일 하나를 가져온다. 파일이 잘못된 경우는 보고서의 `error`로, 라이브러리 문제와 취소는
@@ -89,6 +96,7 @@ pub fn import_file(
         options.category
     };
     let format = report.format.clone();
+    item.wait_turn()?;
     staged.commit(&[&format], |tx, files| {
         if let Some(id) = asset::find_original(tx, &options.project_id, &files[0].hash)? {
             report.outcome = ImportOutcome::Duplicate;

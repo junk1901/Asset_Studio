@@ -166,11 +166,6 @@ pub fn cancel_queued(db: &Connection, id: &str) -> Result<bool> {
     Ok(cancelled)
 }
 
-/// 사용자가 골라야 할 것이 남아 멈춘다.
-pub fn wait(db: &Connection, id: &str) -> Result<()> {
-    move_state(db, id, JobState::Running, JobState::AwaitingReview).map(drop)
-}
-
 /// 끝났거나 멈춘 작업의 성공하지 못한 항목을 다시 대기 상태로 돌린다.
 pub fn requeue(db: &Connection, id: &str) -> Result<()> {
     let job = get(db, id)?;
@@ -191,6 +186,7 @@ pub fn requeue(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// 실행을 마친다. 사용자가 골라야 할 것이 남은 `awaiting_review`는 아직 끝난 것이 아니다.
 pub fn finish(db: &Connection, id: &str, state: JobState) -> Result<()> {
     if state == JobState::Cancelled {
         db.execute(
@@ -201,7 +197,11 @@ pub fn finish(db: &Connection, id: &str, state: JobState) -> Result<()> {
     expect_one(
         db.execute(
             "UPDATE job SET state = ?2, finished_at = ?3 WHERE id = ?1",
-            params![id, state.as_str(), now_ms()],
+            params![
+                id,
+                state.as_str(),
+                (state != JobState::AwaitingReview).then(now_ms)
+            ],
         )?,
         id,
     )
