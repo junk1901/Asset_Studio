@@ -13,8 +13,8 @@ use crate::pixel::{check_size, nearest_in, oklab};
 
 /// 되풀이하는 횟수. 40번과 결과가 거의 같다.
 const ROUNDS: usize = 10;
-/// 색보다 자리를 얼마나 중요하게 볼지. 크면 칸이 네모에 가깝다.
-const COMPACT: f32 = 40.0;
+/// 색보다 자리를 얼마나 중요하게 볼지. 크면 칸이 네모에 가깝고, 가는 입이 옆의 살색에 묻힌다.
+const COMPACT: f32 = 20.0;
 /// 이웃한 칸을 비슷한 색으로 볼 거리.
 const SMOOTH: f32 = 6.0;
 /// 이웃한 칸의 가운데 쪽으로 당기는 정도.
@@ -263,6 +263,22 @@ mod tests {
         let made = drawn(&resize_superpixel(&mouth(), 16, 16, &FACE).unwrap());
         let row: Vec<_> = (5..11).map(|x| (x, 8)).collect();
         assert_eq!(made, row, "여섯 칸으로 이어지고 번지지 않는다");
+    }
+
+    #[test]
+    fn tc_m06_08_the_mouth_survives_wherever_it_falls() {
+        // 칸의 1/4 두께인 입은 두 칸에 정확히 반씩 걸칠 때(71)만 빼고 남는다.
+        let lost: Vec<_> = (64..71)
+            .filter(|top| {
+                let im = RgbaImage::from_fn(128, 128, |x, y| {
+                    let on = (40..88).contains(&x) && (*top..top + 2).contains(&y);
+                    solid(if on { MOUTH } else { SKIN })
+                });
+                let out = resize_superpixel(&im, 16, 16, &FACE).unwrap();
+                (6..10).any(|x| (0..16).all(|y| *out.get_pixel(x, y) == solid(SKIN)))
+            })
+            .collect();
+        assert!(lost.is_empty(), "{lost:?}");
     }
 
     #[test]
