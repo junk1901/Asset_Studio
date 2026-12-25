@@ -4,10 +4,11 @@ import { useState } from "react";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
 import type { Permission } from "./bindings/Permission";
 import type { Picked } from "./bindings/Picked";
+import type { Service } from "./bindings/Service";
 import type { SourceInfo } from "./bindings/SourceInfo";
 import { useAction } from "./data";
 import { ipc } from "./ipc";
-import { missingText, ORIGIN, PERMISSION } from "./logic";
+import { missingText, ORIGIN, PERMISSION, SERVICE, SERVICE_URL } from "./logic";
 import { CheckBox, Choice, Dialog, ErrorBox, TextField } from "./ui";
 
 export const EMPTY_SOURCE: SourceInfo = {
@@ -19,6 +20,7 @@ export const EMPTY_SOURCE: SourceInfo = {
 };
 const orNull = (s: string) => (s.trim() ? s : null);
 const { derived: _, ...PICKABLE } = ORIGIN;
+const SERVICES = Object.keys(SERVICE) as Service[];
 
 export function SourceFields(props: {
   value: SourceInfo;
@@ -31,6 +33,27 @@ export function SourceFields(props: {
   });
   return (
     <>
+      {value.origin !== "derived" && (
+        <div className="flex flex-wrap items-center gap-2">
+          {SERVICES.map((s) => (
+            <button
+              key={s}
+              type="button"
+              className="btn"
+              onClick={() =>
+                onChange({
+                  ...value,
+                  origin: "ai_generated",
+                  tool: SERVICE[s],
+                  url: SERVICE_URL[s],
+                })
+              }
+            >
+              {SERVICE[s]}에서 만든 그림
+            </button>
+          ))}
+        </div>
+      )}
       <Choice
         label="얻은 방법"
         value={value.origin}

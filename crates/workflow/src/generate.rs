@@ -29,6 +29,14 @@ pub fn service_name(service: Service) -> &'static str {
     }
 }
 
+/// 출처에 적는 주소. 화면의 `SERVICE_URL`과 같아야 한다.
+fn service_url(service: Service) -> &'static str {
+    match service {
+        Service::RetroDiffusion => "https://retrodiffusion.ai",
+        Service::PixelLab => "https://www.pixellab.ai",
+    }
+}
+
 /// 작업 하나를 실행한다. 앱이 꺼졌다 켜진 뒤에 다시 불러도 된다.
 pub fn run(
     lib: &Library,
@@ -157,7 +165,7 @@ fn register(
     };
     let source = SourceInfo {
         origin: SourceOrigin::AiGenerated,
-        url: None,
+        url: Some(service_url(request.service).to_owned()),
         creator: None,
         tool: Some(service_name(request.service).to_owned()),
         tool_version: Some(made.model.clone()),
@@ -371,6 +379,7 @@ mod tests {
         assert_eq!(d.row.name, "파란 갑옷을 입은 기사, 옆모습 32x32");
         assert_eq!(d.source.origin, SourceOrigin::AiGenerated);
         assert_eq!(d.source.tool.as_deref(), Some("Retro Diffusion"));
+        assert_eq!(d.source.url.as_deref(), Some("https://retrodiffusion.ai"));
         // 같은 승인으로 한 번 더 보낼 수 없다.
         assert!(go(&env, &simple(&s.url), &item).is_err());
         assert_eq!(s.count("POST /make"), 1);

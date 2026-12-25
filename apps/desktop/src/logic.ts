@@ -40,7 +40,7 @@ export const ORIGIN: Record<SourceOrigin, string> = {
   store: "스토어·무료 배포",
   ai_generated: "AI 생성",
   editor: "편집 도구",
-  derived: "다른 에셋에서 만듦",
+  derived: "다른 에셋에서 만든 것",
 };
 export const STATE: Record<RevisionState, string> = {
   draft: "원본",
@@ -135,6 +135,11 @@ export function rowStatus(r: AssetRow): string {
 export const SERVICE: Record<Service, string> = {
   retro_diffusion: "Retro Diffusion",
   pixellab: "PixelLab",
+};
+/** 출처에 적는 주소. Rust의 `service_url`과 같아야 한다. */
+export const SERVICE_URL: Record<Service, string> = {
+  retro_diffusion: "https://retrodiffusion.ai",
+  pixellab: "https://www.pixellab.ai",
 };
 /** 서비스마다 고를 수 있는 그림체. 비용은 서비스에 물어서 보여 준다. */
 export const STYLES: Record<Service, Record<string, string>> = {
