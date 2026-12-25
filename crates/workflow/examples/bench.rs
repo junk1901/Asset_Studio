@@ -113,6 +113,7 @@ fn main() -> Result<()> {
                 },
                 keep_unreadable: false,
             },
+            ffmpeg: None,
         })
     })?;
     let originals = latest()?;

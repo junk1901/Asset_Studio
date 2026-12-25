@@ -2,6 +2,7 @@
 
 import type { AppError } from "./bindings/AppError";
 import type { AssetRow } from "./bindings/AssetRow";
+import type { AudioInfo } from "./bindings/AudioInfo";
 import type { Category } from "./bindings/Category";
 import type { Direction } from "./bindings/Direction";
 import type { Finding } from "./bindings/Finding";
@@ -125,10 +126,27 @@ export const missingText = (missing: string[]) =>
 export const isPalette = (format: string) => ["gpl", "hex"].includes(format);
 export const isAse = (format: string) => ["ase", "aseprite"].includes(format);
 export const isImage = (r: { width: number | null }) => r.width !== null;
+/** OGG로 바꿀 수 있는 원본. Rust의 `sound::readable`과 같아야 한다. */
+export const isSound = (format: string) =>
+  ["wav", "mp3", "m4a"].includes(format);
+/** 목록의 형식은 최신 결과의 것이다. 결과가 둘 이상인 OGG는 앱이 바꾼 것이다. */
+export const isSoundRow = (r: AssetRow) =>
+  isSound(r.format) || (r.format === "ogg" && r.revision_count > 1);
+
+export function audioText(a: AudioInfo): string {
+  const tenths = Math.round(a.duration_ms / 100);
+  const length =
+    tenths < 600
+      ? `${tenths / 10}초`
+      : `${Math.floor(tenths / 600)}분 ${Math.floor((tenths % 600) / 10)}초`;
+  const channels =
+    { 1: "모노", 2: "스테레오" }[a.channels] ?? `${a.channels}채널`;
+  return `${length}, ${channels}, ${a.sample_rate.toLocaleString()}Hz`;
+}
 
 export function rowStatus(r: AssetRow): string {
   if (isPalette(r.format)) return "팔레트";
-  if (!isImage(r)) return "보관만";
+  if (!isImage(r) && !isSoundRow(r)) return "보관만";
   if (r.state !== "approved" || r.rights === "cleared") return STATE[r.state];
   const rights = r.rights === "restricted" ? "사용 제한" : "권리 확인 필요";
   return `${STATE.approved}, ${rights}`;

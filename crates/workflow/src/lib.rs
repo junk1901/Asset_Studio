@@ -14,6 +14,7 @@ pub mod scheduler;
 pub mod serve;
 pub mod settings;
 pub mod sheet;
+pub mod sound;
 #[cfg(test)]
 mod testing;
 

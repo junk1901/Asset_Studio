@@ -44,7 +44,8 @@ fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
         _ if at(0, b"RIFF") && at(8, b"WAVE") => ("wav", Audio),
         _ if at(0, b"OggS") => ("ogg", Audio),
         _ if at(0, b"fLaC") => ("flac", Audio),
-        _ if at(0, b"ID3") => ("mp3", Audio),
+        _ if at(0, b"ID3") || mp3_frame(b) => ("mp3", Audio),
+        _ if at(4, b"ftypM4A") || at(4, b"ftypM4B") => ("m4a", Audio),
         _ if at(4, b"ftyp") => ("mp4", Video),
         _ if at(0, b"\x1A\x45\xDF\xA3") => ("webm", Video),
         _ if at(0, b"%PDF") => ("pdf", Document),
@@ -54,10 +55,25 @@ fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
     })
 }
 
-/// SVG는 글이라 시그니처가 없다. 확장자가 맞고 `<`로 시작하면 파서가 확인한다.
+/// 태그 없이 바로 시작하는 MP3의 첫 조각. 쓰지 않는 값이 들어 있으면 우연히 비슷한 다른 파일이다.
+fn mp3_frame(b: &[u8]) -> bool {
+    let [0xFF, kind, rate, ..] = *b else {
+        return false;
+    };
+    let layer_three = kind & 0xE6 == 0xE2 && kind & 0x18 != 0x08;
+    layer_three && !matches!(rate >> 4, 0 | 15) && rate & 0x0C != 0x0C
+}
+
+/// SVG는 글이라 시그니처가 없다. 확장자가 맞고 `<`로 시작하면 파서가 확인한다. MP4 상자에 소리만
+/// 담은 파일은 이름표가 영상과 같을 수 있어 확장자를 함께 본다.
 fn find(bytes: &[u8], name: &str) -> Option<(&'static str, MediaKind)> {
-    let svg = || extension(name).as_deref() == Some("svg") && svg::looks_like(bytes);
-    signature(bytes).or_else(|| svg().then_some(("svg", MediaKind::Image)))
+    let ext = extension(name);
+    let named = |e| ext.as_deref() == Some(e);
+    match signature(bytes) {
+        Some(("mp4", _)) if named("m4a") => Some(("m4a", MediaKind::Audio)),
+        None if named("svg") && svg::looks_like(bytes) => Some(("svg", MediaKind::Image)),
+        found => found,
+    }
 }
 
 fn extension(name: &str) -> Option<String> {
@@ -74,7 +90,8 @@ fn canonical(ext: &str) -> &str {
         "ase" => "aseprite",
         "dib" => "bmp",
         "apng" => "png",
-        "m4a" | "mov" | "m4v" => "mp4",
+        "m4b" => "m4a",
+        "mov" | "m4v" => "mp4",
         "mkv" => "webm",
         "dll" | "scr" => "exe",
         "psb" => "psd",
@@ -85,7 +102,7 @@ fn canonical(ext: &str) -> &str {
 
 const DECODABLE: [&str; 8] = ["png", "jpg", "webp", "bmp", "gif", "aseprite", "psd", "svg"];
 
-/// 화면이 원본 그대로 보여 줄 수 있는 형식의 MIME 이름. SVG는 바깥 파일을 가리킬 수 있어 뺀다.
+/// 화면이 원본 그대로 보여 주거나 들려줄 수 있는 형식의 MIME 이름. SVG는 바깥 파일을 가리킬 수 있어 뺀다.
 pub fn mime(format: &str) -> Option<&'static str> {
     Some(match format {
         "png" => "image/png",
@@ -93,6 +110,10 @@ pub fn mime(format: &str) -> Option<&'static str> {
         "webp" => "image/webp",
         "bmp" => "image/bmp",
         "gif" => "image/gif",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "ogg" => "audio/ogg",
         _ => return None,
     })
 }
@@ -251,6 +272,38 @@ mod tests {
             assert_eq!(p.error.unwrap().code, code, "{name}");
             assert_eq!(p.grade, SupportGrade::Store, "{name}");
         }
+    }
+
+    #[test]
+    fn tc_m16_03_sounds_are_told_apart_by_content() {
+        let tone =
+            |name: &str| std::fs::read(format!("../../tests/fixtures/audio/{name}")).unwrap();
+        let found = |bytes: &[u8], name: &str| {
+            let p = probe(
+                &bytes[..bytes.len().min(HEADER_BYTES)],
+                name,
+                &Limits::default(),
+            );
+            (p.format.clone(), p.kind, warnings(&p).len())
+        };
+        let audio = |format: &str| (format.to_owned(), MediaKind::Audio, 0);
+        for name in ["tone.wav", "tone.mp3", "tone.m4a"] {
+            assert_eq!(found(&tone(name), name), audio(&name[5..]));
+        }
+        // 태그가 없는 MP3는 소리 조각의 머리로 알아본다.
+        let bare = [0xFF, 0xFB, 0x90, 0x64, 0, 0, 0, 0];
+        assert_eq!(found(&bare, "소리.mp3"), audio("mp3"));
+        for (bad, why) in [
+            ([0xFF, 0xFE, b'a', 0], "UTF-16 글"),
+            ([0xFF, 0xFB, 0xF0, 0], "없는 비트레이트"),
+            ([0xFF, 0xF1, 0x50, 0x80], "AAC"),
+        ] {
+            assert_ne!(found(&bad, "소리.xyz").1, MediaKind::Audio, "{why}");
+        }
+        // 어떤 프로그램은 소리만 든 파일에도 영상과 같은 이름표를 붙인다.
+        let plain = b"\0\0\0\x20ftypisom\0\0\x02\0";
+        assert_eq!(found(plain, "소리.m4a"), audio("m4a"));
+        assert_eq!(found(plain, "영상.mp4").0, "mp4");
     }
 
     #[test]

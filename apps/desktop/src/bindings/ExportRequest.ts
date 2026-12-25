@@ -4,6 +4,6 @@ import type { ExportUsage } from "./ExportUsage";
 
 export type ExportRequest = { project_id: string, target_dir: string, usage: ExportUsage, 
 /**
- * 비우면 프로젝트의 승인된 이미지를 모두 내보낸다.
+ * 비우면 프로젝트의 승인된 그림과 OGG를 모두 내보낸다.
  */
 items: Array<ExportItemRequest>, };

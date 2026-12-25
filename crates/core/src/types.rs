@@ -70,7 +70,7 @@ str_enum!(RevisionState {
 });
 str_enum!(
     /// 앱이 부를 수 있는 외부 프로그램.
-    ToolKind { Aseprite = "aseprite" }
+    ToolKind { Aseprite = "aseprite", Ffmpeg = "ffmpeg" }
 );
 str_enum!(JobKind {
     Import = "import", Pipeline = "pipeline", Export = "export", Maintenance = "maintenance",

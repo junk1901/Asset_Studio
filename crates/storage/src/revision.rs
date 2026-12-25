@@ -9,7 +9,7 @@ use crate::{job::text, project::expect_one};
 const SELECT: &str =
     "SELECT r.id, r.asset_id, r.seq, r.parent_id, r.origin, r.state, r.recipe_json, r.created_at,
        f.rel_path, f.blob_hash, b.format, b.size, m.width, m.height,
-       COALESCE(m.meta_json ->> '$.animated', 0)
+       COALESCE(m.meta_json ->> '$.animated', 0), m.meta_json -> '$.audio'
      FROM revision r
      JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
      JOIN blob b ON b.hash = f.blob_hash
@@ -42,6 +42,9 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Revision> {
         width: r.get(12)?,
         height: r.get(13)?,
         animated: r.get(14)?,
+        audio: r
+            .get::<_, Option<String>>(15)?
+            .and_then(|json| serde_json::from_str(&json).ok()),
     })
 }
 
@@ -241,15 +244,19 @@ pub fn record_decision(
     )
 }
 
-/// 프로젝트에서 승인된 이미지 리비전. 에셋을 등록한 순서다.
-pub fn approved_images(db: &Connection, project_id: &str) -> Result<Vec<String>> {
+/// 프로젝트에서 승인된 리비전 가운데 내보낼 수 있는 그림과 OGG. 에셋을 등록한 순서다.
+pub fn approved(db: &Connection, project_id: &str) -> Result<Vec<String>> {
     let mut q = db.prepare(
         "SELECT r.id FROM revision r
          JOIN project_asset p ON p.asset_id = r.asset_id AND p.project_id = ?1
          JOIN asset a ON a.id = r.asset_id AND a.deleted_at IS NULL
          JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
-         JOIN media_meta m ON m.blob_hash = f.blob_hash AND m.kind IN ('image', 'sheet')
-         WHERE r.state = 'approved' ORDER BY a.id",
+         JOIN blob b ON b.hash = f.blob_hash
+         JOIN media_meta m ON m.blob_hash = b.hash
+         WHERE r.state = 'approved'
+           AND (m.kind IN ('image', 'sheet') AND m.width IS NOT NULL
+                OR b.format = 'ogg' AND m.meta_json -> '$.audio' IS NOT NULL)
+         ORDER BY a.id",
     )?;
     Ok(q.query_map([project_id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)

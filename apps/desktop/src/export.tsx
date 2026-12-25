@@ -289,8 +289,9 @@ function PathField(props: {
       />
       {props.wrong && (
         <span role="alert" className="text-bad">
-          쓸 수 없는 이름입니다. .png로 끝나야 하고, 폴더 밖을 가리키거나
-          Windows가 금지한 글자를 쓰거나 다른 줄과 겹칠 수 없습니다.
+          쓸 수 없는 이름입니다. 그림은 .png, 소리는 .ogg로 끝나야 하고, 폴더
+          밖을 가리키거나 Windows가 금지한 글자를 쓰거나 다른 줄과 겹칠 수
+          없습니다.
         </span>
       )}
     </>

@@ -1,0 +1,300 @@
+//! FFmpeg로 소리의 정보를 읽고 OGG(Vorbis)로 바꾼다.
+
+use std::{
+    ffi::{OsStr, OsString},
+    fs,
+    path::Path,
+    time::Duration,
+};
+
+use serde::Deserialize;
+use studio_core::{AppError, AudioInfo, Cancel, ErrorCode, Result};
+
+use crate::process::{Run, run};
+
+/// 우리가 판정한 형식을 FFmpeg의 이름으로 바꾼다. 내용을 보고 고르게 두면 재생 목록처럼 다른 파일을
+/// 여는 형식으로 읽을 수 있다.
+fn demuxer(format: &str) -> &str {
+    match format {
+        "m4a" => "mov",
+        other => other,
+    }
+}
+
+#[derive(Deserialize)]
+struct Said {
+    #[serde(default)]
+    streams: Vec<Stream>,
+    format: Option<Format>,
+}
+
+#[derive(Deserialize)]
+struct Stream {
+    codec_name: Option<String>,
+    codec_tag_string: Option<String>,
+    sample_rate: Option<String>,
+    channels: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct Format {
+    duration: Option<String>,
+}
+
+/// 파일 탓이면 파일 오류로 바꾼다. 프로그램을 다시 고르거나 다시 시도해도 달라지지 않는다.
+fn blame(e: AppError) -> AppError {
+    match e.detail {
+        Some(said) if e.code == ErrorCode::ToolFailed && said.contains("Invalid data found") => {
+            AppError::new(ErrorCode::FileTruncated).with_detail(said)
+        }
+        detail => AppError { detail, ..e },
+    }
+}
+
+/// `ffmpeg` 옆에 있는 `ffprobe`로 길이, 채널 수, 표본율을 읽는다.
+pub fn probe(ffmpeg: &Path, file: &Path, format: &str, cancel: &Cancel) -> Result<AudioInfo> {
+    let mut input = OsString::from("file:");
+    input.push(file);
+    let args = [
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=codec_name,codec_tag_string,sample_rate,channels:format=duration",
+        "-of",
+        "json",
+        "-f",
+        demuxer(format),
+        "-i",
+    ];
+    let args: Vec<_> = args
+        .iter()
+        .map(OsStr::new)
+        .chain([input.as_os_str()])
+        .collect();
+    let said = run(&Run {
+        exe: &ffmpeg.with_file_name("ffprobe.exe"),
+        args: &args,
+        dir: &std::env::temp_dir(),
+        limit: Duration::from_secs(60),
+        cancel,
+    })
+    .map_err(blame)?;
+    let said: Said = serde_json::from_str(&said)?;
+    let unsupported = |why: &str| AppError::new(ErrorCode::FormatUnsupported).with_detail(why);
+    let stream = said
+        .streams
+        .first()
+        .ok_or_else(|| unsupported("소리가 들어 있지 않습니다"))?;
+    if stream.codec_tag_string.as_deref() == Some("drms") {
+        return Err(unsupported(
+            "DRM으로 잠겨 있어 다른 프로그램이 읽을 수 없습니다",
+        ));
+    }
+    if format == "ogg" && stream.codec_name.as_deref() != Some("vorbis") {
+        return Err(unsupported("Vorbis가 아닙니다"));
+    }
+    let seconds = said.format.and_then(|f| f.duration?.parse::<f64>().ok());
+    let rate = stream.sample_rate.as_ref().and_then(|r| r.parse().ok());
+    match (seconds, stream.channels, rate) {
+        (Some(seconds), Some(channels @ 1..), Some(sample_rate @ 1..)) if seconds > 0.0 => {
+            Ok(AudioInfo {
+                duration_ms: (seconds * 1000.0).round() as u32,
+                channels,
+                sample_rate,
+            })
+        }
+        _ => Err(unsupported("길이나 채널 수, 표본율을 알 수 없습니다")),
+    }
+}
+
+/// `file`을 OGG로 바꾼다. `dir`에 원본의 사본과 결과를 쓴다. 채널 수와 표본율은 원본을 따르고, 표지
+/// 그림은 버린다. 같은 입력과 같은 FFmpeg로는 언제나 같은 파일이 나온다.
+pub fn to_ogg(
+    ffmpeg: &Path,
+    file: &[u8],
+    format: &str,
+    quality: u8,
+    dir: &Path,
+    max: u64,
+    cancel: &Cancel,
+) -> Result<Ogg> {
+    let [input, output] = ["in", "out.ogg"].map(|n| dir.join(n));
+    fs::write(&input, file)?;
+    let from = probe(ffmpeg, &input, format, cancel)?;
+    let quality = quality.to_string();
+    let args = [
+        "-nostdin",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        demuxer(format),
+        "-i",
+        "in",
+        "-map",
+        "0:a:0",
+        "-c:a",
+        "libvorbis",
+        "-q:a",
+        &quality,
+        "-fflags",
+        "+bitexact",
+        "-flags:a",
+        "+bitexact",
+        "-f",
+        "ogg",
+        "-y",
+        "out.ogg",
+    ]
+    .map(OsStr::new);
+    run(&Run {
+        exe: ffmpeg,
+        args: &args,
+        dir,
+        limit: Duration::from_secs(600),
+        cancel,
+    })
+    .map_err(blame)?;
+    let failed = |why: String| AppError::new(ErrorCode::ToolFailed).with_detail(why);
+    let size = fs::metadata(&output).map(|m| m.len());
+    if size.map_err(|_| failed("FFmpeg가 OGG를 만들지 않았습니다".into()))? > max {
+        return Err(AppError::new(ErrorCode::LimitExceeded).with_detail("out.ogg"));
+    }
+    let to = probe(ffmpeg, &output, "ogg", cancel)?;
+    if (to.channels, to.sample_rate) != (from.channels, from.sample_rate) {
+        return Err(failed(format!(
+            "채널 수나 표본율이 달라졌습니다: {}채널 {}Hz → {}채널 {}Hz",
+            from.channels, from.sample_rate, to.channels, to.sample_rate
+        )));
+    }
+    Ok(Ogg {
+        bytes: fs::read(output)?,
+        from,
+        to,
+    })
+}
+
+/// 만든 파일과, 원본과 결과에 적힌 정보.
+#[derive(Debug)]
+pub struct Ogg {
+    pub bytes: Vec<u8>,
+    pub from: AudioInfo,
+    pub to: AudioInfo,
+}
+
+/// 시험용 실행 파일을 FFmpeg의 이름으로 `dir`에 놓는다.
+#[cfg(any(test, feature = "mock"))]
+pub fn fake(tool: &Path, dir: &Path) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir).expect("폴더");
+    let [ffmpeg, ffprobe] = ["ffmpeg.exe", "ffprobe.exe"].map(|n| dir.join(n));
+    std::fs::copy(tool, &ffmpeg).expect("ffmpeg");
+    std::fs::copy(tool, ffprobe).expect("ffprobe");
+    ffmpeg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::tests::fake as tool;
+    use std::fs;
+    use studio_core::{ErrorCode, ToolKind};
+
+    const MAX: u64 = 1 << 20;
+
+    fn info(duration_ms: u32, channels: u32, sample_rate: u32) -> AudioInfo {
+        AudioInfo {
+            duration_ms,
+            channels,
+            sample_rate,
+        }
+    }
+
+    #[test]
+    fn tc_m16_03_reads_what_the_file_says_or_why_it_cannot() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake(&tool(), &dir.path().join("bin"));
+        let file = dir.path().join("0");
+        let read = |bytes: &[u8]| {
+            fs::write(&file, bytes).unwrap();
+            probe(&exe, &file, "wav", &Cancel::default())
+        };
+        assert_eq!(read(b"RIFF").unwrap(), info(500, 1, 22_050));
+        assert_eq!(
+            read(b"broken").unwrap_err().code,
+            ErrorCode::FileTruncated,
+            "프로그램 탓이 아니다"
+        );
+        let locked = read(b"drms").unwrap_err();
+        assert_eq!(locked.code, ErrorCode::FormatUnsupported);
+        assert!(locked.detail.unwrap().contains("DRM"));
+    }
+
+    #[test]
+    fn tc_m16_04_makes_ogg_and_reports_both_lengths() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake(&tool(), &dir.path().join("bin"));
+        let make =
+            |bytes: &[u8], max| to_ogg(&exe, bytes, "wav", 5, dir.path(), max, &Cancel::default());
+        let made = make(b"RIFF", MAX).unwrap();
+        assert!(made.bytes.starts_with(b"OggS"));
+        assert_eq!(
+            (made.from, made.to),
+            (info(500, 1, 22_050), info(500, 1, 22_050))
+        );
+        assert_eq!(make(b"RIFF cut", MAX).unwrap().to.duration_ms, 300);
+        assert_eq!(
+            make(b"RIFF", 10).unwrap_err().code,
+            ErrorCode::LimitExceeded
+        );
+    }
+
+    /// 실제 FFmpeg로 세 형식을 바꾼다. 실행: `STUDIO_FFMPEG`에 ffmpeg.exe의 경로를 적고
+    /// `cargo test -p studio-adapters real_ffmpeg -- --ignored`.
+    #[test]
+    #[ignore = "FFmpeg가 깔린 PC에서만 실행한다"]
+    fn real_ffmpeg_converts_every_format() {
+        let exe = std::env::var_os("STUDIO_FFMPEG").expect("STUDIO_FFMPEG이 필요합니다");
+        let exe = Path::new(&exe);
+        println!("{}", crate::tool::probe(ToolKind::Ffmpeg, exe).unwrap());
+        for (name, format, said) in [
+            ("tone.wav", "wav", info(500, 1, 22_050)),
+            ("tone.mp3", "mp3", info(1200, 2, 44_100)),
+            ("tone.m4a", "m4a", info(1200, 2, 48_000)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = Path::new("../../tests/fixtures/audio").join(name);
+            let path = fs::canonicalize(path).unwrap();
+            let bytes = fs::read(&path).unwrap();
+            let none = Cancel::default();
+            assert_eq!(probe(exe, &path, format, &none).unwrap(), said, "{name}");
+            let make =
+                |quality| to_ogg(exe, &bytes, format, quality, dir.path(), MAX, &none).unwrap();
+            let made = make(5);
+            assert_eq!(made.from, said, "{name}");
+            assert_eq!(
+                (made.to.channels, made.to.sample_rate),
+                (said.channels, said.sample_rate),
+                "{name}"
+            );
+            assert!(
+                made.to.duration_ms.abs_diff(said.duration_ms) < 100,
+                "{name}"
+            );
+            assert_eq!(made.bytes, make(5).bytes, "{name}: 다시 만들어도 같다");
+            assert!(make(9).bytes.len() > make(0).bytes.len(), "{name}");
+            // 뒤가 잘린 MP3는 길이가 달라지고, 나머지는 읽지 못한다.
+            let cut = &bytes[..bytes.len() / 2];
+            let cut = to_ogg(exe, cut, format, 5, dir.path(), MAX, &none);
+            match format {
+                "m4a" => assert_eq!(cut.unwrap_err().code, ErrorCode::FileTruncated),
+                "mp3" => assert!(cut.unwrap().to.duration_ms < 900),
+                _ => assert!(cut.unwrap().to.duration_ms < 400),
+            }
+        }
+    }
+}

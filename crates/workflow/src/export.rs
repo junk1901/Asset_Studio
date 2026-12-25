@@ -40,7 +40,7 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
     let items = lib.read(|c| resolve_items(c, request))?;
     if items.is_empty() {
         return Err(
-            AppError::new(ErrorCode::InvalidInput).with_detail("내보낼 승인된 이미지가 없습니다")
+            AppError::new(ErrorCode::InvalidInput).with_detail("내보낼 승인된 결과가 없습니다")
         );
     }
     let has_notices = items.iter().any(|i| !i.rights.notices.is_empty());
@@ -91,7 +91,7 @@ fn target_root(lib: &Library, dir: &str) -> Result<PathBuf> {
 fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportPlanItem>> {
     project::get(db, &request.project_id)?;
     let requested = if request.items.is_empty() {
-        revision::approved_images(db, &request.project_id)?
+        revision::approved(db, &request.project_id)?
             .into_iter()
             .map(|revision_id| ExportItemRequest {
                 revision_id,
@@ -105,9 +105,6 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
     let mut taken = HashSet::new();
     for path in requested.iter().filter_map(|i| i.path.as_deref()) {
         check_relative(path)?;
-        if !path.to_lowercase().ends_with(".png") {
-            return Err(path_error(format!("{path}: 확장자는 .png여야 합니다")));
-        }
         if !taken.insert(path.to_lowercase()) {
             return Err(path_error(format!("{path}: 같은 경로가 두 번 있습니다")));
         }
@@ -123,19 +120,23 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
                 return Err(AppError::new(ErrorCode::NotApproved).with_detail(&r.file_name));
             }
             let (name, category) = asset::label(db, &r.asset_id)?;
+            let ext = extension(&r)?;
             let path = match item.path {
+                Some(path) if !path.to_lowercase().ends_with(ext) => {
+                    return Err(path_error(format!("{path}: 확장자는 {ext}여야 합니다")));
+                }
                 Some(path) => path,
                 None => {
                     let base = format!("{}/{}", category.as_str(), safe_file_name(&name));
-                    let numbered = (2..).map(|n| format!("{base}_{n}.png"));
-                    let mut names = std::iter::once(format!("{base}.png")).chain(numbered);
+                    let numbered = (2..).map(|n| format!("{base}_{n}{ext}"));
+                    let mut names = std::iter::once(format!("{base}{ext}")).chain(numbered);
                     names
                         .find(|p| taken.insert(p.to_lowercase()))
                         .unwrap_or_default()
                 }
             };
             let sheet_path = revision::sheet(db, &r.id)?
-                .map(|_| format!("{}.json", &path[..path.len() - ".png".len()]));
+                .map(|_| format!("{}.json", &path[..path.len() - ext.len()]));
             if sheet_path
                 .as_deref()
                 .is_some_and(|p| p.eq_ignore_ascii_case(MANIFEST))
@@ -153,6 +154,18 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
             })
         })
         .collect()
+}
+
+/// 그림은 PNG로, 소리는 OGG로만 내보낸다.
+fn extension(r: &Revision) -> Result<&'static str> {
+    match (r.width, &r.audio) {
+        (Some(_), _) => Ok(".png"),
+        (None, Some(_)) if r.format == "ogg" => Ok(".ogg"),
+        _ => Err(AppError::new(ErrorCode::InvalidInput).with_detail(format!(
+            "{}: 그림이나, OGG로 바꾼 소리만 내보낼 수 있습니다",
+            r.file_name
+        ))),
+    }
 }
 
 /// 폴더 안의 항목을 찾는다. 경로 중간에 링크나 정션이 있으면 거부한다.
@@ -298,16 +311,20 @@ fn run_with(
     Ok(id)
 }
 
-/// 이미지를 PNG로 써 두고 manifest 항목을 만든다.
+/// 그림은 PNG로, 소리는 저장된 그대로 써 두고 manifest 항목을 만든다.
 fn write_item(
     lib: &Library,
     request: &ExportRequest,
     i: &ExportPlanItem,
     work: &mut Work,
 ) -> Result<Value> {
+    let r = lib.read(|c| revision::get(c, &i.revision_id))?;
+    if let Some(audio) = &r.audio {
+        let bytes = lib.read_blob(&r.hash)?;
+        return entry(lib, i, work, &bytes, ("audio", json!(audio)), None);
+    }
     let image = load_image(lib, &i.revision_id)?;
     let png = encode_png(&image)?;
-    let hash = work.add(&i.path, &png)?;
     let sheet = sheet::meta(lib, &i.revision_id)?;
     if let (Some(meta), Some(path)) = (&sheet, &i.sheet_path) {
         let name = i.path.rsplit('/').next().unwrap_or_default();
@@ -327,33 +344,9 @@ fn write_item(
         }
         None => image.dimensions(),
     };
-    let (anchor, waived) = lib.read(|c| {
-        let r = revision::get(c, &i.revision_id)?;
-        Ok((
-            anchor(c, &r, &request.project_id, size)?,
-            revision::waived_rules(c, &r.id)?,
-        ))
-    })?;
-    let sha: String = Sha256::digest(&png)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let mut entry = json!({
-        "path": i.path,
-        "asset_id": i.asset_id,
-        "revision_id": i.revision_id,
-        "blake3": hash,
-        "sha256": sha,
-        "size": png.len(),
-        "image": { "width": image.width(), "height": image.height(), "color_space": "srgb", "alpha": "straight" },
-        "anchor": anchor.map(|a| json!({ "x": a.x, "y": a.y })),
-        "waived_rules": waived,
-        "rights": {
-            "state": i.rights.state,
-            "license_ids": i.rights.license_ids,
-            "problems": i.rights.problems,
-        },
-    });
+    let anchor = lib.read(|c| anchor(c, &r, &request.project_id, size))?;
+    let about = json!({ "width": image.width(), "height": image.height(), "color_space": "srgb", "alpha": "straight" });
+    let mut entry = entry(lib, i, work, &png, ("image", about), anchor)?;
     if let Some(meta) = &sheet {
         entry["sheet"] = json!({
             "data": i.sheet_path,
@@ -365,6 +358,39 @@ fn write_item(
         });
     }
     Ok(entry)
+}
+
+/// 파일 하나를 써 두고 그림과 소리에 공통인 내용을 적는다.
+fn entry(
+    lib: &Library,
+    i: &ExportPlanItem,
+    work: &mut Work,
+    bytes: &[u8],
+    (kind, about): (&str, Value),
+    anchor: Option<Anchor>,
+) -> Result<Value> {
+    let hash = work.add(&i.path, bytes)?;
+    let sha: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let waived = lib.read(|c| revision::waived_rules(c, &i.revision_id))?;
+    Ok(json!({
+        "path": i.path,
+        "asset_id": i.asset_id,
+        "revision_id": i.revision_id,
+        "blake3": hash,
+        "sha256": sha,
+        "size": bytes.len(),
+        kind: about,
+        "anchor": anchor.map(|a| json!({ "x": a.x, "y": a.y })),
+        "waived_rules": waived,
+        "rights": {
+            "state": i.rights.state,
+            "license_ids": i.rights.license_ids,
+            "problems": i.rights.problems,
+        },
+    }))
 }
 
 /// 결과를 만든 프리셋의 기준점. 크기가 프리셋과 다른 이미지에는 기준점이 없다.

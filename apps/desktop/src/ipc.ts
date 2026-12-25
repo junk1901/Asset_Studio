@@ -160,6 +160,8 @@ export const ipc = {
     call<string>("sheet_unfold", { projectId, revisionId }),
   sheetAseprite: (projectId: string, revisionId: string) =>
     call<string>("sheet_aseprite", { projectId, revisionId }),
+  soundOgg: (projectId: string, revisionIds: string[], quality: number) =>
+    call<string>("sound_ogg", { projectId, revisionIds, quality }),
   svgRaster: (projectId: string, revisionId: string, side: number) =>
     call<string>("svg_raster", { projectId, revisionId, side }),
 
@@ -190,4 +192,6 @@ export const onFilesDropped = (handle: (picked: Picked) => void) =>
 /** 리비전 이미지 주소. `full`은 원본 파일이다. */
 export const thumbUrl = (revisionId: string, size: 128 | 256 | 512 | "full") =>
   `http://thumb.localhost/${revisionId}/${size}`;
+export const soundUrl = (revisionId: string) =>
+  `http://sound.localhost/${revisionId}`;
 export const previewUrl = (id: string) => `http://preview.localhost/${id}`;

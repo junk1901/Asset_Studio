@@ -228,9 +228,11 @@ pub fn pick_import(app: AppHandle, s: S, folder: bool) -> Result<Option<Picked>>
 pub fn import_start(s: S, token: String, options: ImportOptions) -> Result<String> {
     s.library()?
         .read(|c| project::get(c, &options.project_id))?;
+    let ffmpeg = s.settings().tool(ToolKind::Ffmpeg);
     s.jobs()?.submit(&JobSpec::Import {
         units: s.units(&token)?,
         options,
+        ffmpeg: ffmpeg.problem.map_or(ffmpeg.path, |_| None).map(Into::into),
     })
 }
 
@@ -387,6 +389,18 @@ pub fn sheet_unfold(s: S, project_id: String, revision_id: String) -> Result<Str
 pub fn sheet_aseprite(s: S, project_id: String, revision_id: String) -> Result<String> {
     let tool = s.settings().tool(ToolKind::Aseprite);
     let spec = JobSpec::sheet_aseprite(&*s.library()?, &project_id, &revision_id, &tool)?;
+    s.jobs()?.submit(&spec)
+}
+
+#[tauri::command(async)]
+pub fn sound_ogg(
+    s: S,
+    project_id: String,
+    revision_ids: Vec<String>,
+    quality: u8,
+) -> Result<String> {
+    let tool = s.settings().tool(ToolKind::Ffmpeg);
+    let spec = JobSpec::ogg(&*s.library()?, &project_id, &revision_ids, quality, &tool)?;
     s.jobs()?.submit(&spec)
 }
 

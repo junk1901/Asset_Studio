@@ -62,14 +62,14 @@ def problems(folder: Path) -> list[str]:
             found.append(f"{item['path']}: 파일이 없습니다")
             continue
         data = path.read_bytes()
-        width, height = struct.unpack(">II", data[16:24])
-        actual = {
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "size": len(data),
-            "width": width,
-            "height": height,
-        }
-        stated = {**item, **item["image"]}
+        actual = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+        if "image" in item:
+            actual["width"], actual["height"] = struct.unpack(">II", data[16:24])
+        else:
+            # Vorbis의 첫 머리말에는 채널 수와 표본율이 있다.
+            at = data.index(b"\x01vorbis") + 11
+            actual["channels"], actual["sample_rate"] = struct.unpack("<BI", data[at : at + 5])
+        stated = {**item, **item.get("image", item.get("audio"))}
         found += [f"{item['path']}: {k} {stated[k]} != {v}" for k, v in actual.items() if stated[k] != v]
     found += [f"{n}: 파일이 없습니다" for n in manifest["notices"] if not (folder / n).is_file()]
     return found

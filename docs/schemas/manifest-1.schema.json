@@ -57,10 +57,11 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "path", "asset_id", "revision_id", "blake3", "sha256", "size", "image", "anchor", "waived_rules", "rights"
+        "path", "asset_id", "revision_id", "blake3", "sha256", "size", "anchor", "waived_rules", "rights"
       ],
+      "oneOf": [{ "required": ["image"] }, { "required": ["audio"] }],
       "properties": {
-        "path": { "type": "string", "pattern": "\\.[pP][nN][gG]$" },
+        "path": { "type": "string", "pattern": "\\.([pP][nN][gG]|[oO][gG][gG])$" },
         "asset_id": { "$ref": "#/$defs/id" },
         "revision_id": { "$ref": "#/$defs/id" },
         "blake3": { "$ref": "#/$defs/hash" },
@@ -75,6 +76,16 @@
             "height": { "type": "integer", "minimum": 1 },
             "color_space": { "const": "srgb" },
             "alpha": { "const": "straight" }
+          }
+        },
+        "audio": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["duration_ms", "channels", "sample_rate"],
+          "properties": {
+            "duration_ms": { "type": "integer", "minimum": 0 },
+            "channels": { "type": "integer", "minimum": 1 },
+            "sample_rate": { "type": "integer", "minimum": 1 }
           }
         },
         "anchor": {

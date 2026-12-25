@@ -514,7 +514,7 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
 - SHA-256을 함께 넣는 이유는 BLAKE3 도구가 없는 환경에서도 검증할 수 있게 하기 위해서다. [verify_export.py](../scripts/verify_export.py)가 앱 코드 없이 다시 계산한다.
 - `anchor`는 이미지 크기가 프리셋과 같을 때만 있고, 아니면 `null`이다.
 - 비상업용으로 내보내면 `rights.problems`에 권리가 확인되지 않은 에셋과 빠진 항목이 남는다.
-- 이미지는 항상 sRGB 8비트 RGBA PNG로 나간다.
+- 이미지는 항상 sRGB 8비트 RGBA PNG로 나간다. 소리는 OGG(Vorbis)만 나가고, `image` 대신 `"audio": { "duration_ms": 1200, "channels": 2, "sample_rate": 44100 }`이 있다.
 
 ### 7.4 좌표와 방향 규약
 

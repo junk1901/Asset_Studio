@@ -16,8 +16,9 @@ pub struct MediaMeta {
 }
 
 /// 판정 규칙을 바꾸면 올린다. 값이 낮은 행은 다시 계산할 대상이다.
-const PROBE_VERSION: u32 = 2;
+const PROBE_VERSION: u32 = 3;
 
+/// 이미 있으면 그대로 두되, 판정 규칙이 새로워졌거나 이제 소리의 길이를 알게 되었으면 바꾼다.
 pub fn insert_media(db: &Connection, hash: &str, m: &MediaMeta) -> Result<()> {
     db.execute(
         "INSERT INTO media_meta(blob_hash, kind, width, height, meta_json, probe_version)
@@ -25,7 +26,8 @@ pub fn insert_media(db: &Connection, hash: &str, m: &MediaMeta) -> Result<()> {
          ON CONFLICT(blob_hash) DO UPDATE SET
             kind = excluded.kind, width = excluded.width, height = excluded.height,
             meta_json = excluded.meta_json, probe_version = excluded.probe_version
-         WHERE excluded.probe_version > probe_version",
+         WHERE excluded.probe_version > probe_version
+            OR excluded.meta_json -> '$.audio' IS NOT NULL AND meta_json -> '$.audio' IS NULL",
         params![
             hash,
             m.kind.as_str(),
