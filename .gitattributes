@@ -6,3 +6,7 @@
 *.bmp binary
 *.ico binary
 *.db binary
+*.wav binary
+*.mp3 binary
+*.m4a binary
+*.ogg binary

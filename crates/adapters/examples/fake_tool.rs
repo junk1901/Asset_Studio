@@ -1,4 +1,4 @@
-//! 시험할 때 외부 프로그램 대신 쓰는 실행 파일. Aseprite처럼 답하고, 일부러 멈추거나 자식을 만든다.
+//! 시험할 때 외부 프로그램 대신 쓰는 실행 파일. Aseprite나 FFmpeg처럼 답하고, 일부러 멈추거나 자식을 만든다.
 
 use std::{
     env, fs,
@@ -21,6 +21,48 @@ fn main() {
             let data = include_bytes!("../../../tests/fixtures/bundle/hero.json");
             fs::write(after("--sheet").expect("--sheet"), sheet).expect("시트");
             fs::write(after("--data").expect("--data"), data).expect("정보");
+        }
+        Some("-version") => println!(
+            "ffmpeg version 9.1-시험 Copyright (c)\nconfiguration: --enable-gpl --enable-version3"
+        ),
+        // 이름에 `lgpl`이 든 것은 Vorbis를 만들 수 없는 빌드인 척한다.
+        Some("-hide_banner") => {
+            let me = env::current_exe().expect("경로");
+            if !me.to_string_lossy().contains("lgpl") {
+                println!(" A....D libvorbis            libvorbis (codec vorbis)");
+            }
+        }
+        // ffprobe와 ffmpeg. 받은 파일에 든 낱말을 보고 답을 바꾼다.
+        Some("-v" | "-nostdin") => {
+            let input = after("-i").expect("-i");
+            let bytes = fs::read(input.trim_start_matches("file:")).expect("입력");
+            let has = |word: &str| bytes.windows(word.len()).any(|w| w == word.as_bytes());
+            if has("broken") {
+                eprintln!("{input}: Invalid data found when processing input");
+                exit(1);
+            }
+            if args[0] == "-v" {
+                let (codec, tag) = match (bytes.starts_with(b"OggS"), has("drms")) {
+                    (true, _) => ("vorbis", ""),
+                    (_, true) => ("aac", "drms"),
+                    _ => ("pcm_s16le", ""),
+                };
+                let duration = if has("SHORT") { "0.300000" } else { "0.500000" };
+                println!(
+                    r#"{{"streams":[{{"codec_name":"{codec}","codec_tag_string":"{tag}","sample_rate":"22050","channels":1}}],"format":{{"duration":"{duration}"}}}}"#
+                );
+                return;
+            }
+            if has("hang") {
+                let me = env::current_exe().expect("경로");
+                let mut child = Command::new(me).args(["hold", "1"]).spawn().expect("자식");
+                child.wait().expect("기다리기");
+            }
+            let mut ogg = include_bytes!("../../../tests/fixtures/audio/tone.ogg").to_vec();
+            if has("cut") {
+                ogg.extend(b"SHORT");
+            }
+            fs::write(args.last().expect("출력"), ogg).expect("결과");
         }
         // 자식과 손자를 만들고 기다린다. 손자는 파일을 혼자 잡고 있어 살아 있는지 알 수 있다.
         Some("family") => {

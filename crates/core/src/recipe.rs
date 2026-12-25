@@ -69,6 +69,7 @@ pub enum Op {
     SheetAseprite(SheetAseprite),
     SvgRaster(SvgRaster),
     BackgroundRemove(BackgroundRemove),
+    OggEncode(OggEncode),
 }
 
 macro_rules! params {
@@ -113,6 +114,8 @@ params! {
     SvgRaster { side: u32 }
     /// 모델로 배경을 투명하게 한다. 어떤 모델이었는지 파일의 해시로 남긴다.
     BackgroundRemove { model: String, sha256: String }
+    /// 소리를 OGG(Vorbis)로 바꾼다. `quality`는 0~10이고 클수록 좋고 크다. `version`은 그때 쓴 FFmpeg다.
+    OggEncode { quality: u8, version: String }
     /// 시트의 한 줄. `frames`는 앞에서부터 쓰는 칸의 수이고, 없으면 줄 전체를 쓴다.
     SheetRow { action: String, direction: Option<Direction>, frames: Option<u32> }
 }

@@ -19,6 +19,7 @@ import { ipc } from "./ipc";
 import {
   CATEGORY,
   isImage,
+  isSoundRow,
   moveFocus,
   RIGHTS,
   rowStatus,
@@ -26,6 +27,7 @@ import {
 } from "./logic";
 import { PresetDialog } from "./preset";
 import { PackDialog } from "./sheet";
+import { OggDialog } from "./sound";
 import { SourceDialog } from "./source";
 import { TagDialog } from "./tags";
 import { Choice, ErrorBox, Status, Thumb, useSize } from "./ui";
@@ -57,7 +59,7 @@ export function LibraryScreen(
   const rows = assets.data?.pages.flatMap((p) => p.rows) ?? [];
   const total = assets.data?.pages[0]?.total ?? 0;
   const [dialog, setDialog] = useState<
-    "source" | "preset" | "sheet" | "tags" | null
+    "source" | "preset" | "sheet" | "ogg" | "tags" | null
   >(null);
   const { busy, error, run } = useAction();
   const filtered = Boolean(
@@ -72,6 +74,7 @@ export function LibraryScreen(
 
   const picked = [...selected.values()];
   const images = picked.filter(isImage);
+  const sounds = picked.filter(isSoundRow);
   const approved = picked.filter((r) => r.state === "approved");
   const clear = () => setSelected(new Map());
   const convert = () => {
@@ -187,6 +190,16 @@ export function LibraryScreen(
           >
             시트로 묶기
           </button>
+          {sounds.length > 0 && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => setDialog("ogg")}
+            >
+              소리 {sounds.length}개를 OGG로
+            </button>
+          )}
           <button
             type="button"
             className="btn"
@@ -252,6 +265,20 @@ export function LibraryScreen(
             setDialog(null);
             clear();
             notify(`그림 ${images.length}개를 시트로 묶습니다.`);
+          }}
+        />
+      )}
+      {dialog === "ogg" && (
+        <OggDialog
+          project={project}
+          rows={sounds}
+          onClose={() => setDialog(null)}
+          onStarted={() => {
+            setDialog(null);
+            clear();
+            notify(
+              `소리 ${sounds.length}개를 OGG로 바꿉니다. 끝나면 검토 대기가 됩니다.`,
+            );
           }}
         />
       )}

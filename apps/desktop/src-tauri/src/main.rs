@@ -3,7 +3,10 @@
 mod commands;
 mod state;
 
-use tauri::{DragDropEvent, Emitter, Manager, RunEvent, WindowEvent, http::Response};
+use tauri::{
+    DragDropEvent, Emitter, Manager, RunEvent, WindowEvent,
+    http::{HeaderValue, Request, Response},
+};
 use tauri_plugin_dialog::DialogExt;
 
 use state::App;
@@ -30,6 +33,19 @@ fn main() {
                     Ok(image) => {
                         respond(200, image.mime, "max-age=31536000, immutable", image.bytes)
                     }
+                    Err(_) => respond(404, "text/plain", "no-store", vec![]),
+                });
+            });
+        })
+        .register_asynchronous_uri_scheme_protocol("sound", |cx, request, reply| {
+            let app = cx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let found = app
+                    .state::<App>()
+                    .library()
+                    .and_then(|lib| studio_workflow::serve::sound(&lib, request.uri().path()));
+                reply.respond(match found {
+                    Ok(sound) => respond_part(&request, sound.mime, sound.bytes),
                     Err(_) => respond(404, "text/plain", "no-store", vec![]),
                 });
             });
@@ -99,6 +115,7 @@ fn main() {
             commands::sheet_split,
             commands::sheet_unfold,
             commands::sheet_aseprite,
+            commands::sound_ogg,
             commands::svg_raster,
             commands::revision_findings,
             commands::revision_compare,
@@ -127,6 +144,26 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// 재생기가 부분을 요청하면 그 부분만 준다.
+fn respond_part(request: &Request<Vec<u8>>, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
+    let len = body.len();
+    let asked = request.headers().get("range").and_then(|r| r.to_str().ok());
+    let mut reply = match asked.and_then(|r| studio_workflow::serve::part(r, len)) {
+        Some(part) => {
+            let range = format!("bytes {}-{}/{len}", part.start, part.end - 1);
+            let mut reply = respond(206, mime, "no-store", body[part].to_vec());
+            if let Ok(range) = range.parse() {
+                reply.headers_mut().insert("content-range", range);
+            }
+            reply
+        }
+        None => respond(200, mime, "no-store", body),
+    };
+    let accepts = HeaderValue::from_static("bytes");
+    reply.headers_mut().insert("accept-ranges", accepts);
+    reply
 }
 
 fn respond(status: u16, mime: &str, cache: &str, body: Vec<u8>) -> Response<Vec<u8>> {

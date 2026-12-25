@@ -6,12 +6,14 @@ import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
 import {
   approvalProblem,
+  audioText,
   baseOf,
   cellGuess,
   errorAt,
   fitZoom,
   gridSize,
   hints,
+  isSoundRow,
   jobStatus,
   jobTitle,
   money,
@@ -86,6 +88,27 @@ describe("에셋 상태 문구", () => {
       "팔레트",
     );
     expect(rowStatus({ ...file, format: "hex" })).toBe("팔레트");
+  });
+  test("OGG로 바꾼 소리는 그림처럼 상태를 보여 준다", () => {
+    const file = { ...row, width: null, height: null };
+    const ogg = { ...file, format: "ogg", state: "in_review" } as const;
+    expect(rowStatus({ ...file, format: "mp3" })).toBe("원본");
+    expect(rowStatus({ ...ogg, revision_count: 2 })).toBe("검토 대기");
+    expect(rowStatus({ ...file, format: "ogg" })).toBe("보관만");
+    const sounds = [
+      { ...file, format: "m4a" },
+      { ...ogg, revision_count: 2 },
+      { ...file, format: "ogg" },
+      row,
+    ].map(isSoundRow);
+    expect(sounds).toEqual([true, true, false, false]);
+  });
+  test("소리의 정보를 읽기 좋게 쓴다", () => {
+    const text = (duration_ms: number, channels: number) =>
+      audioText({ duration_ms, channels, sample_rate: 44100 });
+    expect(text(1204, 2)).toBe("1.2초, 스테레오, 44,100Hz");
+    expect(text(125_000, 1)).toBe("2분 5초, 모노, 44,100Hz");
+    expect(text(59_960, 6)).toBe("1분 0초, 6채널, 44,100Hz");
   });
 });
 

@@ -31,7 +31,7 @@ use crate::{
     matte::{self, ModelFiles},
     pipeline,
     scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
-    sheet,
+    sheet, sound,
 };
 
 /// 다시 실행하는 데 필요한 모든 입력. `job.graph_json`에 저장한다.
@@ -42,6 +42,9 @@ pub enum JobSpec {
         #[serde(alias = "paths")]
         units: Vec<Unit>,
         options: ImportOptions,
+        /// 소리의 길이를 읽을 프로그램. 설정에서 찾고, 화면에서 받지 않는다.
+        #[serde(default)]
+        ffmpeg: Option<PathBuf>,
     },
     Pipeline {
         project_id: String,
@@ -79,6 +82,13 @@ pub enum JobSpec {
         project_id: String,
         input: PipelineInput,
         side: u32,
+    },
+    Ogg {
+        project_id: String,
+        inputs: Vec<PipelineInput>,
+        quality: u8,
+        /// 설정에서 찾은 프로그램. 화면에서 받지 않는다.
+        exe: PathBuf,
     },
     RemoveBackground {
         project_id: String,
@@ -184,6 +194,32 @@ impl JobSpec {
         })
     }
 
+    /// 소리마다 OGG로 바꾸는 작업.
+    pub fn ogg(
+        lib: &Library,
+        project_id: &str,
+        revision_ids: &[String],
+        quality: u8,
+        tool: &ToolInfo,
+    ) -> Result<Self> {
+        if let Some(problem) = &tool.problem {
+            return Err(problem.clone());
+        }
+        if quality > sound::MAX_QUALITY {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail(format!("품질은 0부터 {}까지입니다", sound::MAX_QUALITY)));
+        }
+        for id in revision_ids {
+            sound::check(&lib.read(|c| revision::get(c, id))?)?;
+        }
+        Ok(Self::Ogg {
+            project_id: project_id.to_owned(),
+            inputs: named(lib, revision_ids)?,
+            quality,
+            exe: tool.path.clone().unwrap_or_default().into(),
+        })
+    }
+
     /// 그림마다 배경을 지우는 작업.
     pub fn remove_background(
         lib: &Library,
@@ -227,6 +263,7 @@ impl JobSpec {
             | Self::SheetUnfold { .. }
             | Self::SheetAseprite { .. }
             | Self::SvgRaster { .. }
+            | Self::Ogg { .. }
             | Self::RemoveBackground { .. } => JobKind::Pipeline,
             Self::Download { .. } => JobKind::Maintenance,
             Self::Generate { .. } => JobKind::Generate,
@@ -246,6 +283,7 @@ impl JobSpec {
             | Self::SheetAseprite { project_id, .. }
             | Self::SvgRaster { project_id, .. }
             | Self::Generate { project_id, .. }
+            | Self::Ogg { project_id, .. }
             | Self::RemoveBackground { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         })
@@ -254,7 +292,9 @@ impl JobSpec {
     fn labels(&self) -> Vec<String> {
         match self {
             Self::Import { units, .. } => units.iter().map(|u| u.label.clone()).collect(),
-            Self::Pipeline { inputs, .. } | Self::RemoveBackground { inputs, .. } => {
+            Self::Pipeline { inputs, .. }
+            | Self::Ogg { inputs, .. }
+            | Self::RemoveBackground { inputs, .. } => {
                 inputs.iter().map(|i| i.label.clone()).collect()
             }
             Self::Download { .. } => model::background().map(|f| f.name.to_owned()).into(),
@@ -284,6 +324,7 @@ impl JobSpec {
             Self::SheetSplit { input, .. } => sheet::need(lib, std::slice::from_ref(input)),
             Self::SheetUnfold { .. } | Self::SheetAseprite { .. } => sheet::unfold_need(),
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
+            Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
             Self::RemoveBackground { .. } => matte::need(),
             Self::Download { .. } | Self::Generate { .. } => Amounts {
                 network: 1,
@@ -297,9 +338,12 @@ impl JobSpec {
     /// 항목 하나를 실행한다. 결과를 등록할 때 `item.succeed`를 같은 트랜잭션에서 부른다.
     fn run(&self, lib: &Library, services: &Services, index: usize, item: &Item) -> Result<()> {
         match self {
-            Self::Import { units, options } => {
-                import_file(lib, &units[index], options, item)?.error_if_rejected()
-            }
+            Self::Import {
+                units,
+                options,
+                ffmpeg,
+            } => import_file(lib, &units[index], options, ffmpeg.as_deref(), item)?
+                .error_if_rejected(),
             Self::Pipeline { inputs, recipe, .. } => {
                 pipeline::run(lib, &inputs[index].revision_id, recipe, item).map(drop)
             }
@@ -332,6 +376,12 @@ impl JobSpec {
                 input,
                 side,
             } => sheet::rasterize(lib, project_id, &input.revision_id, *side, item).map(drop),
+            Self::Ogg {
+                inputs,
+                quality,
+                exe,
+                ..
+            } => sound::to_ogg(lib, &inputs[index].revision_id, *quality, exe, item).map(drop),
             Self::RemoveBackground {
                 project_id,
                 inputs,
@@ -753,6 +803,7 @@ mod tests {
                     },
                     keep_unreadable: false,
                 },
+                ffmpeg: None,
             }
         }
     }

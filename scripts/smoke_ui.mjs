@@ -4,7 +4,7 @@
 //           cargo build -p asset-studio --features tauri/custom-protocol
 // STUDIO_SHOTS에 폴더를 주면 화면 사진을 남긴다.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { check, png, sleep, withApp } from "./app_driver.mjs";
@@ -247,9 +247,9 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   pick(broken);
   await run(`await press("가져오기"); await tick("읽지 못한 파일도 보관하기"); await press("파일 고르기"); await press("1개 가져오기"); await see("보관만"); await tick("읽지 못한 파일도 보관하기"); await press("라이브러리에서 보기"); await openTile("tiles"); await heading("tiles"); await see("Aseprite로 펼치기")`);
   pick(join(process.cwd(), "Cargo.toml"));
-  await run(`await press("설정"); await press("프로그램 고르기"); await see("입력값이 올바르지 않습니다")`);
+  await run(`await press("설정"); await press("Aseprite 고르기"); await see("입력값이 올바르지 않습니다")`);
   pick(join(process.cwd(), "target/debug/examples/fake_tool.exe"));
-  await run(`await press("프로그램 고르기"); await see("버전 1.3.0-시험"); await fill("동시에 쓸 코어 수", "0"); await press("저장"); await see("1부터"); await see("입력값이 올바르지 않습니다"); await fill("동시에 쓸 코어 수", "2"); await press("저장"); await see("설정을 저장했습니다")`);
+  await run(`await press("Aseprite 고르기"); await see("버전 1.3.0-시험"); await fill("동시에 쓸 코어 수", "0"); await press("저장"); await see("1부터"); await see("입력값이 올바르지 않습니다"); await fill("동시에 쓸 코어 수", "2"); await press("저장"); await see("설정을 저장했습니다")`);
   await shot("settings");
   const saved = JSON.parse(readFileSync(join(temp, "settings.json"), "utf8"));
   check("프로그램과 자원 상한을 확인하고 저장한다", saved.limits.threads === 2 && saved.tools.aseprite.endsWith("fake_tool.exe"));
@@ -294,6 +294,27 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("라이브러리"); await openTile("tiles"); await heading("tiles"); await press("Aseprite로 펼치기"); await see("시트에서 다시 변환합니다")`);
   await shot("aseprite");
   check("앱이 읽지 못한 파일을 외부 프로그램으로 펼친다", true);
+
+  // 소리 (REQ-M16-03, 04). FFmpeg 대신 시험용 실행 파일을 쓴다. 소리는 실제 파일이다.
+  const bin = join(temp, "ffmpeg");
+  mkdirSync(bin);
+  for (const name of ["ffmpeg.exe", "ffprobe.exe"]) copyFileSync(join(process.cwd(), "target/debug/examples/fake_tool.exe"), join(bin, name));
+  pick(join(bin, "ffmpeg.exe"));
+  await run(`await press("설정"); await press("FFmpeg 고르기"); await see("버전 9.1-시험 (GPLv3)")`);
+  await shot("settings-ffmpeg");
+  pick(join(process.cwd(), "tests/fixtures/audio/tone.wav"));
+  await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await see("변환 가능"); await press("라이브러리에서 보기"); await openTile("tone"); await heading("tone"); await see("0.5초, 모노, 22,050Hz")`);
+  const plays = `await wait("소리를 읽음", () => document.querySelector("audio")?.readyState >= 1); const a = document.querySelector("audio"); a.muted = true; a.currentTime = 0.2; await a.play(); return [a.src.split("/").pop(), a.duration, a.currentTime]`;
+  const [first, length, at] = await run(plays);
+  check("소리를 들어 볼 수 있고 자리를 옮긴다", Math.abs(length - 0.5) < 0.1 && at >= 0.2, [length, at]);
+  await run(`await fill("품질", "좋은 음질"); await press("OGG로 바꾸기"); await see("지금 상태: 검토 대기")`);
+  await shot("sound");
+  const [second] = await run(plays);
+  check("OGG로 바꾼 결과를 듣고 승인한다", second !== first && (await run(`await press("승인"); await see("지금 상태: 승인됨"); return true`)));
+  await run(`await press("목록"); (await tile("tone")).click(); await see("1개 선택"); await press("소리 1개를 OGG로"); await see("소리 1개의 원본에서")`);
+  await shot("sound-many");
+  await run(`await press("닫기"); await press("선택 해제")`);
+  check("목록에서 고른 소리를 한꺼번에 바꿀 수 있다", true);
 
   // 폴더와 ZIP (REQ-M02-06, 07)
   pick(join(process.cwd(), "tests/fixtures/bundle"));

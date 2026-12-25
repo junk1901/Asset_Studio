@@ -62,6 +62,7 @@ impl Env {
             &self.lib,
             &self.file(name, bytes).into(),
             &options,
+            None,
             &Item::default(),
         )
         .unwrap();

@@ -23,7 +23,7 @@
 | 3D 읽기 | gltf 1.4.1, ufbx 0.11.8, tobj 4.0.5 | 컴파일만 확인 |
 | 메시 | meshopt 0.7.0, xatlas C++ 원본 | 구 모델로 동작 확인 |
 | 3D 편집·렌더 | Blender 5.x, 사용자 설치 | 미설치·미검증 |
-| 영상 | FFmpeg, 사용자 설치 | 미설치·미검증 |
+| 영상·소리 | FFmpeg, 사용자 설치 | 9.1로 소리 변환 확인(T5-08). 영상은 미검증 |
 | 3D 화면 | three.js 0.188 | 컴파일만 확인 |
 | 설치본 | NSIS, 사용자 단위 | 미검증 |
 
@@ -113,6 +113,7 @@ PixelOE의 기존 알고리즘은 작아서 Rust로 옮길 수 있고, rembg와 
 | Node 24.19.0, npm 11.17.0 | 확인. npm과 `package-lock.json` 사용 |
 | Serena MCP | 연결됨. 빈 저장소라 분석할 코드가 없음 |
 | Rulesync 50.0.0 | 전역 설치됨, 프로젝트 설정 없음. 새로 만들지 않음 |
-| cargo-deny, tauri-cli, Blender, FFmpeg, Aseprite | 미설치. 설치는 승인 후 |
+| FFmpeg 9.1 essentials(gyan.dev, GPLv3) | 사용자 승인으로 winget 설치(2026-12-26) |
+| cargo-deny, tauri-cli, Blender, Aseprite | 미설치. 설치는 승인 후 |
 
 버전은 `rust-toolchain.toml`, `Cargo.lock`, `package-lock.json`으로 고정한다.

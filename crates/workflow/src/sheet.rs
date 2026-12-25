@@ -12,7 +12,7 @@ use studio_processing::{
     atlas::{self, Frame},
     decode, encode_png, svg,
 };
-use studio_storage::{Library, Source, asset, project, revision, rusqlite::Transaction};
+use studio_storage::{Library, Source, Stored, asset, project, revision, rusqlite::Transaction};
 
 use crate::{Item, jobs::PipelineInput, pipeline, scheduler::Amounts};
 
@@ -65,10 +65,6 @@ pub(crate) fn save(
     item: &Item,
     record: impl FnOnce(&Transaction<'_>, &Saved<'_>) -> Result<String>,
 ) -> Result<String> {
-    let attempt = item
-        .attempt
-        .as_ref()
-        .ok_or_else(|| AppError::new(ErrorCode::Internal).with_detail("작업 기록이 없습니다"))?;
     let image = made.image;
     let png = encode_png(image)?;
     let json = made.sheet.map(serde_json::to_vec).transpose()?;
@@ -94,21 +90,44 @@ pub(crate) fn save(
             "has_transparency": image.pixels().any(|p| p.0[3] < 255)
         }),
     };
-    let staged = lib.stage(item.job_id.as_deref(), &sources, &item.cancel)?;
-    item.wait_turn()?;
-    staged.commit(&formats, |tx, files| {
-        let hash = &files[0].hash;
-        asset::insert_media(tx, hash, &media)?;
-        let id = record(
-            tx,
-            &Saved {
-                hash,
+    store(
+        lib,
+        (&sources, &formats),
+        &media,
+        findings,
+        item,
+        |tx, files, node_run_id| {
+            let saved = Saved {
+                hash: &files[0].hash,
                 sheet: json.as_ref().map(|_| files[1].hash.as_str()),
                 mask: mask.as_ref().and(files.last()).map(|f| f.hash.as_str()),
-                node_run_id: &attempt.node_id,
+                node_run_id,
                 file_name: made.file_name,
-            },
-        )?;
+            };
+            record(tx, &saved)
+        },
+    )
+}
+
+/// 결과 파일을 저장소에 넣고, `record`가 만든 리비전에 검사 결과와 작업의 성공을 함께 기록한다.
+/// `media`는 첫 파일의 정보다. `record`는 넣은 파일과 작업 기록의 ID를 받는다.
+pub(crate) fn store(
+    lib: &Library,
+    (sources, formats): (&[Source<'_>], &[&str]),
+    media: &asset::MediaMeta,
+    findings: &[studio_core::Finding],
+    item: &Item,
+    record: impl FnOnce(&Transaction<'_>, &[Stored], &str) -> Result<String>,
+) -> Result<String> {
+    let attempt = item
+        .attempt
+        .as_ref()
+        .ok_or_else(|| AppError::new(ErrorCode::Internal).with_detail("작업 기록이 없습니다"))?;
+    let staged = lib.stage(item.job_id.as_deref(), sources, &item.cancel)?;
+    item.wait_turn()?;
+    staged.commit(formats, |tx, files| {
+        asset::insert_media(tx, &files[0].hash, media)?;
+        let id = record(tx, files, &attempt.node_id)?;
         revision::set_findings(tx, &id, findings)?;
         let output = JobOutput::Revision {
             revision_id: id.clone(),
@@ -118,7 +137,7 @@ pub(crate) fn save(
     })
 }
 
-fn stem(name: &str) -> &str {
+pub(crate) fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 

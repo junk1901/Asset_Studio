@@ -17,6 +17,10 @@ const TOOL: Record<ToolKind, { name: string; use: string }> = {
     name: "Aseprite",
     use: "앱이 직접 읽지 못하는 ASE 파일(타일맵 등)을 시트로 펼칩니다. 없어도 다른 기능은 그대로 씁니다.",
   },
+  ffmpeg: {
+    name: "FFmpeg",
+    use: "WAV, MP3, M4A의 길이를 읽고 OGG로 바꿉니다. 앱에 들어 있지 않으므로 따로 설치해야 합니다. 없어도 소리의 원본은 보관합니다.",
+  },
 };
 
 export function SettingsScreen({ notify }: Screen) {
@@ -61,7 +65,7 @@ function Tool({ tool }: { tool: ToolInfo }) {
           disabled={busy}
           onClick={() => run(() => ipc.toolPick(tool.kind))}
         >
-          프로그램 고르기
+          {name} 고르기
         </button>
         <button
           type="button"
@@ -69,7 +73,7 @@ function Tool({ tool }: { tool: ToolInfo }) {
           disabled={busy}
           onClick={() => run(() => ipc.toolReset(tool.kind))}
         >
-          다시 찾기
+          {name} 다시 찾기
         </button>
       </div>
     </section>

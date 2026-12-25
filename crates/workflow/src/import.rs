@@ -20,6 +20,7 @@ use crate::{
     Item,
     bundle::{Part, Unit},
     scheduler::Amounts,
+    sound,
 };
 
 /// 경로가 길면 Windows 파일 창은 `그림20~1.png` 같은 짧은 이름을 준다. 원래 이름으로 바꾼다.
@@ -57,11 +58,13 @@ pub fn need(unit: &Unit) -> Amounts {
 }
 
 /// 파일 하나나 묶음 하나를 가져온다. 파일이 잘못된 경우는 보고서의 `error`로, 라이브러리 문제와
-/// 취소는 `Err`로 돌려준다. 앞의 경우에는 나머지 파일을 계속 처리할 수 있다.
+/// 취소는 `Err`로 돌려준다. 앞의 경우에는 나머지 파일을 계속 처리할 수 있다. `ffmpeg`가 없으면 소리는
+/// 길이를 읽지 않고 보관만 한다.
 pub fn import_file(
     lib: &Library,
     unit: &Unit,
     options: &ImportOptions,
+    ffmpeg: Option<&Path>,
     item: &Item,
 ) -> Result<ImportReport> {
     let mut report = ImportReport {
@@ -86,16 +89,35 @@ pub fn import_file(
     // 먼저 복사하고 사본을 검사한다. 검사하는 사이 원본이 바뀌어도 결과가 어긋나지 않는다.
     let sources: Vec<_> = unit.parts().map(|p| Source::Open(p)).collect();
     let mut staged = lib.stage(item.job_id.as_deref(), &sources, &item.cancel)?;
-    let found = probe_file(&staged.path(0), &report.file_name, &limits)?;
+    let mut found = probe_file(&staged.path(0), &report.file_name, &limits)?;
     item.cancel.check()?;
+    let sound = sound::readable(&found.format);
+    if sound {
+        let read = ffmpeg
+            .ok_or_else(|| {
+                AppError::new(ErrorCode::ToolMissing)
+                    .with_detail("FFmpeg가 있어야 소리의 길이를 읽고 OGG로 바꿀 수 있습니다")
+            })
+            .and_then(|exe| {
+                studio_adapters::ffmpeg::probe(exe, &staged.path(0), &found.format, &item.cancel)
+            });
+        item.cancel.check()?;
+        match read {
+            Ok(audio) => {
+                (found.grade, found.error) = (SupportGrade::Transform, None);
+                found.meta = sound::media(&audio).meta;
+            }
+            Err(e) => found.error = Some(e),
+        }
+    }
     report.format = found.format;
     report.grade = found.grade;
     report.width = found.width;
     report.height = found.height;
     report.warnings = found.warnings;
     report.error = found.error;
-    // 다른 파일을 가리키는 형식은 아직 그리지 못해도 무엇인지 알므로 묻지 않고 보관한다.
-    let keep = options.keep_unreadable || links::bytes_to_read(&report.format).is_some();
+    // 소리와, 다른 파일을 가리키는 형식은 읽지 못해도 무엇인지 알므로 묻지 않고 보관한다.
+    let keep = options.keep_unreadable || sound || links::bytes_to_read(&report.format).is_some();
     if let Some(e) = &report.error
         && (!keep || e.code == ErrorCode::FileEmpty)
     {
@@ -152,11 +174,11 @@ pub fn import_file(
         height: found.height,
         meta: found.meta,
     };
-    // 여러 파일에 같은 분류를 고르므로, 내용으로 확실히 아는 팔레트는 따로 분류한다.
-    let category = if media.kind == MediaKind::Palette {
-        Category::Palette
-    } else {
-        options.category
+    // 여러 파일에 같은 분류를 고르므로, 내용으로 확실히 아는 팔레트와 소리는 따로 분류한다.
+    let category = match media.kind {
+        MediaKind::Palette => Category::Palette,
+        MediaKind::Audio => Category::Audio,
+        _ => options.category,
     };
     let formats: Vec<_> = formats.iter().map(String::as_str).collect();
     item.wait_turn()?;
@@ -262,7 +284,14 @@ mod tests {
                 .unwrap()
         }
         fn import(&self, path: &Path, o: &ImportOptions) -> ImportReport {
-            import_file(&self.lib, &path.to_owned().into(), o, &Item::default()).unwrap()
+            import_file(
+                &self.lib,
+                &path.to_owned().into(),
+                o,
+                None,
+                &Item::default(),
+            )
+            .unwrap()
         }
     }
 
@@ -391,7 +420,7 @@ mod tests {
         let zip = env.file("팩.zip", &bundle::tests::zip(files));
         bundle::scan(vec![zip])
             .iter()
-            .map(|u| import_file(&env.lib, u, o, &Item::default()).unwrap())
+            .map(|u| import_file(&env.lib, u, o, None, &Item::default()).unwrap())
             .collect()
     }
 
@@ -546,6 +575,7 @@ mod tests {
             &env.lib,
             &env.file("a.png", &picture()).into(),
             &bad,
+            None,
             &Item::default(),
         );
         assert!(e.is_err());

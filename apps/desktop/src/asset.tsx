@@ -20,6 +20,7 @@ import {
   isAse,
   isImage,
   isPalette,
+  isSound,
   missingText,
   money,
   ORIGIN,
@@ -38,6 +39,7 @@ import {
   SheetPanel,
   VectorPanel,
 } from "./sheet";
+import { OggPanel, SoundView } from "./sound";
 import { SourceDialog } from "./source";
 import { TagDialog } from "./tags";
 import {
@@ -177,6 +179,7 @@ function Detail(
   if (!right || !original) return null;
 
   const image = isImage(right);
+  const sound = isSound(original.format);
   const FilePanel = right.format === "svg" ? VectorPanel : SheetPanel;
   const base = baseOf(revisions, right);
   const rightShown = preview
@@ -211,6 +214,8 @@ function Detail(
             dot={fits ? spec.pixel_size : 1}
             spot={spot}
           />
+        ) : sound ? (
+          <SoundView revision={right} />
         ) : (
           <p className="panel">
             {isPalette(right.format)
@@ -242,7 +247,7 @@ function Detail(
         )}
       </div>
       <div className="space-y-4">
-        {image && (
+        {(image || found.length > 0) && (
           <Findings
             findings={found}
             original={!preview && right.origin === "original"}
@@ -332,13 +337,21 @@ function Detail(
             고치기
           </button>
         </section>
-        {image && !preview && (
+        {(image || (sound && right.format === "ogg")) && !preview && (
           <Decide
             key={`${right.id}${right.state}`}
             project={project}
             revision={right}
             findings={findings.data ?? []}
             onDecided={props.onDecided}
+          />
+        )}
+        {sound && (
+          <OggPanel
+            key={`ogg${original.id}`}
+            project={project}
+            original={original}
+            onSaved={pick}
           />
         )}
         {isAse(right.format) && !preview && (
@@ -469,18 +482,20 @@ function Strip(props: {
           </button>
         ))}
       </div>
-      <Choice
-        inline
-        label="왼쪽에 비교할 그림"
-        value={props.left ?? ""}
-        options={Object.fromEntries([
-          ["", "없음"],
-          ...oldestFirst
-            .filter((r) => r.id !== props.right && isImage(r))
-            .map((r) => [r.id, revisionName(r)]),
-        ])}
-        onChange={props.setLeft}
-      />
+      {oldestFirst.some(isImage) && (
+        <Choice
+          inline
+          label="왼쪽에 비교할 그림"
+          value={props.left ?? ""}
+          options={Object.fromEntries([
+            ["", "없음"],
+            ...oldestFirst
+              .filter((r) => r.id !== props.right && isImage(r))
+              .map((r) => [r.id, revisionName(r)]),
+          ])}
+          onChange={props.setLeft}
+        />
+      )}
     </section>
   );
 }

@@ -31,6 +31,7 @@ fn tc_m24_04_page_can_only_load_its_own_content() {
     let rules: Vec<_> = csp.split("; ").collect();
     assert!(rules.contains(&"default-src 'self'"));
     assert!(rules.contains(&"img-src 'self' http://thumb.localhost http://preview.localhost"));
+    assert!(rules.contains(&"media-src http://sound.localhost"));
     assert!(rules.contains(&"connect-src ipc: http://ipc.localhost"));
     for word in ["unsafe", "*", "https:", "data:"] {
         assert!(!csp.contains(word), "{word}");

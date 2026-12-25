@@ -17,6 +17,7 @@ fn places(kind: ToolKind) -> (&'static str, &'static [&'static str]) {
             "Aseprite.exe",
             &["Aseprite", r"Steam\steamapps\common\Aseprite"],
         ),
+        ToolKind::Ffmpeg => ("ffmpeg.exe", &[r"ffmpeg\bin"]),
     }
 }
 
@@ -38,21 +39,51 @@ fn candidates(kind: ToolKind) -> Vec<PathBuf> {
 
 /// 실행해서 그 프로그램이 맞는지 확인하고 버전을 읽는다.
 pub fn probe(kind: ToolKind, exe: &Path) -> Result<String> {
-    let said = run(&Run {
-        exe,
-        args: &[OsStr::new("--version")],
-        dir: &std::env::temp_dir(),
-        limit: Duration::from_secs(10),
-        cancel: &Cancel::default(),
-    })?;
-    let ToolKind::Aseprite = kind;
-    said.lines()
-        .find_map(|l| l.trim().strip_prefix("Aseprite "))
-        .map(|v| v.chars().take(40).collect())
-        .ok_or_else(|| {
-            AppError::new(ErrorCode::ToolFailed)
-                .with_detail(format!("Aseprite가 아닙니다: {}", exe.display()))
+    let ask = |args: &[&str]| {
+        run(&Run {
+            exe,
+            args: &args.iter().map(OsStr::new).collect::<Vec<_>>(),
+            dir: &std::env::temp_dir(),
+            limit: Duration::from_secs(10),
+            cancel: &Cancel::default(),
         })
+    };
+    let (name, flag, start) = match kind {
+        ToolKind::Aseprite => ("Aseprite", "--version", "Aseprite "),
+        ToolKind::Ffmpeg => ("FFmpeg", "-version", "ffmpeg version "),
+    };
+    let failed = |why: String| AppError::new(ErrorCode::ToolFailed).with_detail(why);
+    let said = ask(&[flag])?;
+    let version: String = said
+        .lines()
+        .find_map(|l| l.trim().strip_prefix(start))
+        .map(|v| v.chars().take(40).collect())
+        .ok_or_else(|| failed(format!("{name}가 아닙니다: {}", exe.display())))?;
+    if kind == ToolKind::Aseprite {
+        return Ok(version);
+    }
+    check_exe(&exe.with_file_name("ffprobe.exe"))?;
+    let made = ask(&["-hide_banner", "-encoders"])?;
+    let can = |l: &str| l.split_whitespace().nth(1) == Some("libvorbis");
+    if !made.lines().any(can) {
+        return Err(failed(
+            "OGG(Vorbis)를 만드는 libvorbis가 없는 FFmpeg입니다".into(),
+        ));
+    }
+    let version = version.split(' ').next().unwrap_or_default();
+    Ok(format!("{version} ({})", licence(&said)))
+}
+
+/// 빌드할 때 고른 것에 따라 FFmpeg의 라이선스가 달라진다.
+fn licence(said: &str) -> &'static str {
+    let has = |flag: &str| said.split_whitespace().any(|w| w == flag);
+    match (has("--enable-gpl"), has("--enable-version3")) {
+        _ if has("--enable-nonfree") => "재배포 금지",
+        (true, true) => "GPLv3",
+        (true, false) => "GPLv2 이상",
+        (false, true) => "LGPLv3",
+        (false, false) => "LGPLv2.1 이상",
+    }
 }
 
 /// 사용자가 고른 것을 쓰고, 고르지 않았으면 찾아본다.
@@ -86,7 +117,7 @@ fn look(kind: ToolKind, places: Vec<PathBuf>) -> ToolInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::process::tests::fake;
+    use crate::{ffmpeg, process::tests::fake};
 
     #[test]
     fn tc_m18_01_missing_tool_is_reported_and_found_one_is_probed() {
@@ -103,9 +134,37 @@ mod tests {
     }
 
     #[test]
+    fn tc_m16_03_ffmpeg_must_be_able_to_make_vorbis() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = ffmpeg::fake(&fake(), &dir.path().join("full"));
+        assert_eq!(probe(ToolKind::Ffmpeg, &exe).unwrap(), "9.1-시험 (GPLv3)");
+
+        let without = ffmpeg::fake(&fake(), &dir.path().join("lgpl"));
+        let e = probe(ToolKind::Ffmpeg, &without).unwrap_err();
+        assert!(e.detail.unwrap().contains("Vorbis"));
+
+        std::fs::remove_file(exe.with_file_name("ffprobe.exe")).unwrap();
+        let e = probe(ToolKind::Ffmpeg, &exe).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ToolMissing);
+        assert!(e.detail.unwrap().contains("ffprobe.exe"));
+    }
+
+    #[test]
+    fn licence_is_read_from_how_it_was_built() {
+        let said = |c: &str| licence(&format!("ffmpeg version 9\nconfiguration: {c}"));
+        assert_eq!(said("--enable-gpl --enable-version3"), "GPLv3");
+        assert_eq!(said("--enable-gpl"), "GPLv2 이상");
+        assert_eq!(said("--enable-version3"), "LGPLv3");
+        assert_eq!(said("--enable-shared"), "LGPLv2.1 이상");
+        assert_eq!(said("--enable-gpl --enable-nonfree"), "재배포 금지");
+    }
+
+    #[test]
     fn other_programs_are_not_taken_for_the_tool() {
         let system = std::env::var_os("SystemRoot").unwrap();
         let other = Path::new(&system).join(r"System32\where.exe");
-        assert!(probe(ToolKind::Aseprite, &other).is_err());
+        for kind in ToolKind::ALL {
+            assert!(probe(*kind, &other).is_err(), "{kind:?}");
+        }
     }
 }

@@ -190,6 +190,15 @@ pub struct Finding {
     pub evidence: serde_json::Value,
 }
 
+/// 소리 파일에 적힌 정보.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AudioInfo {
+    pub duration_ms: u32,
+    pub channels: u32,
+    pub sample_rate: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Revision {
@@ -208,6 +217,8 @@ pub struct Revision {
     pub height: Option<u32>,
     /// 프레임으로 펼칠 수 있는 움직이는 그림인가.
     pub animated: bool,
+    /// FFmpeg로 읽은 소리만 있다.
+    pub audio: Option<AudioInfo>,
     pub created_at: i64,
 }
 
@@ -240,7 +251,7 @@ pub struct ExportRequest {
     pub project_id: String,
     pub target_dir: String,
     pub usage: ExportUsage,
-    /// 비우면 프로젝트의 승인된 이미지를 모두 내보낸다.
+    /// 비우면 프로젝트의 승인된 그림과 OGG를 모두 내보낸다.
     pub items: Vec<ExportItemRequest>,
 }
 

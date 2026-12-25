@@ -1,4 +1,4 @@
-//! 화면이 주소로 읽는 이미지. 주소에는 리비전 ID와 크기만 오고, 파일 경로는 받지 않는다.
+//! 화면이 주소로 읽는 이미지와 소리. 주소에는 리비전 ID와 크기만 오고, 파일 경로는 받지 않는다.
 
 use std::{
     fs,
@@ -24,6 +24,30 @@ pub struct Served {
     pub bytes: Vec<u8>,
 }
 
+/// `/<리비전 ID>`의 소리. 승인하기 전에 들어 볼 수 있게 한다.
+pub fn sound(lib: &Library, path: &str) -> Result<Served> {
+    let file = lib.read(|c| revision::get(c, path.trim_start_matches('/')))?;
+    let mime = mime(&file.format)
+        .filter(|m| m.starts_with("audio/"))
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(path))?;
+    Ok(Served {
+        mime,
+        bytes: lib.read_blob(&file.hash)?,
+    })
+}
+
+/// 재생기가 달라고 한 부분(`bytes=100-199`, `bytes=100-`). 답할 수 없는 요청이면 없다.
+/// 이것이 없으면 중간으로 건너뛰지 못한다.
+pub fn part(asked: &str, len: usize) -> Option<std::ops::Range<usize>> {
+    let (from, to) = asked.strip_prefix("bytes=")?.split_once('-')?;
+    let from = from.parse().ok()?;
+    let to = match to {
+        "" => len,
+        to => to.parse::<usize>().ok()?.saturating_add(1).min(len),
+    };
+    (from < to).then_some(from..to)
+}
+
 /// `/<리비전 ID>/<크기>`의 이미지. 크기는 128, 256, 512, full 가운데 하나다.
 pub fn image(lib: &Library, path: &str) -> Result<Served> {
     let unknown = || AppError::new(ErrorCode::NotFound).with_detail(path);
@@ -36,7 +60,7 @@ pub fn image(lib: &Library, path: &str) -> Result<Served> {
     }
     let file = lib.read(|c| revision::get(c, id))?;
     if size == "full"
-        && let Some(mime) = mime(&file.format)
+        && let Some(mime) = mime(&file.format).filter(|m| m.starts_with("image/"))
     {
         return Ok(Served {
             mime,
@@ -84,6 +108,24 @@ mod tests {
     use crate::testing::Env;
     use studio_core::SourceOrigin;
     use studio_processing::{Limits, Rgba, RgbaImage, decode};
+
+    #[test]
+    fn parts_of_a_sound_can_be_asked_for() {
+        assert_eq!(part("bytes=0-", 10), Some(0..10));
+        assert_eq!(part("bytes=3-5", 10), Some(3..6));
+        assert_eq!(part("bytes=3-99", 10), Some(3..10), "끝을 넘으면 끝까지");
+        for bad in [
+            "bytes=10-",
+            "bytes=5-3",
+            "bytes=-3",
+            "bytes=0-1,4-5",
+            "3-5",
+            "",
+        ] {
+            assert_eq!(part(bad, 10), None, "{bad}");
+        }
+        assert_eq!(part("bytes=0-", 0), None);
+    }
 
     fn size(bytes: &[u8]) -> (u32, u32) {
         decode(bytes, &Limits::default())
