@@ -25,7 +25,9 @@ import {
   RIGHTS,
   rowStatus,
   STATE,
+  withOutline,
   withSnap,
+  withStep,
 } from "./logic";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
 import { SheetPanel } from "./sheet";
@@ -532,6 +534,15 @@ const FIT: Record<Fit, string> = {
   original: "크기 유지",
 };
 
+const within = (s: string, low: number, high: number) =>
+  Math.min(high, Math.max(low, Math.trunc(Number(s)) || low));
+const toHex = (color: [number, number, number]) =>
+  `#${color.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+const fromHex = (hex: string): [number, number, number] => {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return [n >> 16, (n >> 8) & 255, n & 255];
+};
+
 /** `base`에서 다시 변환한다. 저장하기 전에는 아무것도 남지 않는다. */
 function Settings(props: {
   project: Project;
@@ -580,13 +591,18 @@ function Settings(props: {
   const alpha = recipe.nodes.find((n) => n.type === "alpha_clean");
   const scale = recipe.nodes.find((n) => n.key === "scale");
   const snap = recipe.nodes.find((n) => n.type === "pixel_snap");
-  const setSnap = (value: { cell: number | null } | null) => {
+  const palette = recipe.nodes.find((n) => n.type === "palette_map");
+  const outline = recipe.nodes.find((n) => n.type === "outline");
+  const stabilize = recipe.nodes.find((n) => n.type === "stabilize");
+  const has = (key: string) => recipe.nodes.some((n) => n.key === key);
+  const update = (next: Recipe) => {
     props.onPreview(null);
-    setEdited(withSnap(recipe, value));
+    setEdited(next);
   };
-  const change = (key: string, params: object) => {
-    props.onPreview(null);
-    setEdited({
+  const setSnap = (value: { cell: number | null } | null) =>
+    update(withSnap(recipe, value));
+  const change = (key: string, params: object) =>
+    update({
       ...recipe,
       nodes: recipe.nodes.map((n) =>
         n.key === key
@@ -594,7 +610,6 @@ function Settings(props: {
           : n,
       ),
     });
-  };
   const working = busy || job.working;
   return (
     <section className="panel space-y-3">
@@ -655,6 +670,94 @@ function Settings(props: {
             // 숫자가 아니면 0을 보내 허용 범위를 안내받는다.
             setSnap({ cell: s.trim() === "" ? null : Number(s) || 0 });
           }}
+        />
+      )}
+      {palette?.type === "palette_map" && (
+        <CheckBox
+          checked={palette.params.dither > 0}
+          onChange={(on) => change("palette", { dither: on ? 50 : 0 })}
+        >
+          디더링 (팔레트에 없는 색을 두 색의 무늬로 나타냅니다)
+        </CheckBox>
+      )}
+      {palette?.type === "palette_map" && palette.params.dither > 0 && (
+        <TextField
+          label="디더링 세기 (1~100)"
+          type="number"
+          value={String(palette.params.dither)}
+          onChange={(s) => change("palette", { dither: within(s, 1, 100) })}
+        />
+      )}
+      <CheckBox
+        checked={has("despeckle")}
+        onChange={(on) =>
+          update(
+            withStep(
+              recipe,
+              "despeckle",
+              on ? { type: "despeckle", params: {} } : null,
+            ),
+          )
+        }
+      >
+        혼자 있는 픽셀 없애기 (눈의 빛처럼 한 픽셀짜리 그림도 사라집니다)
+      </CheckBox>
+      <CheckBox
+        checked={outline !== undefined}
+        onChange={(on) =>
+          update(withOutline(recipe, on ? { color: null } : null))
+        }
+      >
+        외곽선 두르기
+      </CheckBox>
+      {outline?.type === "outline" && (
+        <div className="flex flex-wrap items-center gap-3">
+          <CheckBox
+            checked={outline.params.color === null}
+            onChange={(on) =>
+              update(withOutline(recipe, { color: on ? null : [0, 0, 0] }))
+            }
+          >
+            가장 어두운 색으로
+          </CheckBox>
+          {outline.params.color && (
+            <label className="flex items-center gap-2">
+              외곽선 색
+              <input
+                type="color"
+                value={toHex(outline.params.color)}
+                onChange={(e) =>
+                  update(
+                    withOutline(recipe, { color: fromHex(e.target.value) }),
+                  )
+                }
+              />
+            </label>
+          )}
+        </div>
+      )}
+      {base.recipe && (
+        <CheckBox
+          checked={stabilize !== undefined}
+          onChange={(on) =>
+            update(
+              withStep(
+                recipe,
+                "stabilize",
+                on ? { type: "stabilize", params: { tolerance: 4 } } : null,
+              ),
+            )
+          }
+        >
+          프레임 사이의 깜빡임 줄이기
+        </CheckBox>
+      )}
+      {stabilize?.type === "stabilize" && (
+        <TextField
+          label="깜빡임으로 볼 색 차이 (1~20)"
+          type="number"
+          value={String(stabilize.params.tolerance)}
+          onChange={(s) => change("stabilize", { tolerance: within(s, 1, 20) })}
         />
       )}
       <ErrorBox error={error ?? job.error} />

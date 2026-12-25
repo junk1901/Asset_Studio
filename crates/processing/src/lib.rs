@@ -5,6 +5,7 @@ pub mod atlas;
 pub mod check;
 pub mod contrast;
 pub mod decode;
+pub mod finish;
 pub mod pixel;
 pub mod probe;
 pub mod recipe;

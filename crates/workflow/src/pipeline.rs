@@ -109,7 +109,10 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             Op::AlphaClean(_)
             | Op::PixelSnap(_)
             | Op::CropTrim(_)
+            | Op::Stabilize(_)
             | Op::PaletteMap(_)
+            | Op::Despeckle(_)
+            | Op::Outline(_)
             | Op::SheetPack(_)
             | Op::SheetSplit(_)
             | Op::SheetUnfold(_) => size,

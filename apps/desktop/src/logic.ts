@@ -11,6 +11,7 @@ import type { JobState } from "./bindings/JobState";
 import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
+import type { PixelResize } from "./bindings/PixelResize";
 import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
 import type { RevisionState } from "./bindings/RevisionState";
@@ -173,21 +174,30 @@ export function approvalProblem(
   return null;
 }
 
-/** 가짜 도트의 격자를 맞추는 단계를 켜거나 끈다. `cell`이 `null`이면 칸 크기를 자동으로 찾는다. */
-export function withSnap(
+/** 단계의 순서. 색을 맞추기 전에 떨림을 없애고, 맞춘 뒤에 도트를 다듬는다. */
+const STEPS = [
+  ...["alpha", "snap", "trim", "scale", "room", "pad"],
+  ...["stabilize", "palette", "despeckle", "outline", "dots"],
+];
+
+type Step = Node extends infer N
+  ? N extends { type: string; params: unknown }
+    ? Pick<N, "type" | "params">
+    : never
+  : never;
+
+/** 이름이 `key`인 단계를 넣거나 바꾼다. `step`이 null이면 뺀다. */
+export function withStep(
   recipe: Recipe,
-  snap: { cell: number | null } | null,
+  key: string,
+  step: Step | null,
 ): Recipe {
-  const nodes: Node[] = recipe.nodes.filter((n) => n.type !== "pixel_snap");
-  if (snap) {
-    const at = nodes.findIndex((n) => n.type === "alpha_clean") + 1;
-    nodes.splice(at, 0, {
-      key: "snap",
-      type: "pixel_snap",
-      params: snap,
-      version: 1,
-      inputs: {},
-    });
+  const nodes: Node[] = recipe.nodes.filter((n) => n.key !== key);
+  if (step) {
+    const rank = STEPS.indexOf(key);
+    const at = nodes.findIndex((n) => STEPS.indexOf(n.key) > rank);
+    const node = { ...step, key, version: 1, inputs: {} } as Node;
+    nodes.splice(at < 0 ? nodes.length : at, 0, node);
   }
   let from = "$input";
   return {
@@ -195,16 +205,56 @@ export function withSnap(
     nodes: nodes.map((n): Node => {
       const inputs = { image: from };
       from = `${n.key}.image`;
-      // 찾은 도트를 다시 늘리면 칸 크기가 고르지 않게 된다.
-      if (n.key === "scale" && n.type === "pixel_resize")
-        return {
-          ...n,
-          inputs,
-          params: { ...n.params, fit: snap ? "original" : "contain" },
-        };
       return { ...n, inputs };
     }),
   };
+}
+
+const scaled = (recipe: Recipe, change: (p: PixelResize) => PixelResize) => ({
+  ...recipe,
+  nodes: recipe.nodes.map((n) =>
+    n.key === "scale" && n.type === "pixel_resize"
+      ? { ...n, params: change(n.params) }
+      : n,
+  ),
+});
+
+/** 격자 맞추기를 넣거나 뺀다. */
+export function withSnap(
+  recipe: Recipe,
+  snap: { cell: number | null } | null,
+): Recipe {
+  const step = snap && ({ type: "pixel_snap", params: snap } as const);
+  // 찾은 도트를 다시 늘리면 칸 크기가 고르지 않게 된다.
+  const fit = snap ? "original" : "contain";
+  return scaled(withStep(recipe, "snap", step), (p) => ({ ...p, fit }));
+}
+
+/** 외곽선을 넣거나 뺀다. 선이 그림 밖으로 나가지 않도록 둘레를 한 도트씩 비운다. */
+export function withOutline(
+  recipe: Recipe,
+  outline: { color: [number, number, number] | null } | null,
+): Recipe {
+  const had = recipe.nodes.some((n) => n.key === "room");
+  const by = Number(had) * 2 - Number(outline !== null) * 2;
+  const room = { left: 1, top: 1, right: 1, bottom: 1 };
+  const spaced = withStep(
+    recipe,
+    "room",
+    outline && { type: "pad", params: room },
+  );
+  return scaled(
+    withStep(
+      spaced,
+      "outline",
+      outline && { type: "outline", params: outline },
+    ),
+    (p) => ({
+      ...p,
+      width: Math.max(1, p.width + by),
+      height: Math.max(1, p.height + by),
+    }),
+  );
 }
 
 /** 변환을 시작할 리비전. 원본이거나, 프레임으로 나누거나 묶은 시트다. */

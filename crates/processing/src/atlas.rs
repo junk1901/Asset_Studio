@@ -388,16 +388,16 @@ impl AseSheet {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rayon::prelude::*;
     use studio_core::{Direction, SheetRow};
 
     /// 시드로 정해지는 난수(xorshift).
-    struct Dice(u32);
+    pub(crate) struct Dice(pub u32);
 
     impl Dice {
-        fn roll(&mut self, below: u32) -> u32 {
+        pub(crate) fn roll(&mut self, below: u32) -> u32 {
             self.0 ^= self.0 << 13;
             self.0 ^= self.0 >> 17;
             self.0 ^= self.0 << 5;
