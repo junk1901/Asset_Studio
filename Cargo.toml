@@ -57,5 +57,6 @@ pxfm.opt-level = 2
 rayon.opt-level = 2
 rayon-core.opt-level = 2
 sha2.opt-level = 2
+studio-processing.opt-level = 2
 zune-core.opt-level = 2
 zune-jpeg.opt-level = 2

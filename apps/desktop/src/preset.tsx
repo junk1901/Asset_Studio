@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { AnchorKind } from "./bindings/AnchorKind";
 import type { Project } from "./bindings/Project";
+import type { ScaleMethod } from "./bindings/ScaleMethod";
 import type { StylePreset } from "./bindings/StylePreset";
 import { NO_FILTER, useAction, useAssets, usePresets } from "./data";
 import { ipc } from "./ipc";
@@ -27,6 +28,10 @@ const ANCHOR: Record<AnchorKind, string> = {
   ground_center: "발밑 가운데",
   center: "그림 가운데",
   custom: "직접 지정",
+};
+export const SCALE: Record<ScaleMethod, string> = {
+  nearest: "가장 가까운 픽셀 (빠름)",
+  contrast: "대비 살리기 (가는 윤곽선 유지)",
 };
 export const ALPHA = {
   binary: "두 단계(투명, 불투명)",
@@ -154,6 +159,12 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
                 setSpec({ ...spec, anchor: { ...spec.anchor, y } }),
               )}
             </div>
+            <Choice
+              label="줄이는 방법"
+              value={spec.scale.method}
+              options={SCALE}
+              onChange={(method) => setSpec({ ...spec, scale: { method } })}
+            />
             <div className="grid grid-cols-2 gap-3">
               <Choice
                 label="투명도"

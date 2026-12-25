@@ -3,15 +3,15 @@ use std::sync::LazyLock;
 use image::{Rgba, RgbaImage, imageops};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use studio_core::{AlphaMode, AppError, DiffStats, ErrorCode, Result, VerticalAlign};
+use studio_core::{AlphaMode, AppError, DiffStats, ErrorCode, Result, ScaleMethod, VerticalAlign};
 
-use crate::Limits;
+use crate::{Limits, contrast::resize_contrast};
 
 fn invalid(detail: impl ToString) -> AppError {
     AppError::new(ErrorCode::InvalidInput).with_detail(detail)
 }
 
-fn check_size(w: u32, h: u32) -> Result<()> {
+pub(crate) fn check_size(w: u32, h: u32) -> Result<()> {
     let limits = Limits::default();
     if w == 0
         || h == 0
@@ -31,8 +31,24 @@ pub fn resize_nearest(im: &RgbaImage, w: u32, h: u32) -> Result<RgbaImage> {
     Ok(imageops::resize(im, w, h, imageops::FilterType::Nearest))
 }
 
+/// `method`로 줄인다. 어느 한쪽이라도 커지면 늘 가장 가까운 픽셀을 쓴다.
+pub fn resize(im: &RgbaImage, w: u32, h: u32, method: ScaleMethod) -> Result<RgbaImage> {
+    let (iw, ih) = im.dimensions();
+    if method == ScaleMethod::Contrast && w <= iw && h <= ih && (w, h) != (iw, ih) {
+        resize_contrast(im, w, h)
+    } else {
+        resize_nearest(im, w, h)
+    }
+}
+
 /// 비율을 유지해 `w`×`h` 안에 넣고 남는 곳은 투명하게 둔다.
-pub fn resize_contain(im: &RgbaImage, w: u32, h: u32, align: VerticalAlign) -> Result<RgbaImage> {
+pub fn resize_contain(
+    im: &RgbaImage,
+    w: u32,
+    h: u32,
+    align: VerticalAlign,
+    method: ScaleMethod,
+) -> Result<RgbaImage> {
     check_size(w, h)?;
     check_size(im.width(), im.height())?;
     let (iw, ih) = (u64::from(im.width()), u64::from(im.height()));
@@ -43,7 +59,7 @@ pub fn resize_contain(im: &RgbaImage, w: u32, h: u32, align: VerticalAlign) -> R
     } else {
         (scaled(iw, u64::from(h), ih), h)
     };
-    place(&resize_nearest(im, nw, nh)?, w, h, align)
+    place(&resize(im, nw, nh, method)?, w, h, align)
 }
 
 /// 크기를 바꾸지 않고 `w`×`h` 안에 놓는다.
@@ -327,7 +343,7 @@ mod tests {
     #[test]
     fn contain_keeps_aspect_and_pads_transparent() {
         let im = RgbaImage::from_pixel(10, 20, Rgba([9, 8, 7, 255]));
-        let out = resize_contain(&im, 16, 16, VerticalAlign::Bottom).unwrap();
+        let out = resize_contain(&im, 16, 16, VerticalAlign::Bottom, ScaleMethod::Nearest).unwrap();
         assert_eq!(out.dimensions(), (16, 16));
         let filled: Vec<_> = out
             .enumerate_pixels()
@@ -339,7 +355,7 @@ mod tests {
 
         let wide = RgbaImage::from_pixel(20, 10, Rgba([9, 8, 7, 255]));
         let top = |a| {
-            let out = resize_contain(&wide, 16, 16, a).unwrap();
+            let out = resize_contain(&wide, 16, 16, a, ScaleMethod::Nearest).unwrap();
             out.enumerate_pixels().find(|(.., p)| p.0[3] > 0).unwrap().1
         };
         assert_eq!(
@@ -347,7 +363,16 @@ mod tests {
             (4, 8)
         );
         // 아주 가는 그림도 최소 1픽셀은 남는다.
-        assert!(resize_contain(&noise(1000, 1), 16, 16, VerticalAlign::Center).is_ok());
+        assert!(
+            resize_contain(
+                &noise(1000, 1),
+                16,
+                16,
+                VerticalAlign::Center,
+                ScaleMethod::Nearest
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -514,7 +539,8 @@ mod tests {
             .collect();
         let run = || {
             let a = clean_alpha(&im, 128, AlphaMode::Binary);
-            let b = resize_contain(&a, 128, 128, VerticalAlign::Center).unwrap();
+            let b =
+                resize_contain(&a, 128, 128, VerticalAlign::Center, ScaleMethod::Nearest).unwrap();
             crate::encode_png(&palette_map(&b, &palette).unwrap()).unwrap()
         };
         let want = run();

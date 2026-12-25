@@ -71,7 +71,11 @@ pub struct Animation {
     pub name_pattern: String,
 }
 
-crate::types::str_enum!(ScaleMethod { Nearest = "nearest" });
+crate::types::str_enum!(
+    /// 줄이는 방법. `contrast`는 가는 윤곽선과 눈에 띄는 색을 살린다. 키울 때는 둘 다 가장 가까운
+    /// 픽셀을 쓴다.
+    ScaleMethod { Nearest = "nearest", Contrast = "contrast" }
+);
 crate::types::str_enum!(Projection { Orthographic = "orthographic", Perspective = "perspective" });
 crate::types::str_enum!(AnchorKind { GroundCenter = "ground_center", Center = "center", Custom = "custom" });
 crate::types::str_enum!(

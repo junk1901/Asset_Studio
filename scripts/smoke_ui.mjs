@@ -78,6 +78,10 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("snap");
   await run(`await fill("칸 크기 (비우면 자동)", "2.5"); await press("미리보기"); await see("미리보기(저장 안 됨)"); await tick("가짜 도트")`);
   check("칸 크기를 직접 적으면 맞춘다", true);
+  await run(`await fill("줄이는 방법", "대비 살리기 (가는 윤곽선 유지)"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
+  check("대비를 살려 줄인 미리보기가 보인다", true);
+  await shot("contrast");
+  await run(`await fill("줄이는 방법", "가장 가까운 픽셀 (빠름)")`);
 
   // 미리보기와 새 결과
   await run(`await fill("투명도 임계값", "200"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);

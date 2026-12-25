@@ -19,3 +19,10 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## PixelOE
+
+- 원본: <https://github.com/KohakuBlueleaf/PixelOE> 커밋 `7ce444b36d`, Copyright 2024 KohakuBlueLeaf
+- 옮긴 곳: `crates/processing/src/contrast.rs`의 윤곽선 굵게 하기, 색감 맞추기, 대비 보존 축소
+- 바꾼 점: Python에서 Rust로 옮기고 OpenCV와 torch 계산을 직접 구현했다. 투명도 처리와 많이 줄일 때의 평균을 더했다. 색 수 줄이기와 채도 조절은 넣지 않았다
+- 라이선스: Apache-2.0. 전문은 [licenses/PixelOE-Apache-2.0.txt](licenses/PixelOE-Apache-2.0.txt)

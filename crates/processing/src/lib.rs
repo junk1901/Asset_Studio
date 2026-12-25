@@ -1,6 +1,7 @@
 //! 이미지 계산. DB와 외부 프로세스를 모른다.
 
 pub mod check;
+pub mod contrast;
 pub mod decode;
 pub mod pixel;
 pub mod probe;
@@ -8,6 +9,7 @@ pub mod recipe;
 pub mod snap;
 
 pub use check::check_image;
+pub use contrast::contrast_memory;
 pub use decode::{Decoded, Limits, decode, dimensions, encode_png, guard, image_memory};
 pub use image::{Rgba, RgbaImage};
 pub use probe::{Probe, probe};
