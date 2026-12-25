@@ -81,6 +81,7 @@ CREATE TABLE node_run (
   state TEXT NOT NULL CHECK (state IN
     ('pending','running','awaiting_review','succeeded','failed','cancelled','skipped')),
   cache_key TEXT, reused_from TEXT REFERENCES node_run(id),
+  output_json TEXT CHECK (output_json IS NULL OR json_valid(output_json)),  -- 성공한 결과의 요약
   UNIQUE (job_id, node_key)
 ) STRICT;
 

@@ -78,6 +78,17 @@ fn canonical(ext: &str) -> &str {
 
 const DECODABLE: [&str; 4] = ["png", "jpg", "webp", "bmp"];
 
+/// 화면이 원본 그대로 보여 줄 수 있는 형식의 MIME 이름.
+pub fn mime(format: &str) -> Option<&'static str> {
+    Some(match format {
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        _ => return None,
+    })
+}
+
 /// 앞부분만 보고 파일 전체를 읽어야 하는지 알려 준다. 큰 영상이나 모델을 통째로 읽지 않기 위해서다.
 pub fn needs_full_read(header: &[u8], name: &str) -> bool {
     match signature(header) {
@@ -172,6 +183,12 @@ mod tests {
 
     fn warnings(p: &Probe) -> Vec<ErrorCode> {
         p.warnings.iter().map(|w| w.code).collect()
+    }
+
+    #[test]
+    fn every_decodable_format_can_be_shown() {
+        assert!(DECODABLE.iter().all(|f| mime(f).is_some()));
+        assert_eq!(mime("psd"), None);
     }
 
     #[test]

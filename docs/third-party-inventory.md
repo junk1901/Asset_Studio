@@ -28,19 +28,16 @@
 | tauri-build | 2.8.1 | Apache-2.0 OR MIT | 2026-12-12 | 빌드 | N | 1 |
 | tauri-plugin-dialog | 2.9.0 | Apache-2.0 OR MIT | 2026-11-30 | 파일 대화상자 | N | 1 |
 | tauri-plugin-single-instance | 2.5.5 | Apache-2.0 OR MIT | 2026-10-28 | 중복 실행 방지 | N | 1 |
-| tokio | 1.55.0 | MIT | 2026-12-20 | 비동기 I/O | N | 1 |
-| tokio-util | 0.7.20 | MIT | 2026-10-09 | 취소 토큰 | N | 1 |
+| tokio | 1.55.0 | MIT | 2026-12-20 | 외부 프로세스·네트워크 I/O. 1단계는 Tauri가 간접으로만 쓴다 | N | 2 |
+| tokio-util | 0.7.20 | MIT | 2026-10-09 | 취소 토큰(필요할 때) | N | 2 |
 | rayon | 1.12.0 | MIT OR Apache-2.0 | 2026-04-14 | CPU 병렬 | N | 1 |
 | serde | 1.0.230 | MIT OR Apache-2.0 | 2026-12-08 | 직렬화 | N | 1 |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | 2026-12-07 | JSON | N | 1 |
-| thiserror | 2.0.24 | MIT OR Apache-2.0 | 2026-12-23 | 오류 타입 | N | 1 |
 | tracing | 0.1.45 | MIT | 2026-12-14 | 로그 | N | 1 |
 | tracing-subscriber | 0.3.24 | MIT | 2026-12-14 | 로그 출력 | N | 1 |
-| tracing-appender | 0.2.6 | MIT | 2026-12-15 | 로그 파일 | N | 1 |
 | uuid | 1.30.0 | Apache-2.0 OR MIT | 2026-12-22 | ID v7 | N | 1 |
 | blake3 | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | 2026-12-01 | 내용 해시 | N | 1 |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | 2026-11-30 | manifest 검증용 해시 | N | 1 |
-| jiff | 1.1.1 | Unlicense OR MIT | 2026-12-09 | 시각 | N | 1 |
 | rusqlite | 0.44.0 | MIT | 2026-12-10 | SQLite(bundled) | N | 1 |
 | image | 0.25.10 | MIT OR Apache-2.0 | 2026-03-10 | 디코딩·인코딩·nearest | N | 1 |
 | moxcms | 0.9.3 | BSD-3-Clause OR Apache-2.0 | 2026-12-11 | ICC 변환 | N | 1 |
@@ -80,7 +77,7 @@
 | notify | 9.0.1 | CC0-1.0 | 2026-12-19 | 외부 편집 파일 감시 | N | 2 |
 | criterion | 0.8.2 | Apache-2.0 OR MIT | 2026-02-04 | 성능 측정 | dev | 1 |
 
-`tauri-plugin-opener`, `fast_image_resize`, `texture_packer`, `asefile`, `rusqlite_migration`, `sqlx`, `tauri-specta`는 검토 후 넣지 않았다. 이유는 [technology-stack.md](technology-stack.md)에 있다.
+`tauri-plugin-opener`, `jiff`, `tracing-appender`, `thiserror`, `fast_image_resize`, `texture_packer`, `asefile`, `rusqlite_migration`, `sqlx`, `tauri-specta`는 검토 후 넣지 않았다. `jiff`는 SQLite의 시각 함수로, `tracing-appender`는 파일 하나로, `thiserror`는 자체 오류 타입으로 충분하다. 나머지 이유는 [technology-stack.md](technology-stack.md)에 있다.
 
 ### 2.2 프런트엔드
 

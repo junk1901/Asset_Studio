@@ -1,0 +1,133 @@
+//! 화면이 주소로 읽는 이미지. 주소에는 리비전 ID와 크기만 오고, 파일 경로는 받지 않는다.
+
+use std::{fs, io::Write};
+
+use studio_core::{AppError, ErrorCode, Result, new_id};
+use studio_processing::{encode_png, pixel::shrink_to_fit, probe::mime};
+use studio_storage::{Library, revision};
+
+use crate::pipeline::load_image;
+
+const SIZES: [&str; 3] = ["128", "256", "512"];
+
+#[derive(Debug)]
+pub struct Served {
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+/// `/<리비전 ID>/<크기>`의 이미지. 크기는 128, 256, 512, full 가운데 하나다.
+pub fn image(lib: &Library, path: &str) -> Result<Served> {
+    let unknown = || AppError::new(ErrorCode::NotFound).with_detail(path);
+    let (id, size) = path
+        .strip_prefix('/')
+        .and_then(|p| p.split_once('/'))
+        .ok_or_else(unknown)?;
+    if size != "full" && !SIZES.contains(&size) {
+        return Err(unknown());
+    }
+    let file = lib.read(|c| revision::get(c, id))?;
+    if size == "full" {
+        let mime = mime(&file.format).ok_or_else(unknown)?;
+        return Ok(Served {
+            mime,
+            bytes: lib.read_blob(&file.hash)?,
+        });
+    }
+    let folder = lib.root().join("thumbs");
+    let cached = folder.join(format!("{}_{size}.png", file.hash));
+    let bytes = match fs::read(&cached) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let side = size.parse()?;
+            let bytes = encode_png(&shrink_to_fit(&load_image(lib, id)?, side))?;
+            // 여러 요청이 같은 그림을 동시에 만들 수 있어 완성한 파일을 이름만 바꿔 넣는다.
+            fs::create_dir_all(&folder)?;
+            let temp = folder.join(new_id());
+            fs::File::create_new(&temp)?.write_all(&bytes)?;
+            fs::rename(temp, cached)?;
+            bytes
+        }
+    };
+    Ok(Served {
+        mime: "image/png",
+        bytes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Env;
+    use studio_core::SourceOrigin;
+    use studio_processing::{Limits, Rgba, RgbaImage, decode};
+
+    fn size(bytes: &[u8]) -> (u32, u32) {
+        decode(bytes, &Limits::default())
+            .unwrap()
+            .image
+            .dimensions()
+    }
+
+    #[test]
+    fn tc_m03_04_deleted_thumbnails_are_made_again() {
+        let env = Env::new();
+        let (_, id) = env.import(
+            "원화.png",
+            &Env::picture(1),
+            Env::source(SourceOrigin::Unknown),
+        );
+        let path = format!("/{id}/128");
+        let first = image(&env.lib, &path).unwrap();
+        assert_eq!((first.mime, size(&first.bytes)), ("image/png", (80, 128)));
+        let folder = env.lib.root().join("thumbs");
+        let cached = || fs::read_dir(&folder).unwrap().count();
+        assert_eq!(cached(), 1);
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(image(&env.lib, &path).unwrap().bytes, first.bytes);
+        assert_eq!(cached(), 1);
+    }
+
+    #[test]
+    fn small_pictures_are_not_enlarged() {
+        let env = Env::new();
+        let png =
+            studio_processing::encode_png(&RgbaImage::from_pixel(16, 9, Rgba([1, 2, 3, 255])))
+                .unwrap();
+        let (_, id) = env.import("작은.png", &png, Env::source(SourceOrigin::Unknown));
+        assert_eq!(
+            size(&image(&env.lib, &format!("/{id}/256")).unwrap().bytes),
+            (16, 9)
+        );
+        assert_eq!(image(&env.lib, &format!("/{id}/full")).unwrap().bytes, png);
+    }
+
+    #[test]
+    fn tc_m24_04_only_known_revisions_and_sizes_are_served() {
+        let env = Env::new();
+        let (_, id) = env.import(
+            "a.png",
+            &Env::picture(1),
+            Env::source(SourceOrigin::Unknown),
+        );
+        let (_, text) = env.import("a.hex", b"ff0000\n", Env::source(SourceOrigin::Unknown));
+        let hash = env.lib.read(|c| revision::get(c, &id)).unwrap().hash;
+        for path in [
+            "",
+            "/",
+            "/128",
+            "/../catalog.db",
+            "/..%2f..%2fcatalog.db/128",
+            "/C:/Windows/win.ini",
+            &format!("/{id}"),
+            &format!("/{id}/129"),
+            &format!("/{id}/128/x"),
+            &format!("/{id}/../128"),
+            &format!("/{hash}/128"),
+            &format!("/{}/128", studio_core::new_id()),
+            &format!("/{text}/full"),
+        ] {
+            assert!(image(&env.lib, path).is_err(), "{path}");
+        }
+    }
+}

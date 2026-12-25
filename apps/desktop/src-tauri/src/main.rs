@@ -1,0 +1,125 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod state;
+
+use tauri::{DragDropEvent, Emitter, Manager, RunEvent, WindowEvent, http::Response};
+use tauri_plugin_dialog::DialogExt;
+
+use state::App;
+
+fn main() {
+    let app = tauri::Builder::default()
+        // 두 번째 실행은 이미 열린 창을 앞으로 가져오고 끝난다. 다른 플러그인보다 먼저 등록해야 한다.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("thumb", |cx, request, reply| {
+            let app = cx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let state = app.state::<App>();
+                let found = state
+                    .library()
+                    .and_then(|lib| studio_workflow::serve::image(&lib, request.uri().path()));
+                reply.respond(match found {
+                    // 리비전의 내용은 바뀌지 않으므로 오래 보관해도 된다.
+                    Ok(image) => {
+                        respond(200, image.mime, "max-age=31536000, immutable", image.bytes)
+                    }
+                    Err(_) => respond(404, "text/plain", "no-store", vec![]),
+                });
+            });
+        })
+        .register_uri_scheme_protocol("preview", |cx, request| {
+            let id = request.uri().path().trim_start_matches('/').to_owned();
+            match cx.app_handle().state::<App>().preview(&id) {
+                Some(png) => respond(200, "image/png", "no-store", png),
+                None => respond(404, "text/plain", "no-store", vec![]),
+            }
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                let picked = window.state::<App>().remember(paths.clone());
+                let _ = window.emit("files-dropped", picked);
+            }
+        })
+        .setup(|app| {
+            state::start_log(app.handle());
+            app.manage(App::new(app.handle()));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::library_status,
+            commands::library_pick,
+            commands::library_open,
+            commands::library_create,
+            commands::project_list,
+            commands::project_create,
+            commands::project_update,
+            commands::pick_files,
+            commands::import_start,
+            commands::asset_list,
+            commands::asset_get,
+            commands::asset_rename,
+            commands::source_set,
+            commands::license_list,
+            commands::license_add,
+            commands::license_attach,
+            commands::license_detach,
+            commands::rights_get,
+            commands::preset_list,
+            commands::preset_save,
+            commands::pipeline_recipe,
+            commands::pipeline_preview,
+            commands::pipeline_run,
+            commands::revision_findings,
+            commands::revision_compare,
+            commands::revision_decide,
+            commands::job_list,
+            commands::job_items,
+            commands::job_cancel,
+            commands::job_retry,
+            commands::job_subscribe,
+            commands::export_pick,
+            commands::export_plan,
+            commands::export_run,
+        ])
+        .build(tauri::generate_context!());
+    match app {
+        Ok(app) => app.run(|app, event| {
+            // 실행 중인 작업을 멈추고 기록을 남긴 뒤 끝낸다.
+            if matches!(event, RunEvent::Exit)
+                && let Some(state) = app.try_state::<App>()
+            {
+                state.close();
+            }
+        }),
+        Err(e) => {
+            tracing::error!(error = %e, "앱을 시작하지 못했습니다");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn respond(status: u16, mime: &str, cache: &str, body: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header("content-type", mime)
+        .header("cache-control", cache)
+        .header("x-content-type-options", "nosniff")
+        .body(body)
+        .unwrap_or_default()
+}
+
+/// 대화상자를 열 때 쓰는 공통 시작점.
+fn dialog(app: &tauri::AppHandle) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    let dialog = app.dialog().file();
+    match app.get_webview_window("main") {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
+    }
+}

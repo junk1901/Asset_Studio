@@ -119,3 +119,9 @@ Unity `.meta` 파일을 직접 만들면 에디터 버전에 따라 깨질 수 �
 | `SIDECAR_MISSING` | 동반 파일 없음 | 빠진 파일 목록 |
 | `DECODER_PANIC` | 디코더 내부 오류 | 보관만 하고 로그 저장 |
 | `TOOL_REQUIRED` | 외부 도구 필요 | 도구 설정으로 이동 |
+| `FILE_EMPTY` | 빈 파일 | 다른 파일 선택 |
+| `PALETTE_INVALID` | 팔레트를 읽을 수 없음 | 형식과 색 수 확인 |
+| `COLOR_DEPTH_REDUCED` | 16비트 색을 8비트로 줄임 | 경고. 원본은 그대로 보관 |
+| `COLOR_PROFILE_IGNORED` | 색 프로필을 읽을 수 없어 sRGB로 처리 | 경고 |
+| `ANIMATION_IGNORED` | 첫 프레임만 사용 | 경고 |
+| `EXECUTABLE_FILE` | 실행 파일로 보임 | 보관만 하고 실행하지 않음 |

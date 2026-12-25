@@ -254,6 +254,16 @@ pub fn diff(a: &RgbaImage, b: &RgbaImage) -> DiffStats {
     }
 }
 
+/// 목록에 보여 줄 작은 그림. 이미 작으면 그대로 둔다. 결과물에는 쓰지 않는다.
+pub fn shrink_to_fit(im: &RgbaImage, side: u32) -> RgbaImage {
+    let (w, h) = im.dimensions();
+    if w.max(h) <= side {
+        return im.clone();
+    }
+    let fit = |n: u32| ((u64::from(n) * u64::from(side) / u64::from(w.max(h))) as u32).max(1);
+    image::imageops::thumbnail(im, fit(w), fit(h))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

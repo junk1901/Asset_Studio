@@ -1,7 +1,9 @@
 //! 작업 상태. 메모리의 대기열은 사본이고 여기 기록이 기준이다.
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use studio_core::{AppError, ErrorCode, Job, JobKind, JobState, NodeState, Result, new_id, now_ms};
+use studio_core::{
+    AppError, ErrorCode, Job, JobKind, JobOutput, JobState, NodeState, Result, new_id, now_ms,
+};
 
 use crate::project::expect_one;
 
@@ -90,23 +92,26 @@ pub struct Node {
     pub state: NodeState,
     pub attempts: u32,
     pub error: Option<AppError>,
+    pub output: Option<JobOutput>,
 }
 
 pub fn nodes(db: &Connection, job_id: &str) -> Result<Vec<Node>> {
     let mut q = db.prepare(
         "SELECT n.id, CAST(n.node_key AS INTEGER), n.state,
                 (SELECT count(*) FROM job_attempt a WHERE a.node_run_id = n.id),
-                (SELECT error_json FROM job_attempt a WHERE a.node_run_id = n.id ORDER BY seq DESC LIMIT 1)
+                (SELECT error_json FROM job_attempt a WHERE a.node_run_id = n.id ORDER BY seq DESC LIMIT 1),
+                n.output_json
          FROM node_run n WHERE n.job_id = ?1 ORDER BY 2",
     )?;
     let rows = q.query_map([job_id], |r| {
-        let error: Option<String> = r.get(4)?;
+        let (error, output): (Option<String>, Option<String>) = (r.get(4)?, r.get(5)?);
         Ok(Node {
             id: r.get(0)?,
             index: r.get::<_, u32>(1)? as usize,
             state: text(r, 2)?,
             attempts: r.get(3)?,
             error: error.and_then(|e| serde_json::from_str(&e).ok()),
+            output: output.and_then(|o| serde_json::from_str(&o).ok()),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -195,7 +200,11 @@ pub fn begin(db: &Connection, node_id: &str) -> Result<Attempt> {
 }
 
 /// 성공을 기록한다. 결과를 등록하는 트랜잭션 안에서 불러야 결과와 상태가 어긋나지 않는다.
-pub fn succeed(db: &Connection, a: &Attempt) -> Result<()> {
+pub fn succeed(db: &Connection, a: &Attempt, output: &JobOutput) -> Result<()> {
+    db.execute(
+        "UPDATE node_run SET output_json = ?2 WHERE id = ?1",
+        [&a.node_id, &serde_json::to_string(output)?],
+    )?;
     end(db, a, NodeState::Succeeded, "succeeded", None)
 }
 
