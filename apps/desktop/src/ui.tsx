@@ -63,7 +63,7 @@ export function TextField(props: {
   hint?: string;
   value: string;
   onChange: (value: string) => void;
-  type?: "text" | "number" | "url";
+  type?: "text" | "number" | "url" | "password";
   placeholder?: string;
 }) {
   return (
@@ -71,6 +71,7 @@ export function TextField(props: {
       <input
         className="field"
         type={props.type ?? "text"}
+        autoComplete="off"
         placeholder={props.placeholder}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}

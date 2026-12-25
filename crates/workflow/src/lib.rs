@@ -2,6 +2,7 @@
 
 pub mod bundle;
 pub mod export;
+pub mod generate;
 pub mod graph;
 pub mod import;
 pub mod jobs;

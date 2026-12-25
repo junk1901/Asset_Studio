@@ -7,8 +7,8 @@ use ts_rs::TS;
 
 use crate::{
     AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
-    NodeState, PortType, Recipe, RevisionOrigin, RevisionState, Rights, RightsState, Severity,
-    SourceOrigin, StylePreset, SupportGrade, ToolKind,
+    NodeState, PortType, Recipe, RevisionOrigin, RevisionState, Rights, RightsState, Service,
+    Severity, SourceOrigin, StylePreset, SupportGrade, ToolKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -386,6 +386,41 @@ pub struct ToolInfo {
     pub path: Option<String>,
     pub version: Option<String>,
     pub problem: Option<AppError>,
+}
+
+/// 유료 서비스에 보낼 요청. 승인할 때 본 것과 같은 내용만 보낸다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct GenerateRequest {
+    pub service: Service,
+    /// 서비스가 정한 그림체나 모델의 이름.
+    pub style: String,
+    pub prompt: String,
+    pub width: u32,
+    pub height: u32,
+    pub transparent: bool,
+    pub seed: Option<u32>,
+}
+
+/// 에셋을 만들 때 보낸 유료 요청. 금액은 100만분의 1달러 단위다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Generated {
+    pub request: GenerateRequest,
+    pub model: String,
+    #[ts(type = "number")]
+    pub approved_micros: u64,
+    /// 실제로 나간 금액. 서비스가 알려 주지 않으면 없다.
+    #[ts(type = "number | null")]
+    pub spent_micros: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ServiceInfo {
+    pub service: Service,
+    pub has_key: bool,
 }
 
 /// 승인하면 인터넷에서 받는 파일.

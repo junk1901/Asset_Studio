@@ -233,21 +233,25 @@ BLAKE3( "node-cache/1"
 | Aseprite | `aseprite -b in.aseprite --sheet-type packed --format json-array --list-tags --sheet out.png --data out.json` | 사용자 설치본만 사용 |
 | ONNX Runtime | DLL을 실행 중에 로드 | MIT, 배포 가능 |
 
-### 7.2 유료 공급자 (보류)
+### 7.2 유료 서비스
 
-3D 생성 서비스는 웹 구독으로 쓰기로 해서 1차 구현에는 넣지 않는다([ADR-0013](adr/0013-subscription-web-services.md)). 규격 선언만 자료 묶음을 만들 때 쓴다. 아래는 API를 연결하게 될 때의 설계다.
+픽셀 아트 서비스 두 곳을 연결한다([ADR-0014](adr/0014-pixel-services-api-mcp.md)). 3D 생성 서비스는 웹 구독으로 쓰므로 연결하지 않는다([ADR-0013](adr/0013-subscription-web-services.md)).
 
-```rust
-pub trait GenProvider: Send + Sync {
-    fn spec(&self) -> &'static ProviderSpec;                      // 입력 규격 선언
-    fn estimate(&self, req: &GenRequest) -> Result<CostEstimate>;
-    async fn submit(&self, req: &GenRequest, consent: Consent) -> Result<RemoteTask>;
-    async fn poll(&self, task: &RemoteTask) -> Result<TaskStatus>;
-    async fn fetch(&self, task: &RemoteTask, dir: &Path) -> Result<Vec<PathBuf>>;
-}
-```
+| 맡는 곳 | 하는 일 |
+|---|---|
+| `adapters::provider` | 키 보관(`Keys`), 요청 전송(`Api`), 서비스별 형식(`Provider`). 응답을 "보내지 않음", "거절", "모름"으로 나눈다 |
+| `storage::paid` | 승인과 상태 기록. 지금 상태가 예상과 다르면 바꾸지 않는다 |
+| `workflow::generate` | 보내도 되는지 판단하고, 결과를 기다려 에셋으로 등록 |
 
-`submit`은 `Consent` 값을 소비한다. 승인 기록 없이는 부를 수 없도록 타입으로 막는다. 규격 표와 선택 규칙은 [multi-view-pipeline.md](multi-view-pipeline.md)에 있다.
+요청 하나는 이렇게 진행된다.
+
+1. 무료로 견적을 받아 보여 주고 승인받는다. 승인한 내용과 금액을 기록한다.
+2. 보내기 직전에 견적을 다시 받는다. 승인한 금액보다 비싸면 보내지 않는다.
+3. 상태를 `submitting`으로 저장한 다음 보낸다.
+4. 접수 번호를 받으면 `running`이 되고, 앱을 껐다 켜도 이 번호로 결과만 다시 묻는다.
+5. 접수되었는지 모르면 `unknown`이 되고 자동으로 다시 보내지 않는다. 같은 이름의 요청에 요금을 한 번만 받는다고 약속한 서비스에서만, 사용자가 "다시"를 누르면 같은 이름으로 다시 묻는다.
+
+돈이 드는 함수는 `Provider::submit` 하나이고 `Permit`을 받는다. `Permit`은 3번을 마친 `workflow::generate`에서만 만든다.
 
 ## 8. UI
 

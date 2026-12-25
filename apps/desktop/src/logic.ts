@@ -16,6 +16,7 @@ import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
+import type { Service } from "./bindings/Service";
 import type { SheetRow } from "./bindings/SheetRow";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
 import type { UserAction } from "./bindings/UserAction";
@@ -130,6 +131,10 @@ export function rowStatus(r: AssetRow): string {
   return `${STATE.approved}, ${rights}`;
 }
 
+export const SERVICE: Record<Service, string> = {
+  retro_diffusion: "Retro Diffusion",
+  pixellab: "PixelLab",
+};
 export const jobTitle = (j: Job) => `${JOB_KIND[j.kind]} ${j.total}개`;
 export const isActive = (s: JobState) => s === "queued" || s === "running";
 export const jobStatus = (j: Job) =>

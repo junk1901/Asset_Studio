@@ -27,6 +27,8 @@ import type { Recipe } from "./bindings/Recipe";
 import type { ResourceLimits } from "./bindings/ResourceLimits";
 import type { Revision } from "./bindings/Revision";
 import type { Rights } from "./bindings/Rights";
+import type { Service } from "./bindings/Service";
+import type { ServiceInfo } from "./bindings/ServiceInfo";
 import type { SettingsView } from "./bindings/SettingsView";
 import type { SheetMeta } from "./bindings/SheetMeta";
 import type { SheetPack } from "./bindings/SheetPack";
@@ -94,6 +96,11 @@ export const ipc = {
     call<string>("background_download", { approved }),
   backgroundRemove: (projectId: string, revisionIds: string[]) =>
     call<string>("background_remove", { projectId, revisionIds }),
+  serviceList: () => call<ServiceInfo[]>("service_list"),
+  serviceKeySave: (service: Service, key: string) =>
+    call<null>("service_key_save", { service, key }),
+  serviceKeyRemove: (service: Service) =>
+    call<null>("service_key_remove", { service }),
   toolPick: (kind: ToolKind) => call<null>("tool_pick", { kind }),
   toolReset: (kind: ToolKind) => call<null>("tool_reset", { kind }),
   tagList: () => call<string[]>("tag_list"),

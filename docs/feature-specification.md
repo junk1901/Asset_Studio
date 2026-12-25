@@ -375,7 +375,7 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 | REQ-M18-12 | 두 서비스의 MCP로 만든 파일을 도구 기록과 함께 가져오는 절차를 제공한다 | 2 | T2-15 | TC-M18-12 |
 
 - **내부 구조**: 로컬 도구는 실행기 하나(`adapters::process`)를 함께 쓰고, 유료 공급자는 공통 계약 `GenProvider`(규격·견적·제출·조회·다운로드)를 둔다.
-- **데이터**: `settings.json`(도구 경로, 승인한 모델), `provider_task`, `cost_entry`, `consent`.
+- **데이터**: `settings.json`(도구 경로, 승인한 모델), `paid_call`.
 - **의존**: M19, M22, M24.
 - **OSS**: process-wrap, ureq, keyring, ort. **직접 구현**: 규격 검사, 승인 관문, 중복 과금 방지.
 - **외부 연동**: Blender, FFmpeg, Aseprite, Tripo, Meshy. Rodin은 규격만 선언하고 연결은 벤치마크 결과를 보고 정한다.

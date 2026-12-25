@@ -144,6 +144,15 @@ pub(crate) mod tests {
         }
     }
 
+    /// 멈춘 프로그램이 잡고 있던 파일을 Windows가 놓아 주기까지 조금 걸린다.
+    fn released(file: &Path) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while let Err(e) = fs::remove_file(file) {
+            assert!(Instant::now() < until, "손자가 남아 파일을 잡고 있다: {e}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn tc_m18_02_cancel_leaves_no_process_behind() {
         let dir = tempfile::tempdir().unwrap();
@@ -156,7 +165,7 @@ pub(crate) mod tests {
             running.join().unwrap().unwrap_err()
         });
         assert_eq!(e.code, ErrorCode::Cancelled);
-        fs::remove_file(&file).expect("손자가 남아 파일을 잡고 있다");
+        released(&file);
     }
 
     #[test]
@@ -167,7 +176,7 @@ pub(crate) mod tests {
         assert_eq!(e.code, ErrorCode::ToolTimeout);
         let file = dir.path().join("held");
         assert!(file.exists(), "손자가 시작한 뒤에 멈췄다");
-        fs::remove_file(file).unwrap();
+        released(&file);
     }
 
     #[test]

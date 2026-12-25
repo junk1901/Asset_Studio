@@ -2,6 +2,7 @@
 //!
 //! `async`로 표시한 명령은 화면을 멈추지 않도록 다른 스레드에서 실행된다.
 
+use studio_adapters::provider::Secret;
 use studio_core::*;
 use studio_processing::encode_png;
 use studio_storage::{asset, license as licenses, preset, project, revision, tag};
@@ -123,6 +124,26 @@ pub fn background_download(s: S, approved: Vec<String>) -> Result<String> {
         folder: s.models(),
         approved: s.settings().approved,
     })
+}
+
+#[tauri::command(async)]
+pub fn service_list(s: S) -> Vec<ServiceInfo> {
+    let one = |service: &Service| ServiceInfo {
+        service: *service,
+        has_key: s.keys.get(*service).is_ok(),
+    };
+    Service::ALL.iter().map(one).collect()
+}
+
+/// 키는 Windows 자격 증명에만 둔다. 화면으로 다시 보내지 않는다.
+#[tauri::command(async)]
+pub fn service_key_save(s: S, service: Service, key: String) -> Result<()> {
+    s.keys.set(service, Secret::new(&key)?)
+}
+
+#[tauri::command(async)]
+pub fn service_key_remove(s: S, service: Service) -> Result<()> {
+    s.keys.remove(service)
 }
 
 // ---- 프로젝트

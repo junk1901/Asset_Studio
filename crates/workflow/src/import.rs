@@ -201,7 +201,7 @@ pub fn import_file(
     Ok(report)
 }
 
-fn probe_file(path: &Path, name: &str, limits: &Limits) -> Result<Probe> {
+pub(crate) fn probe_file(path: &Path, name: &str, limits: &Limits) -> Result<Probe> {
     let mut file = File::open(path)?;
     let mut bytes = vec![];
     file.by_ref()

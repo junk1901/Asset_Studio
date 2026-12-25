@@ -42,7 +42,7 @@ export function png(size) {
  * `body`에 앱을 다루는 함수들을 넘긴다. 끝나면 앱과 임시 폴더를 정리하고 결과 코드로 끝낸다.
  * `libraryIn(temp)`이 라이브러리 폴더를 정하면 예제를 만들지 않고 빈 라이브러리로 시작한다.
  */
-export async function withApp(port, body, { exe = "target/debug/asset-studio.exe", libraryIn } = {}) {
+export async function withApp(port, body, { exe = "target/debug/asset-studio.exe", libraryIn, testServer = "http://127.0.0.1:9" } = {}) {
   exe = process.argv[2] ?? exe;
   const temp = mkdtempSync(join(tmpdir(), "asset-studio-smoke-"));
   const library = libraryIn ? libraryIn(temp) : join(temp, "예제 라이브러리");
@@ -53,7 +53,7 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
       ["test", "-q", "-p", "studio-workflow", "make_demo_library", "--", "--ignored"],
       { env: { ...process.env, STUDIO_DEMO_DIR: library }, stdio: ["ignore", "ignore", "inherit"] },
     );
-  const app = spawn(exe, ["--library", library, "--settings", join(temp, "settings.json")], {
+  const app = spawn(exe, ["--library", library, "--settings", join(temp, "settings.json"), "--test-server", testServer], {
     env: {
       ...process.env,
       STUDIO_TEST_PICK: pickFile,

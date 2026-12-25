@@ -125,7 +125,7 @@ npm run typecheck && npm run lint && npm test && npm run build
 | T3B-04 | 깊이 추정·노멀 유도 | T2-08, 모델 다운로드 승인 | adapters::onnx::depth, processing::maps | M | REQ-M05-09 |
 | T3B-05 | 턴테이블 처리 | T3B-03, FFmpeg 설치 승인 | adapters::ffmpeg, processing::turntable | L | REQ-M02-09, REQ-M20-05 |
 | T3B-06 | 공급자 규격 선언·뷰 자동 선택 | T3B-03 | adapters::provider::spec | M | REQ-M18-03 |
-| T3B-07 | (2단계에서 먼저 진행, ADR-0014) 유료 호출 보호(견적·승인·키·중복 방지) | T2-01 | adapters::provider::guard | M | REQ-M18-04, REQ-M18-05, REQ-M18-06 |
+| T3B-07 | (2단계에서 먼저 진행, ADR-0014) 유료 호출 보호(견적·승인·키·중복 방지) | T2-01 | adapters::provider, storage::paid, workflow::generate | M | REQ-M18-04, REQ-M18-05, REQ-M18-06 |
 | T3B-08 | (보류, ADR-0013) Tripo V3 어댑터 | T3B-07 | adapters::provider::tripo | M | REQ-M18-07 |
 | T3B-09 | (보류, ADR-0013) Meshy v2 어댑터 | T3B-07 | adapters::provider::meshy | M | REQ-M18-08 |
 | T3B-11 | 제작 방식 벤치마크 실행 | T3B-13, T3A-04, 비용 승인 | docs/benchmarks/ 결과 | M | REQ-M20-07 |
