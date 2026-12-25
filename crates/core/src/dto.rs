@@ -245,6 +245,8 @@ pub struct ExportPlanItem {
     pub asset_id: String,
     pub asset_name: String,
     pub path: String,
+    /// 시트라면 함께 쓰는 Aseprite 형식의 프레임 정보.
+    pub sheet_path: Option<String>,
     pub rights: Rights,
 }
 
@@ -281,8 +283,8 @@ pub struct AssetRow {
     pub rights: RightsState,
     pub created_at: i64,
     pub revision_count: u32,
-    /// 첫 리비전. 변환은 항상 원본에서 시작한다.
-    pub original_id: String,
+    /// 변환을 시작할 리비전. 원본이거나, 프레임으로 나눈 시트다.
+    pub base_id: String,
     /// 최신 리비전.
     pub revision_id: String,
     pub state: RevisionState,

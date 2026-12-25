@@ -1,6 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use studio_core::{
-    AppError, ErrorCode, License, LicenseTerms, Result, RightsState, SourceInfo, license::evaluate,
+    AppError, ErrorCode, License, LicenseTerms, Result, RightsState, SourceInfo, SourceOrigin,
+    license::{evaluate, strictest},
     new_id, now_ms,
 };
 
@@ -108,11 +109,20 @@ pub fn source(db: &Connection, asset_id: &str) -> Result<SourceInfo> {
 }
 
 pub fn set_source(db: &Connection, asset_id: &str, s: &SourceInfo) -> Result<()> {
+    // 앱이 다른 에셋으로 만든 에셋은 얻은 방법이 정해져 있다.
+    let origin = match (source(db, asset_id)?.origin, s.origin) {
+        (SourceOrigin::Derived, _) => SourceOrigin::Derived,
+        (_, SourceOrigin::Derived) => {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("가져온 에셋은 다른 에셋에서 만든 것으로 바꿀 수 없습니다"));
+        }
+        (_, origin) => origin,
+    };
     expect_one(
         db.execute(
             "UPDATE asset_source SET origin = ?2, url = ?3, creator = ?4, tool = ?5, tool_version = ?6
              WHERE asset_id = ?1",
-            params![asset_id, s.origin.as_str(), s.url, s.creator, s.tool, s.tool_version],
+            params![asset_id, origin.as_str(), s.url, s.creator, s.tool, s.tool_version],
         )?,
         asset_id,
     )?;
@@ -124,11 +134,47 @@ pub fn state(db: &Connection, asset_id: &str) -> Result<(RightsState, Vec<String
     Ok(evaluate(&source(db, asset_id)?, &for_asset(db, asset_id)?))
 }
 
-/// 목록에서 거를 때 쓰는 값을 기록과 맞춘다.
+/// 목록에서 거를 때 쓰는 값을 기록과 맞춘다. 이 에셋으로 만든 에셋의 값도 함께 바꾼다.
 pub fn refresh(db: &Connection, asset_id: &str) -> Result<()> {
-    db.execute(
-        "UPDATE asset SET rights_state = ?2 WHERE id = ?1",
-        [asset_id, state(db, asset_id)?.0.as_str()],
+    let mut made = db.prepare(
+        "WITH RECURSIVE made(id, asset_id) AS (
+           SELECT id, asset_id FROM revision WHERE asset_id = ?1
+           UNION
+           SELECT r.id, r.asset_id FROM made
+           JOIN revision_input i ON i.input_revision_id = made.id
+           JOIN revision r ON r.id = i.revision_id
+         ) SELECT DISTINCT m.asset_id FROM made m
+           JOIN asset_source s ON s.asset_id = m.asset_id AND s.origin = 'derived'
+           WHERE m.asset_id <> ?1",
     )?;
+    let made: Vec<String> = made
+        .query_map([asset_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in std::iter::once(asset_id).chain(made.iter().map(String::as_str)) {
+        let mut states = vec![state(db, id)?.0];
+        if source(db, id)?.origin == SourceOrigin::Derived {
+            for used in inputs(db, id)? {
+                states.push(state(db, &used)?.0);
+            }
+        }
+        db.execute(
+            "UPDATE asset SET rights_state = ?2 WHERE id = ?1",
+            [id, strictest(states).as_str()],
+        )?;
+    }
     Ok(())
+}
+
+/// 이 에셋을 만드는 데 직접·간접으로 쓴 다른 에셋.
+fn inputs(db: &Connection, asset_id: &str) -> Result<Vec<String>> {
+    let mut q = db.prepare(
+        "WITH RECURSIVE line(id) AS (
+           SELECT id FROM revision WHERE asset_id = ?1
+           UNION
+           SELECT i.input_revision_id FROM revision_input i JOIN line ON line.id = i.revision_id
+         ) SELECT DISTINCT r.asset_id FROM revision r JOIN line ON line.id = r.id
+           WHERE r.asset_id <> ?1",
+    )?;
+    Ok(q.query_map([asset_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }

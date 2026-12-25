@@ -1,0 +1,588 @@
+//! 스프라이트 시트를 만들고 나눈다.
+
+use studio_core::{
+    AppError, Direction, ErrorCode, JobOutput, MediaKind, Recipe, Result, SheetMeta, SheetPack,
+    SheetSplit, SheetTag, recipe::Op,
+};
+use studio_processing::{
+    Limits, RgbaImage,
+    atlas::{self, Frame},
+    encode_png,
+};
+use studio_storage::{Library, Source, asset, project, revision, rusqlite::Transaction};
+
+use crate::{Item, jobs::PipelineInput, pipeline, scheduler::Amounts};
+
+/// 시트의 프레임 정보. 시트가 아니면 없다.
+pub fn meta(lib: &Library, revision_id: &str) -> Result<Option<SheetMeta>> {
+    let Some(hash) = lib.read(|c| revision::sheet(c, revision_id))? else {
+        return Ok(None);
+    };
+    Ok(Some(serde_json::from_slice(&lib.read_blob(&hash)?)?))
+}
+
+/// 리비전에 든 프레임. 시트가 아니면 그림 전체가 한 프레임이고 이름과 시간은 비어 있다.
+pub fn load(lib: &Library, revision_id: &str) -> Result<(Vec<Frame>, Option<SheetMeta>)> {
+    let image = pipeline::load_image(lib, revision_id)?;
+    let meta = meta(lib, revision_id)?;
+    let frames = match &meta {
+        Some(meta) => atlas::unpack(&image, meta)?,
+        None => vec![Frame {
+            name: String::new(),
+            image,
+            duration_ms: 0,
+        }],
+    };
+    Ok((frames, meta))
+}
+
+/// 저장할 그림과, 시트라면 프레임 정보.
+pub(crate) struct Made<'a> {
+    pub image: &'a RgbaImage,
+    pub sheet: Option<&'a SheetMeta>,
+    pub file_name: &'a str,
+}
+
+/// 저장된 파일의 해시로 새 리비전에 넣을 값을 만든다.
+pub(crate) struct Saved<'a> {
+    pub hash: &'a str,
+    pub sheet: Option<&'a str>,
+    pub node_run_id: &'a str,
+    pub file_name: &'a str,
+}
+
+/// 그림을 파일 저장소에 넣고, `record`가 만든 리비전에 검사 결과와 작업의 성공을 함께 기록한다.
+pub(crate) fn save(
+    lib: &Library,
+    made: &Made<'_>,
+    findings: &[studio_core::Finding],
+    item: &Item,
+    record: impl FnOnce(&Transaction<'_>, &Saved<'_>) -> Result<String>,
+) -> Result<String> {
+    let attempt = item
+        .attempt
+        .as_ref()
+        .ok_or_else(|| AppError::new(ErrorCode::Internal).with_detail("작업 기록이 없습니다"))?;
+    let image = made.image;
+    let png = encode_png(image)?;
+    let json = made.sheet.map(serde_json::to_vec).transpose()?;
+    let mut sources = vec![Source::Bytes(&png)];
+    sources.extend(json.as_deref().map(Source::Bytes));
+    let formats = &["png", "json"][..sources.len()];
+    let media = asset::MediaMeta {
+        kind: if json.is_some() {
+            MediaKind::Sheet
+        } else {
+            MediaKind::Image
+        },
+        width: Some(image.width()),
+        height: Some(image.height()),
+        meta: serde_json::json!({
+            "schema_version": 1, "source_color": "Rgba8", "icc_profile": false,
+            "has_transparency": image.pixels().any(|p| p.0[3] < 255)
+        }),
+    };
+    let staged = lib.stage(item.job_id.as_deref(), &sources, &item.cancel)?;
+    item.wait_turn()?;
+    staged.commit(formats, |tx, files| {
+        let hash = &files[0].hash;
+        asset::insert_media(tx, hash, &media)?;
+        let id = record(
+            tx,
+            &Saved {
+                hash,
+                sheet: files.get(1).map(|f| f.hash.as_str()),
+                node_run_id: &attempt.node_id,
+                file_name: made.file_name,
+            },
+        )?;
+        revision::set_findings(tx, &id, findings)?;
+        let output = JobOutput::Revision {
+            revision_id: id.clone(),
+        };
+        item.succeed(tx, &output)?;
+        Ok(id)
+    })
+}
+
+fn stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// `걷기_NE`처럼 끝이 방향인 이름.
+fn has_direction(name: &str) -> bool {
+    name.rsplit_once('_')
+        .is_some_and(|(_, d)| d.parse::<Direction>().is_ok())
+}
+
+/// 묶는 데 필요한 메모리. 모든 그림과 시트를 함께 펴 놓는다.
+pub fn need(lib: &Library, inputs: &[PipelineInput]) -> Amounts {
+    let one = |i: &PipelineInput| {
+        let hash = lib
+            .read(|c| revision::get(c, &i.revision_id))
+            .map(|r| r.hash);
+        hash.map_or(0, |h| pipeline::need(lib, &h, []).memory)
+    };
+    Amounts::memory(inputs.iter().map(one).sum::<u64>() * 2)
+}
+
+/// 여러 그림을 시트 한 장으로 묶어 새 에셋으로 만든다. 시트를 넣으면 그 안의 프레임을 모두 넣는다.
+pub fn pack(
+    lib: &Library,
+    project_id: &str,
+    inputs: &[PipelineInput],
+    name: &str,
+    options: &SheetPack,
+    item: &Item,
+) -> Result<String> {
+    let (mut frames, mut tags) = (vec![], vec![]);
+    for input in inputs {
+        item.cancel.check()?;
+        let (mut more, meta) = load(lib, &input.revision_id)?;
+        let label = stem(&input.label);
+        let from = frames.len() as u32;
+        match meta {
+            Some(meta) if meta.tags.is_empty() => tags.push(SheetTag {
+                name: label.into(),
+                from,
+                to: from + more.len() as u32 - 1,
+            }),
+            // 방향만 다른 시트를 묶을 때 어느 동작인지 알 수 있게 한다.
+            Some(meta) => tags.extend(meta.tags.into_iter().map(|t| SheetTag {
+                name: if has_direction(&t.name) || inputs.len() == 1 {
+                    t.name
+                } else {
+                    format!("{label}_{}", t.name)
+                },
+                from: t.from + from,
+                to: t.to + from,
+            })),
+            None => {
+                more[0].name = label.into();
+                more[0].duration_ms = options.duration_ms;
+            }
+        }
+        frames.append(&mut more);
+    }
+    let preset = lib
+        .read(|c| project::get(c, project_id))?
+        .preset_revision_id;
+    let images: Vec<_> = frames.iter().map(|f| &f.image).collect();
+    let findings = match &preset {
+        Some(id) => pipeline::check_frames(lib, &images, id)?,
+        None => vec![],
+    };
+    item.cancel.check()?;
+    let (image, meta) = atlas::pack(&frames, &tags, options)?;
+    let recipe = Recipe::single("sheet", Op::SheetPack(options.clone()), preset);
+    let ids: Vec<_> = inputs.iter().map(|i| i.revision_id.as_str()).collect();
+    let made = Made {
+        image: &image,
+        sheet: Some(&meta),
+        file_name: &format!("{name}.png"),
+    };
+    save(lib, &made, &findings, item, |tx, saved| {
+        let first = revision::get(tx, ids[0])?;
+        let category = asset::label(tx, &first.asset_id)?.1;
+        asset::insert_derived(tx, project_id, category, saved.file_name, |asset_id| {
+            let new = revision::NewDerived {
+                asset_id,
+                parent_id: None,
+                inputs: &ids,
+                recipe: &recipe,
+                node_run_id: saved.node_run_id,
+                file_name: saved.file_name,
+                hash: saved.hash,
+                sheet: saved.sheet,
+            };
+            revision::insert_derived(tx, &new)
+        })
+    })
+}
+
+/// 격자형 시트에 프레임의 자리를 붙인 새 리비전을 만든다. 그림은 바뀌지 않는다.
+pub fn split(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    options: &SheetSplit,
+    item: &Item,
+) -> Result<String> {
+    let parent = lib.read(|c| revision::get(c, revision_id))?;
+    let image = pipeline::load_image(lib, revision_id)?;
+    let meta = atlas::split(image.dimensions(), options)?;
+    let frames = atlas::unpack(&image, &meta)?;
+    let images: Vec<_> = frames.iter().map(|f| &f.image).collect();
+    let preset = lib
+        .read(|c| project::get(c, project_id))?
+        .preset_revision_id;
+    let findings = match &preset {
+        Some(id) => pipeline::check_frames(lib, &images, id)?,
+        None => vec![],
+    };
+    let recipe = Recipe::single("sheet", Op::SheetSplit(options.clone()), preset);
+    let made = Made {
+        image: &image,
+        sheet: Some(&meta),
+        file_name: &format!("{}.png", stem(&parent.file_name)),
+    };
+    save(lib, &made, &findings, item, |tx, saved| {
+        let new = revision::NewDerived {
+            asset_id: &parent.asset_id,
+            parent_id: Some(&parent.id),
+            inputs: &[&parent.id],
+            recipe: &recipe,
+            node_run_id: saved.node_run_id,
+            file_name: saved.file_name,
+            hash: saved.hash,
+            sheet: saved.sheet,
+        };
+        revision::insert_derived(tx, &new)
+    })
+}
+
+/// 변환한 프레임을 다시 시트로 묶는 방법. 구간의 길이가 모두 같으면 한 줄에 한 구간씩 놓는다.
+pub(crate) fn regular(meta: &SheetMeta) -> SheetPack {
+    let count = meta.frames.len() as u32;
+    let mut lengths = meta.tags.iter().map(|t| t.to - t.from + 1);
+    let first = lengths.next().filter(|n| lengths.all(|m| m == *n));
+    let square = (1..).find(|n| n * n >= count).unwrap_or(1);
+    SheetPack {
+        columns: Some(first.unwrap_or(square)),
+        margin: 0,
+        spacing: 0,
+        extrude: 0,
+        max_side: Limits::default().max_side,
+        duration_ms: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{export, license, review::decide, testing::Env};
+    use studio_core::{
+        Decision, DecisionRequest, ExportRequest, ExportUsage, JobKind, RevisionOrigin,
+        RightsState, SheetRow, SourceInfo, SourceOrigin,
+    };
+    use studio_processing::{Rgba, pixel};
+    use studio_storage::job;
+
+    const TIGHT: SheetPack = SheetPack {
+        columns: None,
+        margin: 0,
+        spacing: 1,
+        extrude: 0,
+        max_side: 2048,
+        duration_ms: 120,
+    };
+
+    fn item(env: &Env) -> Item {
+        let attempt = env.lib.write(|tx| {
+            let id = job::create(tx, JobKind::Pipeline, Some(&env.project), "{}", 1)?;
+            job::begin(tx, &job::nodes(tx, &id)?[0].id)
+        });
+        Item {
+            attempt: Some(attempt.unwrap()),
+            ..Default::default()
+        }
+    }
+
+    fn inputs(env: &Env, ids: &[&String]) -> Vec<PipelineInput> {
+        let name = |id: &str| env.lib.read(|c| revision::get(c, id)).unwrap().file_name;
+        ids.iter()
+            .map(|id| PipelineInput {
+                revision_id: (*id).clone(),
+                label: name(id),
+            })
+            .collect()
+    }
+
+    fn mine() -> SourceInfo {
+        SourceInfo {
+            creator: Some("나".into()),
+            ..Env::source(SourceOrigin::SelfMade)
+        }
+    }
+
+    /// 32×32 칸 4개가 두 줄인 시트. 칸마다 점이 오른쪽으로 옮겨 간다.
+    fn walking(color: u8) -> Vec<u8> {
+        let im = RgbaImage::from_fn(128, 64, |x, y| {
+            let (frame, dx, dy) = (x / 32, x % 32, y % 32);
+            if (frame * 4..frame * 4 + 8).contains(&dx) && (8..28).contains(&dy) {
+                Rgba([200, (y / 32 * 90) as u8, color, 255])
+            } else {
+                Rgba([0; 4])
+            }
+        });
+        encode_png(&im).unwrap()
+    }
+
+    fn cells(rows: Vec<SheetRow>) -> SheetSplit {
+        SheetSplit {
+            width: 32,
+            height: 32,
+            margin: 0,
+            spacing: 0,
+            duration_ms: 80,
+            rows,
+        }
+    }
+
+    fn walk(direction: Direction) -> SheetRow {
+        SheetRow {
+            action: "walk".into(),
+            direction: Some(direction),
+            frames: None,
+        }
+    }
+
+    #[test]
+    fn packed_sheet_is_a_new_asset_with_its_inputs_and_their_rights() {
+        let env = Env::new();
+        let (asset, a) = env.import("검.png", &Env::picture(1), mine());
+        let unknown = Env::source(SourceOrigin::Unknown);
+        let (shield, b) = env.import("방패.png", &Env::picture(9), unknown);
+        let made = pack(
+            &env.lib,
+            &env.project,
+            &inputs(&env, &[&a, &b]),
+            "장비",
+            &TIGHT,
+            &item(&env),
+        )
+        .unwrap();
+
+        let r = env.lib.read(|c| revision::get(c, &made)).unwrap();
+        assert_ne!(r.asset_id, asset);
+        assert_eq!(
+            (r.origin, r.seq, r.parent_id),
+            (RevisionOrigin::Derived, 1, None)
+        );
+        assert_eq!(r.recipe.unwrap().nodes[0].op, Op::SheetPack(TIGHT));
+        let row = env.lib.read(|c| asset::detail(c, &r.asset_id)).unwrap().row;
+        assert_eq!(
+            (row.name.as_str(), row.rights),
+            ("장비", RightsState::Unknown)
+        );
+        let line = env.lib.read(|c| revision::lineage(c, &made)).unwrap();
+        assert!(line.contains(&a) && line.contains(&b));
+
+        let (frames, meta) = load(&env.lib, &made).unwrap();
+        let names: Vec<_> = frames.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["검", "방패"]);
+        assert_eq!(frames[0].duration_ms, 120);
+        assert_eq!(frames[1].image, pipeline::load_image(&env.lib, &b).unwrap());
+        assert!(meta.unwrap().tags.is_empty());
+
+        // 바탕이 된 에셋의 권리를 확인하면 목록의 값도 함께 바뀐다.
+        license::set_source(&env.lib, &shield, &mine()).unwrap();
+        let state = || {
+            env.lib
+                .read(|c| asset::detail(c, &r.asset_id))
+                .unwrap()
+                .row
+                .rights
+        };
+        assert_eq!(state(), RightsState::Cleared);
+        assert_eq!(
+            license::rights(&env.lib, &made).unwrap().state,
+            RightsState::Cleared
+        );
+        license::set_source(&env.lib, &shield, &Env::source(SourceOrigin::Store)).unwrap();
+        assert_eq!(state(), RightsState::Unknown);
+        // 만든 방법은 바꿀 수 없고, 가져온 에셋을 만든 것으로 속일 수도 없다.
+        license::set_source(&env.lib, &r.asset_id, &mine()).unwrap();
+        assert_eq!(state(), RightsState::Unknown);
+        assert!(
+            license::set_source(&env.lib, &shield, &Env::source(SourceOrigin::Derived)).is_err()
+        );
+    }
+
+    #[test]
+    fn split_sheet_is_converted_frame_by_frame() {
+        let env = Env::new();
+        let (_, original) = env.import("걷기.png", &walking(40), mine());
+        let rows = vec![walk(Direction::S), walk(Direction::NE)];
+        let made = split(&env.lib, &env.project, &original, &cells(rows), &item(&env)).unwrap();
+        let (frames, meta) = load(&env.lib, &made).unwrap();
+        let tags: Vec<_> = meta
+            .unwrap()
+            .tags
+            .into_iter()
+            .map(|t| (t.name, t.from, t.to))
+            .collect();
+        assert_eq!(tags, [("walk_S".into(), 0, 3), ("walk_NE".into(), 4, 7)]);
+        assert_eq!((frames.len(), frames[5].name.as_str()), (8, "walk_NE_01"));
+        assert_eq!(
+            pipeline::load_image(&env.lib, &made).unwrap(),
+            pipeline::load_image(&env.lib, &original).unwrap()
+        );
+
+        let preset = env.use_preset();
+        let recipe = Recipe::from_preset(&preset.id, &preset.spec);
+        let small = env.convert(&made, &recipe);
+        let (frames, meta) = load(&env.lib, &small).unwrap();
+        assert_eq!(meta.unwrap().tags.len(), 2);
+        assert!(
+            frames
+                .iter()
+                .all(|f| f.image.dimensions() == (128, 128) && f.duration_ms == 80)
+        );
+        let left: Vec<_> = frames[..4]
+            .iter()
+            .map(|f| pixel::trim(&f.image).unwrap().1.x)
+            .collect();
+        assert!(
+            left.windows(2).all(|w| w[0] < w[1]),
+            "움직임이 남아야 한다: {left:?}"
+        );
+        let r = env.lib.read(|c| revision::get(c, &small)).unwrap();
+        assert_eq!(
+            (r.width, r.height),
+            (Some(512), Some(256)),
+            "한 줄에 한 방향"
+        );
+        assert_eq!(env.lib.read(|c| revision::findings(c, &small)).unwrap(), []);
+        // 원래 시트의 프레임은 규격과 크기가 다르다. 프레임마다 되풀이해 알리지 않는다.
+        let made = split(
+            &env.lib,
+            &env.project,
+            &original,
+            &cells(vec![]),
+            &item(&env),
+        )
+        .unwrap();
+        let found = env.lib.read(|c| revision::findings(c, &made)).unwrap();
+        assert_eq!(
+            found.iter().filter(|f| f.rule_id == "size.canvas").count(),
+            1
+        );
+        assert_eq!(found[0].evidence["frame"], 0);
+    }
+
+    #[test]
+    fn sheets_can_be_joined_into_one() {
+        let env = Env::new();
+        let sheet = |name: &str, row| {
+            let (_, id) = env.import(name, &walking(name.as_bytes()[0]), mine());
+            split(
+                &env.lib,
+                &env.project,
+                &id,
+                &cells(vec![row, walk(Direction::E)]),
+                &item(&env),
+            )
+            .unwrap()
+        };
+        let idle = SheetRow {
+            action: "idle".into(),
+            direction: None,
+            frames: Some(2),
+        };
+        let (a, b) = (sheet("a.png", walk(Direction::S)), sheet("b.png", idle));
+        let made = pack(
+            &env.lib,
+            &env.project,
+            &inputs(&env, &[&a, &b]),
+            "모음",
+            &TIGHT,
+            &item(&env),
+        )
+        .unwrap();
+        let meta = meta(&env.lib, &made).unwrap().unwrap();
+        let tags: Vec<_> = meta
+            .tags
+            .iter()
+            .map(|t| (t.name.as_str(), t.from, t.to))
+            .collect();
+        assert_eq!(
+            tags,
+            [
+                ("walk_S", 0, 3),
+                ("walk_E", 4, 7),
+                ("b_idle", 8, 9),
+                ("walk_E", 10, 13)
+            ]
+        );
+        assert_eq!(meta.frames.len(), 14);
+    }
+
+    #[test]
+    fn tc_m12_03_exported_json_and_manifest_describe_the_frames() {
+        let env = Env::new();
+        let preset = env.use_preset();
+        let palette = preset.spec.palette_revision_id.clone().unwrap();
+        let palette = env
+            .lib
+            .read(|c| revision::get(c, &palette))
+            .unwrap()
+            .asset_id;
+        license::set_source(&env.lib, &palette, &mine()).unwrap();
+        let (_, original) = env.import("걷기.png", &walking(40), mine());
+        let rows = vec![walk(Direction::S), walk(Direction::N)];
+        let sheet = split(&env.lib, &env.project, &original, &cells(rows), &item(&env)).unwrap();
+        let id = env.convert(&sheet, &Recipe::from_preset(&preset.id, &preset.spec));
+        let approve = DecisionRequest {
+            revision_id: id,
+            project_id: env.project.clone(),
+            decision: Decision::Approved,
+            note: String::new(),
+            waived_rules: vec![],
+        };
+        decide(&env.lib, &approve).unwrap();
+        let out = env.dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let request = ExportRequest {
+            project_id: env.project.clone(),
+            target_dir: out.to_string_lossy().into_owned(),
+            usage: ExportUsage::Commercial,
+            items: vec![],
+        };
+        let plan = export::plan(&env.lib, &request).unwrap();
+        assert_eq!(
+            plan.items[0].sheet_path.as_deref(),
+            Some("character/걷기.json")
+        );
+        export::run(&env.lib, &request, &plan.plan_hash, false, &item(&env)).unwrap();
+
+        let read = |path: &str| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(out.join(path)).unwrap()).unwrap()
+        };
+        let (ase, manifest) = (read("character/걷기.json"), read(export::MANIFEST));
+        assert_eq!(ase["meta"]["image"], "걷기.png");
+        assert_eq!(
+            ase["frames"][5]["frame"],
+            serde_json::json!({"x": 128, "y": 128, "w": 128, "h": 128})
+        );
+        let item = &manifest["items"][0];
+        assert_eq!(item["sheet"]["data"], "character/걷기.json");
+        assert_eq!(
+            item["sheet"]["frames"][5]["rect"],
+            ase["frames"][5]["frame"]
+        );
+        assert_eq!(item["sheet"]["tags"][1]["name"], "walk_N");
+        assert_eq!(
+            item["anchor"],
+            serde_json::json!({"x": 64, "y": 116}),
+            "프레임 안의 기준점"
+        );
+        assert_eq!(env.count("export_item"), 2, "그림과 프레임 정보");
+        // 다시 내보내면 JSON도 바뀌는 파일로 알린다.
+        assert_eq!(export::plan(&env.lib, &request).unwrap().conflicts.len(), 3);
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/verify_export.py"
+        );
+        let checked = std::process::Command::new("python")
+            .arg(script)
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            checked.status.success(),
+            "{}",
+            String::from_utf8_lossy(&checked.stdout)
+        );
+    }
+}

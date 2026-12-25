@@ -25,6 +25,7 @@ import {
   STATE,
 } from "./logic";
 import { PresetDialog } from "./preset";
+import { PackDialog } from "./sheet";
 import { SourceDialog } from "./source";
 import { Choice, ErrorBox, Status, Thumb, useSize } from "./ui";
 
@@ -52,7 +53,9 @@ export function LibraryScreen(
   });
   const rows = assets.data?.pages.flatMap((p) => p.rows) ?? [];
   const total = assets.data?.pages[0]?.total ?? 0;
-  const [dialog, setDialog] = useState<"source" | "preset" | null>(null);
+  const [dialog, setDialog] = useState<"source" | "preset" | "sheet" | null>(
+    null,
+  );
   const { busy, error, run } = useAction();
   const filtered = Boolean(filter.category || filter.rights || filter.state);
   const change = (f: Partial<AssetFilter>) => {
@@ -71,8 +74,11 @@ export function LibraryScreen(
     if (!preset) return setDialog("preset");
     run(async () => {
       const recipe = await ipc.pipelineRecipe(preset);
-      const originals = images.map((r) => r.original_id);
-      await ipc.pipelineRun(project.id, originals, recipe);
+      await ipc.pipelineRun(
+        project.id,
+        images.map((r) => r.base_id),
+        recipe,
+      );
       clear();
       notify(`${images.length}개를 변환합니다. 끝나면 검토 대기가 됩니다.`);
     });
@@ -163,6 +169,14 @@ export function LibraryScreen(
           <button
             type="button"
             className="btn"
+            disabled={busy || images.length < 2}
+            onClick={() => setDialog("sheet")}
+          >
+            시트로 묶기
+          </button>
+          <button
+            type="button"
+            className="btn"
             onClick={() => setDialog("source")}
           >
             출처와 라이선스 지정
@@ -195,6 +209,18 @@ export function LibraryScreen(
             setDialog(null);
             clear();
             notify(text);
+          }}
+        />
+      )}
+      {dialog === "sheet" && (
+        <PackDialog
+          project={project}
+          rows={images}
+          onClose={() => setDialog(null)}
+          onStarted={() => {
+            setDialog(null);
+            clear();
+            notify(`그림 ${images.length}개를 시트로 묶습니다.`);
           }}
         />
       )}

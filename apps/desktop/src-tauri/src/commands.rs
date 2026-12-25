@@ -5,7 +5,7 @@
 use studio_core::*;
 use studio_processing::encode_png;
 use studio_storage::{asset, license as licenses, preset, project, revision};
-use studio_workflow::{export, jobs::JobSpec, license, pipeline, review};
+use studio_workflow::{export, jobs::JobSpec, license, pipeline, review, sheet};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 
 use crate::{dialog, state::App};
@@ -225,6 +225,36 @@ pub fn pipeline_run(
     recipe: Recipe,
 ) -> Result<String> {
     let spec = JobSpec::pipeline(&*s.library()?, &project_id, &revision_ids, recipe)?;
+    s.jobs()?.submit(&spec)
+}
+
+/// 시트의 프레임 정보. 시트가 아니면 없다.
+#[tauri::command(async)]
+pub fn sheet_info(s: S, revision_id: String) -> Result<Option<SheetMeta>> {
+    sheet::meta(&*s.library()?, &revision_id)
+}
+
+#[tauri::command(async)]
+pub fn sheet_pack(
+    s: S,
+    project_id: String,
+    revision_ids: Vec<String>,
+    name: String,
+    options: SheetPack,
+) -> Result<String> {
+    let lib = s.library()?;
+    let spec = JobSpec::sheet_pack(&lib, &project_id, &revision_ids, &name, options)?;
+    s.jobs()?.submit(&spec)
+}
+
+#[tauri::command(async)]
+pub fn sheet_split(
+    s: S,
+    project_id: String,
+    revision_id: String,
+    options: SheetSplit,
+) -> Result<String> {
+    let spec = JobSpec::sheet_split(&*s.library()?, &project_id, &revision_id, options)?;
     s.jobs()?.submit(&spec)
 }
 

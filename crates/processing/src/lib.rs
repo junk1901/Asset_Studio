@@ -1,5 +1,6 @@
 //! 이미지 계산. DB와 외부 프로세스를 모른다.
 
+pub mod atlas;
 pub mod check;
 pub mod contrast;
 pub mod decode;
@@ -13,4 +14,4 @@ pub use contrast::contrast_memory;
 pub use decode::{Decoded, Limits, decode, dimensions, encode_png, guard, image_memory};
 pub use image::{Rgba, RgbaImage};
 pub use probe::{Probe, probe};
-pub use recipe::{run_op, run_recipe};
+pub use recipe::{run_frames, run_op, run_recipe};

@@ -8,6 +8,7 @@ pub mod palette;
 pub mod path;
 pub mod preset;
 pub mod recipe;
+pub mod sheet;
 pub mod types;
 
 pub use cancel::Cancel;
@@ -15,7 +16,8 @@ pub use dto::*;
 pub use error::{AppError, ErrorCode, Result, UserAction};
 pub use license::{License, LicenseTerms, Notice, Rights};
 pub use preset::*;
-pub use recipe::Recipe;
+pub use recipe::{Recipe, SheetPack, SheetRow, SheetSplit};
+pub use sheet::{Rect, SheetFrame, SheetMeta, SheetTag};
 pub use types::*;
 
 /// 시간순으로 정렬되는 새 ID(UUID v7).

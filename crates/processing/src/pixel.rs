@@ -3,7 +3,9 @@ use std::sync::LazyLock;
 use image::{Rgba, RgbaImage, imageops};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use studio_core::{AlphaMode, AppError, DiffStats, ErrorCode, Result, ScaleMethod, VerticalAlign};
+use studio_core::{
+    AlphaMode, AppError, DiffStats, ErrorCode, Rect, Result, ScaleMethod, VerticalAlign,
+};
 
 use crate::{Limits, contrast::resize_contrast};
 
@@ -92,19 +94,8 @@ pub fn clean_alpha(im: &RgbaImage, threshold: u8, mode: AlphaMode) -> RgbaImage 
     out
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Rect {
-    pub x: u32,
-    pub y: u32,
-    pub w: u32,
-    pub h: u32,
-}
-
 pub fn crop(im: &RgbaImage, r: Rect) -> Result<RgbaImage> {
-    let inside = |start: u32, len: u32, max: u32| {
-        len > 0 && start.checked_add(len).is_some_and(|end| end <= max)
-    };
-    if !inside(r.x, r.w, im.width()) || !inside(r.y, r.h, im.height()) {
+    if !r.fits(im.width(), im.height()) {
         return Err(invalid(format!(
             "자를 영역 {r:?}가 {}×{}를 벗어납니다",
             im.width(),

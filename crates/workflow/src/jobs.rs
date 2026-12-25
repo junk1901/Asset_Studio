@@ -15,7 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use studio_core::{
     AppError, Cancel, ErrorCode, ExportRequest, ImportOptions, Job, JobEvent, JobItem, JobKind,
-    JobState, NodeState, Recipe, Result,
+    JobState, NodeState, Recipe, Result, SheetPack, SheetSplit,
 };
 use studio_storage::{Library, job, revision};
 
@@ -25,6 +25,7 @@ use crate::{
     import::{self, import_file},
     pipeline,
     scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
+    sheet,
 };
 
 /// 다시 실행하는 데 필요한 모든 입력. `job.graph_json`에 저장한다.
@@ -45,6 +46,17 @@ pub enum JobSpec {
         /// 사용자가 확인한 계획. 실행할 때 내용이 달라졌으면 거부한다.
         plan_hash: String,
         overwrite: bool,
+    },
+    SheetPack {
+        project_id: String,
+        name: String,
+        inputs: Vec<PipelineInput>,
+        options: SheetPack,
+    },
+    SheetSplit {
+        project_id: String,
+        input: PipelineInput,
+        options: SheetSplit,
     },
     Graph {
         project_id: String,
@@ -67,29 +79,52 @@ impl JobSpec {
         recipe: Recipe,
     ) -> Result<Self> {
         recipe.validate()?;
-        let inputs = lib.read(|c| {
-            revision_ids
-                .iter()
-                .map(|id| {
-                    let label = revision::get(c, id)?.file_name;
-                    Ok(PipelineInput {
-                        revision_id: id.clone(),
-                        label,
-                    })
-                })
-                .collect::<Result<_>>()
-        })?;
         Ok(Self::Pipeline {
             project_id: project_id.to_owned(),
-            inputs,
+            inputs: named(lib, revision_ids)?,
             recipe,
+        })
+    }
+
+    pub fn sheet_pack(
+        lib: &Library,
+        project_id: &str,
+        revision_ids: &[String],
+        name: &str,
+        options: SheetPack,
+    ) -> Result<Self> {
+        if revision_ids.is_empty() || name.trim().is_empty() {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail("시트의 이름과 묶을 그림이 필요합니다"));
+        }
+        Ok(Self::SheetPack {
+            project_id: project_id.to_owned(),
+            name: name.trim().to_owned(),
+            inputs: named(lib, revision_ids)?,
+            options,
+        })
+    }
+
+    pub fn sheet_split(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        options: SheetSplit,
+    ) -> Result<Self> {
+        Ok(Self::SheetSplit {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            options,
         })
     }
 
     fn kind(&self) -> JobKind {
         match self {
             Self::Import { .. } => JobKind::Import,
-            Self::Pipeline { .. } | Self::Graph { .. } => JobKind::Pipeline,
+            Self::Pipeline { .. }
+            | Self::Graph { .. }
+            | Self::SheetPack { .. }
+            | Self::SheetSplit { .. } => JobKind::Pipeline,
             Self::Export { .. } => JobKind::Export,
         }
     }
@@ -97,7 +132,10 @@ impl JobSpec {
     fn project_id(&self) -> &str {
         match self {
             Self::Import { options, .. } => &options.project_id,
-            Self::Pipeline { project_id, .. } | Self::Graph { project_id, .. } => project_id,
+            Self::Pipeline { project_id, .. }
+            | Self::Graph { project_id, .. }
+            | Self::SheetPack { project_id, .. }
+            | Self::SheetSplit { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         }
     }
@@ -113,6 +151,8 @@ impl JobSpec {
             Self::Import { paths, .. } => paths.iter().map(name).collect(),
             Self::Pipeline { inputs, .. } => inputs.iter().map(|i| i.label.clone()).collect(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
+            Self::SheetPack { name, .. } => vec![name.clone()],
+            Self::SheetSplit { input, .. } => vec![input.label.clone()],
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
         }
     }
@@ -126,6 +166,8 @@ impl JobSpec {
                 .map_or(Amounts::memory(0), |r| {
                     pipeline::need(lib, &r.hash, recipe.nodes.iter().map(|n| &n.op))
                 }),
+            Self::SheetPack { inputs, .. } => sheet::need(lib, inputs),
+            Self::SheetSplit { input, .. } => sheet::need(lib, std::slice::from_ref(input)),
             // 파일을 하나씩 쓰고, 작업에 항목이 하나뿐이라 혼자 실행한다.
             Self::Export { .. } | Self::Graph { .. } => Amounts::memory(0),
         }
@@ -145,10 +187,34 @@ impl JobSpec {
                 plan_hash,
                 overwrite,
             } => export::run(lib, request, plan_hash, *overwrite, item).map(drop),
+            Self::SheetPack {
+                project_id,
+                name,
+                inputs,
+                options,
+            } => sheet::pack(lib, project_id, inputs, name, options, item).map(drop),
+            Self::SheetSplit {
+                project_id,
+                input,
+                options,
+            } => sheet::split(lib, project_id, &input.revision_id, options, item).map(drop),
             Self::Graph { .. } => Err(AppError::new(ErrorCode::Internal)
                 .with_detail("그래프는 항목으로 나눠 실행하지 않습니다")),
         }
     }
+}
+
+/// 작업 화면에 보여 줄 파일 이름을 함께 적는다.
+fn named(lib: &Library, revision_ids: &[String]) -> Result<Vec<PipelineInput>> {
+    lib.read(|c| {
+        let one = |id: &String| {
+            Ok(PipelineInput {
+                revision_id: id.clone(),
+                label: revision::get(c, id)?.file_name,
+            })
+        };
+        revision_ids.iter().map(one).collect()
+    })
 }
 
 type Sink = Box<dyn Fn(JobEvent) + Send + Sync>;

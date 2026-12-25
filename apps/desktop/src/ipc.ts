@@ -26,6 +26,9 @@ import type { ProjectChange } from "./bindings/ProjectChange";
 import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
 import type { Rights } from "./bindings/Rights";
+import type { SheetMeta } from "./bindings/SheetMeta";
+import type { SheetPack } from "./bindings/SheetPack";
+import type { SheetSplit } from "./bindings/SheetSplit";
 import type { SourceInfo } from "./bindings/SourceInfo";
 import type { StylePreset } from "./bindings/StylePreset";
 
@@ -99,6 +102,18 @@ export const ipc = {
     call<PreviewInfo>("pipeline_preview", { revisionId, recipe }),
   pipelineRun: (projectId: string, revisionIds: string[], recipe: Recipe) =>
     call<string>("pipeline_run", { projectId, revisionIds, recipe }),
+
+  sheetInfo: (revisionId: string) =>
+    call<SheetMeta | null>("sheet_info", { revisionId }),
+  /** 여러 그림을 시트 한 장으로 묶어 새 에셋으로 만든다. */
+  sheetPack: (
+    projectId: string,
+    revisionIds: string[],
+    name: string,
+    options: SheetPack,
+  ) => call<string>("sheet_pack", { projectId, revisionIds, name, options }),
+  sheetSplit: (projectId: string, revisionId: string, options: SheetSplit) =>
+    call<string>("sheet_split", { projectId, revisionId, options }),
 
   revisionFindings: (revisionId: string) =>
     call<Finding[]>("revision_findings", { revisionId }),

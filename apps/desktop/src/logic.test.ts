@@ -3,14 +3,19 @@ import type { AssetRow } from "./bindings/AssetRow";
 import type { Finding } from "./bindings/Finding";
 import type { Job } from "./bindings/Job";
 import type { Recipe } from "./bindings/Recipe";
+import type { Revision } from "./bindings/Revision";
 import {
   approvalProblem,
+  baseOf,
+  cellGuess,
   errorAt,
   fitZoom,
+  gridSize,
   hints,
   jobStatus,
   jobTitle,
   moveFocus,
+  parseRows,
   retryLabel,
   rowStatus,
   timeAgo,
@@ -24,7 +29,7 @@ const row: AssetRow = {
   rights: "cleared",
   created_at: 0,
   revision_count: 1,
-  original_id: "o",
+  base_id: "o",
   revision_id: "r",
   state: "draft",
   format: "png",
@@ -218,4 +223,47 @@ test("격자 맞추기를 켜고 끄면 처리 순서가 이어진다", () => {
   expect(on.nodes[2]?.params).toMatchObject({ fit: "original" });
   expect(withSnap(on, { cell: 8 }).nodes).toHaveLength(3);
   expect(withSnap(on, null)).toEqual(recipe);
+});
+
+describe("스프라이트 시트", () => {
+  test("칸 수는 나누어떨어질 때만 나온다", () => {
+    const cell = { width: 32, height: 32, margin: 0, spacing: 0 };
+    expect(gridSize(128, 64, cell)).toEqual({ columns: 4, lines: 2 });
+    expect(gridSize(130, 64, cell)).toBeNull();
+    expect(gridSize(0, 0, { ...cell, width: 0 })).toBeNull();
+    expect(gridSize(133, 66, { ...cell, margin: 1, spacing: 1 })).toBeNull();
+    expect(gridSize(133, 67, { ...cell, margin: 1, spacing: 1 })).toEqual({
+      columns: 4,
+      lines: 2,
+    });
+    expect(gridSize(128, 64, { ...cell, margin: 99 })).toBeNull();
+    expect(cellGuess(128, 96)).toEqual({ width: 32, height: 32 });
+  });
+  test("줄 이름에서 방향과 프레임 수를 뺄 수 있다", () => {
+    expect(parseRows("walk ne 8\n\nidle 4\n공격\n")).toEqual([
+      { action: "walk", direction: "NE", frames: 8 },
+      { action: "idle", direction: null, frames: 4 },
+      { action: "공격", direction: null, frames: null },
+    ]);
+    expect(parseRows("")).toEqual([]);
+    expect(parseRows("walk 북쪽 8")).toContain("walk 북쪽 8");
+    expect(parseRows("walk N 8 9")).toContain("읽을 수 없습니다");
+  });
+  test("변환은 원본이나 나눈 시트에서 시작한다", () => {
+    const make = (id: string, parent: string | null, type?: string) =>
+      ({
+        id,
+        parent_id: parent,
+        recipe: type ? { nodes: [{ type }] } : null,
+      }) as unknown as Revision;
+    const all = [
+      make("d", "c", "alpha_clean"),
+      make("c", "a", "sheet_split"),
+      make("b", "a", "alpha_clean"),
+      make("a", null),
+    ];
+    const base = (id: string) =>
+      baseOf(all, all.find((r) => r.id === id) as Revision).id;
+    expect(["a", "b", "c", "d"].map(base)).toEqual(["a", "a", "c", "c"]);
+  });
 });

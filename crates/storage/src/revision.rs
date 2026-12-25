@@ -59,23 +59,31 @@ pub fn list(db: &Connection, asset_id: &str) -> Result<Vec<Revision>> {
 }
 
 pub struct NewDerived<'a> {
-    pub parent: &'a Revision,
+    pub asset_id: &'a str,
+    /// 같은 에셋의 앞 리비전. 새 에셋이면 없다.
+    pub parent_id: Option<&'a str>,
+    /// 만드는 데 쓴 그림. 순서대로다.
+    pub inputs: &'a [&'a str],
     pub recipe: &'a Recipe,
     pub node_run_id: &'a str,
     pub file_name: &'a str,
     pub hash: &'a str,
+    /// 시트라면 프레임 정보(`SheetMeta`)를 담은 파일.
+    pub sheet: Option<&'a str>,
 }
 
-/// 변환 결과를 같은 에셋의 새 리비전으로 추가한다. 입력 그림과 팔레트를 계보로 남긴다.
+const SHEET_FILE: &str = "sheet.json";
+
+/// 변환 결과를 에셋의 새 리비전으로 추가한다. 입력 그림과 팔레트를 계보로 남긴다.
 pub fn insert_derived(db: &Connection, n: &NewDerived<'_>) -> Result<String> {
     let id = new_id();
     db.execute(
         "INSERT INTO revision(id, asset_id, seq, parent_id, origin, state, recipe_json, node_run_id, created_at)
-         SELECT ?1, ?2, 1 + max(seq), ?3, ?4, ?5, ?6, ?7, ?8 FROM revision WHERE asset_id = ?2",
+         SELECT ?1, ?2, 1 + coalesce(max(seq), 0), ?3, ?4, ?5, ?6, ?7, ?8 FROM revision WHERE asset_id = ?2",
         params![
             id,
-            n.parent.asset_id,
-            n.parent.id,
+            n.asset_id,
+            n.parent_id,
             RevisionOrigin::Derived.as_str(),
             RevisionState::InReview.as_str(),
             serde_json::to_string(n.recipe)?,
@@ -87,14 +95,33 @@ pub fn insert_derived(db: &Connection, n: &NewDerived<'_>) -> Result<String> {
         "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, 'primary', ?2, ?3)",
         params![id, n.file_name, n.hash],
     )?;
+    if let Some(hash) = n.sheet {
+        db.execute(
+            "INSERT INTO revision_file(revision_id, role, rel_path, blob_hash) VALUES (?1, 'sheet_json', ?2, ?3)",
+            params![id, SHEET_FILE, hash],
+        )?;
+    }
     let mut input = db.prepare(
         "INSERT OR IGNORE INTO revision_input(revision_id, port, input_revision_id) VALUES (?1, ?2, ?3)",
     )?;
-    input.execute([id.as_str(), "image", &n.parent.id])?;
+    for (i, from) in n.inputs.iter().enumerate() {
+        input.execute([id.as_str(), &format!("image_{i:04}"), from])?;
+    }
     for palette in n.recipe.palettes() {
         input.execute([id.as_str(), "palette", palette])?;
     }
     Ok(id)
+}
+
+/// 시트의 프레임 정보를 담은 파일의 해시.
+pub fn sheet(db: &Connection, revision_id: &str) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            "SELECT blob_hash FROM revision_file WHERE revision_id = ?1 AND role = 'sheet_json'",
+            [revision_id],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// 이 리비전과, 만드는 데 직접·간접으로 쓴 모든 리비전.
@@ -197,7 +224,7 @@ pub fn approved_images(db: &Connection, project_id: &str) -> Result<Vec<String>>
          JOIN project_asset p ON p.asset_id = r.asset_id AND p.project_id = ?1
          JOIN asset a ON a.id = r.asset_id AND a.deleted_at IS NULL
          JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
-         JOIN media_meta m ON m.blob_hash = f.blob_hash AND m.kind = 'image'
+         JOIN media_meta m ON m.blob_hash = f.blob_hash AND m.kind IN ('image', 'sheet')
          WHERE r.state = 'approved' ORDER BY a.id",
     )?;
     Ok(q.query_map([project_id], |r| r.get(0))?
