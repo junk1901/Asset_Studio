@@ -1,0 +1,130 @@
+// Rust 명령을 타입과 함께 부르는 유일한 통로. 명령 이름은 src-tauri의 테스트가 대조한다.
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { AppError } from "./bindings/AppError";
+import type { AssetDetail } from "./bindings/AssetDetail";
+import type { AssetFilter } from "./bindings/AssetFilter";
+import type { AssetPage } from "./bindings/AssetPage";
+import type { DecisionRequest } from "./bindings/DecisionRequest";
+import type { DiffStats } from "./bindings/DiffStats";
+import type { ExportItemRequest } from "./bindings/ExportItemRequest";
+import type { ExportPlan } from "./bindings/ExportPlan";
+import type { ExportUsage } from "./bindings/ExportUsage";
+import type { Finding } from "./bindings/Finding";
+import type { ImportOptions } from "./bindings/ImportOptions";
+import type { Job } from "./bindings/Job";
+import type { JobEvent } from "./bindings/JobEvent";
+import type { JobItem } from "./bindings/JobItem";
+import type { LibraryInfo } from "./bindings/LibraryInfo";
+import type { License } from "./bindings/License";
+import type { LicenseTerms } from "./bindings/LicenseTerms";
+import type { Picked } from "./bindings/Picked";
+import type { PresetRevision } from "./bindings/PresetRevision";
+import type { PreviewInfo } from "./bindings/PreviewInfo";
+import type { Project } from "./bindings/Project";
+import type { ProjectChange } from "./bindings/ProjectChange";
+import type { Recipe } from "./bindings/Recipe";
+import type { Revision } from "./bindings/Revision";
+import type { Rights } from "./bindings/Rights";
+import type { SourceInfo } from "./bindings/SourceInfo";
+import type { StylePreset } from "./bindings/StylePreset";
+
+/** 실패하면 항상 `AppError`를 던진다. */
+async function call<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (e) {
+    if (typeof e === "object" && e !== null && "code" in e) throw e as AppError;
+    throw {
+      code: "INTERNAL",
+      message: "예상하지 못한 오류가 발생했습니다",
+      detail: String(e),
+      retriable: false,
+      actions: [],
+    } satisfies AppError;
+  }
+}
+
+type ExportArgs = {
+  projectId: string;
+  /** `exportPick`이 돌려준 토큰 */
+  folder: string;
+  usage: ExportUsage;
+  items: ExportItemRequest[];
+};
+
+export const ipc = {
+  libraryStatus: () => call<LibraryInfo>("library_status"),
+  libraryPick: () => call<Picked | null>("library_pick"),
+  libraryOpen: (token: string) => call<LibraryInfo>("library_open", { token }),
+  libraryCreate: (token: string | null) =>
+    call<LibraryInfo>("library_create", { token }),
+
+  projectList: () => call<Project[]>("project_list"),
+  projectCreate: (name: string, description: string) =>
+    call<Project>("project_create", { name, description }),
+  projectUpdate: (id: string, change: ProjectChange) =>
+    call<Project>("project_update", { id, change }),
+
+  pickFiles: () => call<Picked | null>("pick_files"),
+  importStart: (token: string, options: ImportOptions) =>
+    call<string>("import_start", { token, options }),
+
+  assetList: (filter: AssetFilter, after: string | null) =>
+    call<AssetPage>("asset_list", { filter, after }),
+  assetGet: (id: string) => call<AssetDetail>("asset_get", { id }),
+  assetRename: (id: string, name: string) =>
+    call<null>("asset_rename", { id, name }),
+
+  sourceSet: (assetId: string, source: SourceInfo) =>
+    call<null>("source_set", { assetId, source }),
+  licenseList: () => call<License[]>("license_list"),
+  licenseAdd: (terms: LicenseTerms, proof: string | null, assetIds: string[]) =>
+    call<License>("license_add", { terms, proof, assetIds }),
+  licenseAttach: (assetId: string, licenseId: string) =>
+    call<null>("license_attach", { assetId, licenseId }),
+  licenseDetach: (assetId: string, licenseId: string) =>
+    call<null>("license_detach", { assetId, licenseId }),
+  rightsGet: (revisionId: string) => call<Rights>("rights_get", { revisionId }),
+
+  presetList: () => call<PresetRevision[]>("preset_list"),
+  presetSave: (name: string, spec: StylePreset) =>
+    call<PresetRevision>("preset_save", { name, spec }),
+  pipelineRecipe: (presetRevisionId: string) =>
+    call<Recipe>("pipeline_recipe", { presetRevisionId }),
+  pipelinePreview: (revisionId: string, recipe: Recipe) =>
+    call<PreviewInfo>("pipeline_preview", { revisionId, recipe }),
+  pipelineRun: (projectId: string, revisionIds: string[], recipe: Recipe) =>
+    call<string>("pipeline_run", { projectId, revisionIds, recipe }),
+
+  revisionFindings: (revisionId: string) =>
+    call<Finding[]>("revision_findings", { revisionId }),
+  revisionCompare: (a: string, b: string) =>
+    call<DiffStats>("revision_compare", { a, b }),
+  revisionDecide: (request: DecisionRequest) =>
+    call<Revision>("revision_decide", { request }),
+
+  jobList: () => call<Job[]>("job_list"),
+  jobItems: (id: string) => call<JobItem[]>("job_items", { id }),
+  jobCancel: (id: string) => call<null>("job_cancel", { id }),
+  jobRetry: (id: string) => call<null>("job_retry", { id }),
+  jobSubscribe: (onEvent: (event: JobEvent) => void) =>
+    call<null>("job_subscribe", { channel: new Channel<JobEvent>(onEvent) }),
+
+  exportPick: () => call<Picked | null>("export_pick"),
+  exportPlan: (args: ExportArgs) => call<ExportPlan>("export_plan", args),
+  exportRun: (args: ExportArgs & { planHash: string; overwrite: boolean }) =>
+    call<string>("export_run", args),
+};
+
+/** 창에 끌어다 놓은 파일을 받는다. 돌려받은 함수를 부르면 멈춘다. */
+export const onFilesDropped = (handle: (picked: Picked) => void) =>
+  listen<Picked>("files-dropped", (e) => handle(e.payload));
+
+/** 리비전 이미지 주소. `full`은 원본 파일이다. */
+export const thumbUrl = (revisionId: string, size: 128 | 256 | 512 | "full") =>
+  `http://thumb.localhost/${revisionId}/${size}`;
+export const previewUrl = (id: string) => `http://preview.localhost/${id}`;

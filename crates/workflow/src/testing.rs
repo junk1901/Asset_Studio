@@ -120,3 +120,23 @@ impl Env {
             .unwrap()
     }
 }
+
+/// 화면을 확인할 때 쓰는 예제 라이브러리를 `STUDIO_DEMO_DIR`에 만든다. `scripts/smoke_app.mjs`가 부른다.
+#[test]
+#[ignore = "예제 라이브러리가 필요할 때만 실행한다"]
+fn make_demo_library() {
+    let target = std::env::var_os("STUDIO_DEMO_DIR").expect("STUDIO_DEMO_DIR이 필요합니다");
+    let env = Env::new();
+    let preset = env.use_preset();
+    let recipe = Recipe::from_preset(&preset.id, &preset.spec);
+    for i in 0..3 {
+        let source = Env::source(SourceOrigin::SelfMade);
+        let (_, original) = env.import(&format!("예제 {i}.png"), &Env::picture(i * 80), source);
+        if i > 0 {
+            env.convert(&original, &recipe);
+        }
+    }
+    let Env { dir, lib, .. } = env;
+    drop(lib);
+    fs::rename(dir.path().join("lib"), target).unwrap();
+}

@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use serde_json::json;
 use studio_core::{
-    AppError, Cancel, DiffStats, ErrorCode, Finding, MediaKind, Recipe, Result, Severity,
+    AppError, Cancel, DiffStats, ErrorCode, Finding, JobOutput, MediaKind, Recipe, Result,
+    Severity,
     palette::{self, Color},
 };
 use studio_processing::{
@@ -99,7 +100,6 @@ pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Re
     let file_name = format!("{stem}.png");
     lib.stage(item.job_id.as_deref(), &[Source::Bytes(&png)], &item.cancel)?
         .commit(&["png"], |tx, files| {
-            item.succeed(tx)?;
             let hash = &files[0].hash;
             asset::insert_media(tx, hash, &media)?;
             let id = revision::insert_derived(
@@ -113,6 +113,12 @@ pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Re
                 },
             )?;
             revision::set_findings(tx, &id, &findings)?;
+            item.succeed(
+                tx,
+                &JobOutput::Revision {
+                    revision_id: id.clone(),
+                },
+            )?;
             Ok(id)
         })
 }

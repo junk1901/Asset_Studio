@@ -5,7 +5,8 @@ use std::{
 };
 
 use studio_core::{
-    AppError, ErrorCode, ImportOptions, ImportOutcome, ImportReport, Result, SupportGrade,
+    AppError, ErrorCode, ImportOptions, ImportOutcome, ImportReport, JobOutput, Result,
+    SupportGrade,
 };
 use studio_processing::{
     Limits, Probe,
@@ -67,12 +68,12 @@ pub fn import_file(
         height: found.height,
         meta: found.meta,
     };
-    staged.commit(&[&report.format], |tx, files| {
-        item.succeed(tx)?;
+    let format = report.format.clone();
+    staged.commit(&[&format], |tx, files| {
         if let Some(id) = asset::find_original(tx, &options.project_id, &files[0].hash)? {
             report.outcome = ImportOutcome::Duplicate;
             report.asset_id = Some(id);
-            return Ok(());
+            return item.succeed(tx, &JobOutput::Import(report.clone()));
         }
         asset::insert_media(tx, &files[0].hash, &media)?;
         let issues: Vec<_> = report.warnings.iter().chain(&report.error).collect();
@@ -94,7 +95,7 @@ pub fn import_file(
             ImportOutcome::StoredOnly
         };
         report.asset_id = Some(id);
-        Ok(())
+        item.succeed(tx, &JobOutput::Import(report.clone()))
     })?;
     Ok(report)
 }

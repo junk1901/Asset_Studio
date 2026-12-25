@@ -6,10 +6,11 @@ pub mod jobs;
 pub mod license;
 pub mod pipeline;
 pub mod review;
+pub mod serve;
 #[cfg(test)]
 mod testing;
 
-use studio_core::{Cancel, Result};
+use studio_core::{Cancel, JobOutput, Result};
 pub use studio_storage::Library;
 use studio_storage::{job, rusqlite::Transaction};
 
@@ -23,9 +24,9 @@ pub struct Item {
 
 impl Item {
     /// 결과를 등록하는 트랜잭션 안에서 성공을 함께 기록한다. 그래서 결과가 두 번 등록되지 않는다.
-    pub fn succeed(&self, tx: &Transaction<'_>) -> Result<()> {
+    pub fn succeed(&self, tx: &Transaction<'_>, output: &JobOutput) -> Result<()> {
         self.attempt
             .as_ref()
-            .map_or(Ok(()), |a| job::succeed(tx, a))
+            .map_or(Ok(()), |a| job::succeed(tx, a, output))
     }
 }

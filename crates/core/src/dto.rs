@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, NodeState, Recipe,
-    RevisionOrigin, RevisionState, Rights, Severity, SourceOrigin, StylePreset, SupportGrade,
+    AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
+    NodeState, Recipe, RevisionOrigin, RevisionState, Rights, RightsState, Severity, SourceOrigin,
+    StylePreset, SupportGrade,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -118,6 +119,17 @@ pub struct JobItem {
     pub attempts: u32,
     /// 마지막 시도의 오류.
     pub error: Option<AppError>,
+    pub output: Option<JobOutput>,
+}
+
+/// 성공한 항목이 만든 것.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum JobOutput {
+    Import(ImportReport),
+    Revision { revision_id: String },
+    Export { export_id: String },
 }
 
 /// 화면에 보내는 진행 상황. 놓쳐도 `Job`을 다시 조회하면 된다.
@@ -214,4 +226,95 @@ pub struct ExportPlan {
     pub conflicts: Vec<String>,
     /// 권리 문제로 이 용도로는 내보낼 수 없다.
     pub blocked: bool,
+}
+
+/// 목록 조건. 비운 항목은 거르지 않는다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct AssetFilter {
+    pub project_id: Option<String>,
+    pub category: Option<Category>,
+    pub rights: Option<RightsState>,
+    /// 최신 리비전의 상태.
+    pub state: Option<RevisionState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetRow {
+    pub id: String,
+    pub name: String,
+    pub category: Category,
+    pub rights: RightsState,
+    pub created_at: i64,
+    pub revision_count: u32,
+    /// 최신 리비전.
+    pub revision_id: String,
+    pub state: RevisionState,
+    pub format: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetPage {
+    pub rows: Vec<AssetRow>,
+    /// 조건에 맞는 전체 개수.
+    pub total: u32,
+    /// 다음 쪽을 읽을 때 넘길 값. 마지막 쪽이면 없다.
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetDetail {
+    pub row: AssetRow,
+    pub source: SourceInfo,
+    pub original_path: Option<String>,
+    pub licenses: Vec<License>,
+    /// 권리를 확인하는 데 빠진 항목.
+    pub missing: Vec<String>,
+    /// 최신이 먼저다.
+    pub revisions: Vec<Revision>,
+}
+
+/// 사용자가 고른 파일. 경로 대신 토큰을 넘겨 화면이 임의 경로를 만들지 못하게 한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Picked {
+    pub token: String,
+    /// 화면에 보여 줄 이름. 폴더는 전체 경로다.
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PreviewInfo {
+    /// `preview` 주소로 그림을 읽을 때 쓴다.
+    pub id: String,
+    pub width: u32,
+    pub height: u32,
+    pub findings: Vec<Finding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LibraryInfo {
+    /// 열려 있는 라이브러리. 없으면 아직 열지 않은 것이다.
+    pub root: Option<String>,
+    pub default_root: String,
+    /// 시작할 때 라이브러리를 열지 못한 이유.
+    pub problem: Option<AppError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ProjectChange {
+    Name(String),
+    Archived(bool),
+    /// 프리셋 리비전. `null`이면 해제한다.
+    Preset(Option<String>),
 }

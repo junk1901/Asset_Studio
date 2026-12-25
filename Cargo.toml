@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,6 +25,7 @@ serde_json = "1.0.157"
 sha2 = "0.11.3"
 tempfile = "3.27.0"
 tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std"] }
 ts-rs = "=12.0.1"
 uuid = { version = "1.30.0", features = ["v7"] }
 
@@ -39,6 +40,22 @@ unimplemented = "warn"
 [profile.dev]
 debug = "line-tables-only"
 
-# 픽셀 처리와 해시는 최적화하지 않으면 테스트가 너무 느리다.
-[profile.dev.package."*"]
-opt-level = 2
+# 픽셀 처리와 해시는 최적화하지 않으면 테스트가 너무 느리다. 모든 의존성을 최적화하면
+# Tauri 쪽 빌드가 10분을 넘으므로 필요한 것만 적는다.
+[profile.dev.package]
+blake3.opt-level = 2
+crc32fast.opt-level = 2
+fdeflate.opt-level = 2
+flate2.opt-level = 2
+image.opt-level = 2
+image-webp.opt-level = 2
+libsqlite3-sys.opt-level = 2
+miniz_oxide.opt-level = 2
+moxcms.opt-level = 2
+png.opt-level = 2
+pxfm.opt-level = 2
+rayon.opt-level = 2
+rayon-core.opt-level = 2
+sha2.opt-level = 2
+zune-core.opt-level = 2
+zune-jpeg.opt-level = 2

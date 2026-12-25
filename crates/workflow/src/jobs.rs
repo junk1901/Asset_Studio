@@ -246,6 +246,7 @@ impl Jobs {
                 state: n.state,
                 attempts: n.attempts,
                 error: n.error,
+                output: n.output,
             })
             .collect())
     }
@@ -376,7 +377,7 @@ impl Throttle {
 mod tests {
     use super::*;
     use std::{fs, path::Path};
-    use studio_core::{Category, SourceInfo, SourceOrigin};
+    use studio_core::{Category, JobOutput, SourceInfo, SourceOrigin};
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::project;
 
@@ -471,6 +472,12 @@ mod tests {
         assert_eq!(items[1].label, "나중에.png");
         assert_eq!(items[1].state, NodeState::Failed);
         assert_eq!(items[1].error.as_ref().unwrap().code, ErrorCode::Io);
+        assert_eq!(items[1].output, None);
+        let Some(JobOutput::Import(report)) = &items[0].output else {
+            panic!("파일별 보고서가 남아야 한다: {:?}", items[0]);
+        };
+        assert_eq!(report.outcome, studio_core::ImportOutcome::Imported);
+        assert!(report.asset_id.is_some());
         assert_eq!(count(&lib, "asset"), 3);
 
         fs::copy(env.dir.path().join("0.png"), &late).unwrap();
@@ -571,7 +578,13 @@ mod tests {
         let id = jobs.submit(&spec).unwrap();
         assert_eq!(wait(&rx).state, JobState::Succeeded);
         assert_eq!(env.count("revision"), before + 3);
-        assert_eq!(jobs.items(&id).unwrap()[2].label, "2.png");
+        let item = jobs.items(&id).unwrap().remove(2);
+        assert_eq!(item.label, "2.png");
+        let Some(JobOutput::Revision { revision_id }) = item.output else {
+            panic!("만든 리비전을 알 수 있어야 한다");
+        };
+        let made = env.lib.read(|c| revision::get(c, &revision_id)).unwrap();
+        assert_eq!(made.parent_id.as_ref(), Some(&ids[2]));
         let e = JobSpec::pipeline(&env.lib, &env.project, &["없음".into()], recipe).unwrap_err();
         assert_eq!(e.code, ErrorCode::NotFound);
     }

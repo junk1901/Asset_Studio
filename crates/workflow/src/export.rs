@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use studio_core::{
     Anchor, AppError, ErrorCode, ExportItemRequest, ExportPlan, ExportPlanItem, ExportRequest,
-    ExportUsage, Notice, Result, Revision, RevisionState, RightsState, new_id,
+    ExportUsage, JobOutput, Notice, Result, Revision, RevisionState, RightsState, new_id,
     path::{WORK_PREFIX, check_relative, safe_file_name},
 };
 use studio_processing::encode_png;
@@ -250,7 +250,7 @@ fn run_with(
         lib.stage(item.job_id.as_deref(), &[Source::Bytes(&manifest)], &item.cancel)?.commit(
             &["json"],
             |tx, files| {
-                item.succeed(tx)?;
+                item.succeed(tx, &JobOutput::Export { export_id: id.clone() })?;
                 let run = export::NewExport {
                     id: &id,
                     project_id: &request.project_id,

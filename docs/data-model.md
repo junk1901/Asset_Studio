@@ -27,7 +27,7 @@
 └─ backups/
 ```
 
-- 앱 데이터 폴더(`%LOCALAPPDATA%\<앱 ID>`)에는 `settings.json`과 WebView2 데이터만 둔다. 설치 프로그램이 앱 데이터를 지워도 에셋은 남는다.
+- 앱 데이터 폴더(`%LOCALAPPDATA%\<앱 ID>`)에는 `settings.json`, 앱 로그(`logs/asset-studio.log`), WebView2 데이터만 둔다. 라이브러리를 열지 못할 때도 로그를 남겨야 하므로 앱 로그는 라이브러리 밖에 있다. 설치 프로그램이 앱 데이터를 지워도 에셋은 남는다.
 - 외부 도구에는 blob 경로를 직접 주지 않는다. `work/`에 올바른 확장자로 **복사**해서 준다. 도구가 원본을 바꾸는 사고를 막기 위해서다.
 
 ## 3. 개체 관계
@@ -140,6 +140,7 @@ CREATE TABLE node_run (
   state TEXT NOT NULL CHECK (state IN
     ('pending','running','awaiting_review','succeeded','failed','cancelled','skipped')),
   cache_key TEXT, reused_from TEXT REFERENCES node_run(id),
+  output_json TEXT CHECK (output_json IS NULL OR json_valid(output_json)),  -- 성공한 결과의 요약
   UNIQUE (job_id, node_key)
 ) STRICT;
 
@@ -406,14 +407,14 @@ CREATE TABLE benchmark_record (
 |---|---|---|
 | `staging` | 저널 행 생성, staging으로 복사하며 해시 계산, `FlushFileBuffers` | 재시작 때 staging 폴더와 저널 삭제 |
 | `hashed` | staging 파일을 다시 읽어 해시 대조 | 위와 같음 |
-| `moved` | `blobs/`로 이동. 이미 있으면 크기와 해시를 확인하고 staging본 삭제 | blob은 남고 DB에는 없음 → 다시 커밋하거나 정리 대상으로 분류 |
+| (이동) | `blobs/`로 이동. 이미 있으면 해시를 확인하고 staging본 삭제. 복구 방법이 `hashed`와 같아 저널 단계를 따로 쓰지 않는다 | blob은 남고 DB에는 없음 → 미참조 파일 정리 대상(T6-01) |
 | `committed` | 한 트랜잭션에서 blob·asset·revision 기록과 저널 완료 처리 | 완료 상태 |
 
 DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 있고 DB에 없는 상태는 해가 없는 찌꺼기다.
 
 ### 6.2 작업 복구
 
-앱을 시작할 때 `running` 작업을 `interrupted`로 바꾸고, 열린 시도를 `interrupted`로 닫는다. 사용자는 재실행·취소 중에서 고른다. `provider_task`가 `submitting`이면 `unknown`으로 바꾸고 자동으로 다시 보내지 않는다.
+앱을 시작할 때 `queued`와 `running` 작업을 `interrupted`로 바꾸고, 열린 시도를 `interrupted`로 닫는다. 앱을 켜자마자 지난 작업이 저절로 돌지 않게 하기 위해서다. 다시 실행하면 성공하지 못한 항목만 처리한다. 결과 등록과 성공 기록은 한 트랜잭션이라 두 번 등록되지 않는다. `provider_task`가 `submitting`이면 `unknown`으로 바꾸고 자동으로 다시 보내지 않는다.
 
 ### 6.3 미참조 파일 정리
 

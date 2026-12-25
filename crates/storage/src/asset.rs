@@ -1,5 +1,10 @@
-use rusqlite::{Connection, OptionalExtension, params};
-use studio_core::{Category, MediaKind, Result, SourceInfo, new_id, now_ms};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use studio_core::{
+    AppError, AssetDetail, AssetFilter, AssetPage, AssetRow, Category, ErrorCode, MediaKind,
+    Result, RevisionState, RightsState, SourceInfo, new_id, now_ms,
+};
+
+use crate::{job::text, license, revision};
 
 /// 파일 내용에서 다시 계산할 수 있는 정보.
 #[derive(Debug, Clone)]
@@ -101,7 +106,7 @@ pub fn insert_original(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
         "INSERT INTO project_asset(project_id, asset_id, added_at) VALUES (?1, ?2, ?3)",
         params![n.project_id, asset_id, now],
     )?;
-    crate::license::refresh(db, &asset_id)?;
+    license::refresh(db, &asset_id)?;
     Ok(asset_id)
 }
 
@@ -121,7 +126,7 @@ pub fn label(db: &Connection, id: &str) -> Result<(String, Category)> {
     Ok(db.query_row(
         "SELECT display_name, category FROM asset WHERE id = ?1",
         [id],
-        |r| Ok((r.get(0)?, crate::job::text(r, 1)?)),
+        |r| Ok((r.get(0)?, text(r, 1)?)),
     )?)
 }
 
@@ -131,4 +136,239 @@ pub fn in_project(db: &Connection, id: &str, project_id: &str) -> Result<bool> {
         [id, project_id],
         |r| r.get(0),
     )?)
+}
+
+const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.created_at,
+       r.seq, r.id, r.state, b.format, m.width, m.height
+     FROM asset a
+     JOIN revision r ON r.asset_id = a.id
+       AND r.seq = (SELECT max(seq) FROM revision x WHERE x.asset_id = a.id)
+     JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
+     JOIN blob b ON b.hash = f.blob_hash
+     LEFT JOIN media_meta m ON m.blob_hash = b.hash";
+
+fn row(r: &Row<'_>) -> rusqlite::Result<AssetRow> {
+    Ok(AssetRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        category: text(r, 2)?,
+        rights: text(r, 3)?,
+        created_at: r.get(4)?,
+        revision_count: r.get(5)?,
+        revision_id: r.get(6)?,
+        state: text(r, 7)?,
+        format: r.get(8)?,
+        width: r.get(9)?,
+        height: r.get(10)?,
+    })
+}
+
+/// 조건에 맞는 에셋을 최신순으로 `limit`개까지 읽는다. `after`는 앞 쪽의 `next`다.
+pub fn list(
+    db: &Connection,
+    f: &AssetFilter,
+    after: Option<&str>,
+    limit: u32,
+) -> Result<AssetPage> {
+    let matching = format!(
+        "{ROW} WHERE a.deleted_at IS NULL
+           AND (?1 IS NULL OR EXISTS (SELECT 1 FROM project_asset p WHERE p.asset_id = a.id AND p.project_id = ?1))
+           AND (?2 IS NULL OR a.category = ?2)
+           AND (?3 IS NULL OR a.rights_state = ?3)
+           AND (?4 IS NULL OR r.state = ?4)"
+    );
+    let filter = params![
+        f.project_id,
+        f.category.map(Category::as_str),
+        f.rights.map(RightsState::as_str),
+        f.state.map(RevisionState::as_str)
+    ];
+    let total = db.query_row(&format!("SELECT count(*) FROM ({matching})"), filter, |r| {
+        r.get(0)
+    })?;
+    // 시간순 ID라 ID만으로 순서와 위치가 정해진다. 하나 더 읽어 다음 쪽이 있는지 본다.
+    let mut q = db.prepare(&format!(
+        "{matching} AND (?5 IS NULL OR a.id < ?5) ORDER BY a.id DESC LIMIT ?6"
+    ))?;
+    let mut args = filter.to_vec();
+    let more = limit.saturating_add(1);
+    args.extend([&after as &dyn rusqlite::ToSql, &more]);
+    let mut rows: Vec<_> = q
+        .query_map(&args[..], row)?
+        .collect::<rusqlite::Result<_>>()?;
+    let next = (rows.len() > limit as usize).then(|| {
+        rows.truncate(limit as usize);
+        rows.last().map(|r| r.id.clone())
+    });
+    Ok(AssetPage {
+        rows,
+        total,
+        next: next.flatten(),
+    })
+}
+
+pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
+    let row = db
+        .query_row(
+            &format!("{ROW} WHERE a.id = ?1 AND a.deleted_at IS NULL"),
+            [id],
+            row,
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(id))?;
+    let original_path = db.query_row(
+        "SELECT original_path FROM asset_source WHERE asset_id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    Ok(AssetDetail {
+        row,
+        source: license::source(db, id)?,
+        original_path,
+        licenses: license::for_asset(db, id)?,
+        missing: license::state(db, id)?.1,
+        revisions: revision::list(db, id)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Library, project};
+    use studio_core::SourceOrigin;
+
+    fn add(lib: &Library, project_id: &str, n: u32, category: Category) -> String {
+        let source = SourceInfo {
+            origin: SourceOrigin::SelfMade,
+            url: None,
+            creator: n.is_multiple_of(2).then(|| "나".into()),
+            tool: None,
+            tool_version: None,
+        };
+        let hash = format!("{n:064x}");
+        lib.write(|tx| {
+            tx.execute(
+                "INSERT INTO blob(hash, size, format, created_at) VALUES (?1, 1, 'png', 0)",
+                [&hash],
+            )?;
+            let meta = serde_json::json!({});
+            insert_media(
+                tx,
+                &hash,
+                &MediaMeta {
+                    kind: MediaKind::Image,
+                    width: Some(n),
+                    height: Some(1),
+                    meta: meta.clone(),
+                },
+            )?;
+            insert_original(
+                tx,
+                &NewOriginal {
+                    project_id,
+                    category,
+                    file_name: &format!("그림 {n}.png"),
+                    hash: &hash,
+                    source: &source,
+                    original_path: "C:/원본",
+                    detail: meta,
+                },
+            )
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn listing_filters_and_pages_without_gaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("lib")).unwrap();
+        let [a, b] = ["가", "나"].map(|n| lib.write(|tx| project::create(tx, n, "")).unwrap().id);
+        let ids: Vec<_> = (0..25)
+            .map(|n| {
+                add(
+                    &lib,
+                    &a,
+                    n,
+                    if n < 5 {
+                        Category::Tile
+                    } else {
+                        Category::Prop
+                    },
+                )
+            })
+            .collect();
+        add(&lib, &b, 99, Category::Tile);
+
+        let all = AssetFilter {
+            project_id: Some(a.clone()),
+            ..Default::default()
+        };
+        let (mut seen, mut after) = (vec![], None);
+        loop {
+            let page = lib.read(|c| list(c, &all, after.as_deref(), 10)).unwrap();
+            assert_eq!(page.total, 25);
+            seen.extend(page.rows.into_iter().map(|r| r.id));
+            after = page.next;
+            if after.is_none() {
+                break;
+            }
+        }
+        assert!(
+            seen.iter().eq(ids.iter().rev()),
+            "최신이 먼저이고 빠지거나 겹치지 않는다"
+        );
+
+        let total = |f: AssetFilter| lib.read(|c| list(c, &f, None, 1)).unwrap().total;
+        assert_eq!(
+            total(AssetFilter {
+                category: Some(Category::Tile),
+                ..Default::default()
+            }),
+            6
+        );
+        assert_eq!(
+            total(AssetFilter {
+                category: Some(Category::Tile),
+                ..all.clone()
+            }),
+            5
+        );
+        assert_eq!(
+            total(AssetFilter {
+                rights: Some(RightsState::Cleared),
+                ..all.clone()
+            }),
+            13
+        );
+        assert_eq!(
+            total(AssetFilter {
+                state: Some(RevisionState::Approved),
+                ..all
+            }),
+            0
+        );
+    }
+
+    #[test]
+    fn detail_collects_everything_about_one_asset() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("lib")).unwrap();
+        let p = lib.write(|tx| project::create(tx, "가", "")).unwrap().id;
+        let id = add(&lib, &p, 7, Category::Prop);
+        let d = lib.read(|c| detail(c, &id)).unwrap();
+        assert_eq!(
+            (d.row.name.as_str(), d.row.width, d.row.revision_count),
+            ("그림 7", Some(7), 1)
+        );
+        assert_eq!(
+            (d.original_path.as_deref(), d.missing.as_slice()),
+            (Some("C:/원본"), &["creator".to_owned()][..])
+        );
+        assert_eq!((d.revisions.len(), d.licenses.len()), (1, 0));
+        assert_eq!(d.source, lib.read(|c| license::source(c, &id)).unwrap());
+        assert_eq!(
+            lib.read(|c| detail(c, "없음")).unwrap_err().code,
+            ErrorCode::NotFound
+        );
+    }
 }

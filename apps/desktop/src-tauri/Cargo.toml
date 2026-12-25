@@ -1,0 +1,32 @@
+[package]
+name = "asset-studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 대화상자가 쓰는 공용 컨트롤은 실행 파일의 매니페스트가 있어야 뜬다. 테스트 실행 파일에는
+# 매니페스트가 없으므로 단위 테스트는 크레이트에, 설정 검사는 tests/에 둔다.
+[[bin]]
+name = "asset-studio"
+path = "src/main.rs"
+test = false
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[dependencies]
+studio-core.workspace = true
+studio-processing.workspace = true
+studio-storage.workspace = true
+studio-workflow.workspace = true
+serde_json.workspace = true
+tauri = "=2.13.1"
+tauri-plugin-dialog = "=2.9.0"
+tauri-plugin-single-instance = "=2.5.5"
+tracing.workspace = true
+tracing-subscriber.workspace = true

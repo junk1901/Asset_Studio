@@ -1,0 +1,311 @@
+//! 화면이 부르는 명령. 입력을 받아 서비스에 넘기는 일만 한다.
+//!
+//! `async`로 표시한 명령은 화면을 멈추지 않도록 다른 스레드에서 실행된다.
+
+use studio_core::*;
+use studio_processing::encode_png;
+use studio_storage::{asset, license as licenses, preset, project, revision};
+use studio_workflow::{export, jobs::JobSpec, license, pipeline, review};
+use tauri::{AppHandle, Manager, State, ipc::Channel};
+
+use crate::{dialog, state::App};
+
+type S<'a> = State<'a, App>;
+
+const PAGE: u32 = 200;
+
+// ---- 라이브러리
+
+fn library_info(app: &AppHandle, s: &App) -> LibraryInfo {
+    let default_root = app
+        .path()
+        .home_dir()
+        .unwrap_or_default()
+        .join("AssetStudio");
+    LibraryInfo {
+        root: s.library().ok().map(|l| l.root().display().to_string()),
+        default_root: default_root.display().to_string(),
+        problem: s.problem(),
+    }
+}
+
+#[tauri::command(async)]
+pub fn library_status(app: AppHandle, s: S) -> LibraryInfo {
+    library_info(&app, &s)
+}
+
+#[tauri::command(async)]
+pub fn library_pick(app: AppHandle, s: S) -> Result<Option<Picked>> {
+    pick_folder(&app, &s, "라이브러리 폴더 선택")
+}
+
+#[tauri::command(async)]
+pub fn library_open(app: AppHandle, s: S, token: String) -> Result<LibraryInfo> {
+    s.open_library(&s.path(&token)?)?;
+    Ok(library_info(&app, &s))
+}
+
+/// 토큰이 없으면 기본 위치에 만든다.
+#[tauri::command(async)]
+pub fn library_create(app: AppHandle, s: S, token: Option<String>) -> Result<LibraryInfo> {
+    let path = match token {
+        Some(token) => s.path(&token)?,
+        None => app.path().home_dir()?.join("AssetStudio"),
+    };
+    s.create_library(&path)?;
+    Ok(library_info(&app, &s))
+}
+
+fn pick_folder(app: &AppHandle, s: &App, title: &str) -> Result<Option<Picked>> {
+    let Some(folder) = dialog(app).set_title(title).blocking_pick_folder() else {
+        return Ok(None);
+    };
+    Ok(Some(s.remember(vec![folder.into_path()?])))
+}
+
+// ---- 프로젝트
+
+#[tauri::command(async)]
+pub fn project_list(s: S) -> Result<Vec<Project>> {
+    s.library()?.read(project::list)
+}
+
+#[tauri::command(async)]
+pub fn project_create(s: S, name: String, description: String) -> Result<Project> {
+    s.library()?
+        .write(|tx| project::create(tx, &name, &description))
+}
+
+#[tauri::command(async)]
+pub fn project_update(s: S, id: String, change: ProjectChange) -> Result<Project> {
+    s.library()?.write(|tx| {
+        match &change {
+            ProjectChange::Name(name) => project::rename(tx, &id, name)?,
+            ProjectChange::Archived(archived) => project::set_archived(tx, &id, *archived)?,
+            ProjectChange::Preset(preset) => project::set_preset(tx, &id, preset.as_deref())?,
+        }
+        project::get(tx, &id)
+    })
+}
+
+// ---- 가져오기와 에셋
+
+#[tauri::command(async)]
+pub fn pick_files(app: AppHandle, s: S) -> Result<Option<Picked>> {
+    let Some(files) = dialog(&app).set_title("파일 선택").blocking_pick_files() else {
+        return Ok(None);
+    };
+    let paths = files
+        .into_iter()
+        .map(|f| Ok(f.into_path()?))
+        .collect::<Result<_>>()?;
+    Ok(Some(s.remember(paths)))
+}
+
+#[tauri::command(async)]
+pub fn import_start(s: S, token: String, options: ImportOptions) -> Result<String> {
+    s.library()?
+        .read(|c| project::get(c, &options.project_id))?;
+    s.jobs()?.submit(&JobSpec::Import {
+        paths: s.paths(&token)?,
+        options,
+    })
+}
+
+#[tauri::command(async)]
+pub fn asset_list(s: S, filter: AssetFilter, after: Option<String>) -> Result<AssetPage> {
+    s.library()?
+        .read(|c| asset::list(c, &filter, after.as_deref(), PAGE))
+}
+
+#[tauri::command(async)]
+pub fn asset_get(s: S, id: String) -> Result<AssetDetail> {
+    s.library()?.read(|c| asset::detail(c, &id))
+}
+
+#[tauri::command(async)]
+pub fn asset_rename(s: S, id: String, name: String) -> Result<()> {
+    s.library()?.write(|tx| asset::rename(tx, &id, &name))
+}
+
+// ---- 출처와 라이선스
+
+#[tauri::command(async)]
+pub fn source_set(s: S, asset_id: String, source: SourceInfo) -> Result<()> {
+    license::set_source(&*s.library()?, &asset_id, &source)
+}
+
+#[tauri::command(async)]
+pub fn license_list(s: S) -> Result<Vec<License>> {
+    s.library()?.read(licenses::list)
+}
+
+#[tauri::command(async)]
+pub fn license_add(
+    s: S,
+    terms: LicenseTerms,
+    proof: Option<String>,
+    asset_ids: Vec<String>,
+) -> Result<License> {
+    let proof = proof.map(|token| s.path(&token)).transpose()?;
+    license::add(&*s.library()?, &terms, proof.as_deref(), &asset_ids)
+}
+
+#[tauri::command(async)]
+pub fn license_attach(s: S, asset_id: String, license_id: String) -> Result<()> {
+    license::attach(&*s.library()?, &asset_id, &license_id)
+}
+
+#[tauri::command(async)]
+pub fn license_detach(s: S, asset_id: String, license_id: String) -> Result<()> {
+    license::detach(&*s.library()?, &asset_id, &license_id)
+}
+
+#[tauri::command(async)]
+pub fn rights_get(s: S, revision_id: String) -> Result<Rights> {
+    license::rights(&*s.library()?, &revision_id)
+}
+
+// ---- 프리셋과 변환
+
+#[tauri::command(async)]
+pub fn preset_list(s: S) -> Result<Vec<PresetRevision>> {
+    s.library()?.read(preset::list)
+}
+
+#[tauri::command(async)]
+pub fn preset_save(s: S, name: String, spec: StylePreset) -> Result<PresetRevision> {
+    s.library()?.write(|tx| preset::save(tx, &name, &spec))
+}
+
+/// 프리셋에 맞는 기본 레시피.
+#[tauri::command(async)]
+pub fn pipeline_recipe(s: S, preset_revision_id: String) -> Result<Recipe> {
+    let preset = s.library()?.read(|c| preset::get(c, &preset_revision_id))?;
+    Ok(Recipe::from_preset(&preset.id, &preset.spec))
+}
+
+#[tauri::command(async)]
+pub fn pipeline_preview(s: S, revision_id: String, recipe: Recipe) -> Result<PreviewInfo> {
+    let shown = pipeline::preview(&*s.library()?, &revision_id, &recipe, &Cancel::default())?;
+    let (width, height) = shown.image.dimensions();
+    let id = s.keep_preview(encode_png(&shown.image)?);
+    Ok(PreviewInfo {
+        id,
+        width,
+        height,
+        findings: shown.findings,
+    })
+}
+
+#[tauri::command(async)]
+pub fn pipeline_run(
+    s: S,
+    project_id: String,
+    revision_ids: Vec<String>,
+    recipe: Recipe,
+) -> Result<String> {
+    let spec = JobSpec::pipeline(&*s.library()?, &project_id, &revision_ids, recipe)?;
+    s.jobs()?.submit(&spec)
+}
+
+// ---- 리비전 검토
+
+#[tauri::command(async)]
+pub fn revision_findings(s: S, revision_id: String) -> Result<Vec<Finding>> {
+    s.library()?.read(|c| revision::findings(c, &revision_id))
+}
+
+#[tauri::command(async)]
+pub fn revision_compare(s: S, a: String, b: String) -> Result<DiffStats> {
+    pipeline::compare(&*s.library()?, &a, &b)
+}
+
+#[tauri::command(async)]
+pub fn revision_decide(s: S, request: DecisionRequest) -> Result<Revision> {
+    review::decide(&*s.library()?, &request)
+}
+
+// ---- 작업
+
+#[tauri::command(async)]
+pub fn job_list(s: S) -> Result<Vec<Job>> {
+    s.jobs()?.list(PAGE)
+}
+
+#[tauri::command(async)]
+pub fn job_items(s: S, id: String) -> Result<Vec<JobItem>> {
+    s.jobs()?.items(&id)
+}
+
+#[tauri::command(async)]
+pub fn job_cancel(s: S, id: String) -> Result<()> {
+    s.jobs()?.cancel(&id)
+}
+
+#[tauri::command(async)]
+pub fn job_retry(s: S, id: String) -> Result<()> {
+    s.jobs()?.retry(&id)
+}
+
+/// 진행 이벤트를 받을 채널을 등록한다. 화면은 하나이므로 마지막 채널만 쓴다.
+#[tauri::command]
+pub fn job_subscribe(s: S, channel: Channel<JobEvent>) {
+    s.listen(channel);
+}
+
+// ---- 내보내기
+
+#[tauri::command(async)]
+pub fn export_pick(app: AppHandle, s: S) -> Result<Option<Picked>> {
+    pick_folder(&app, &s, "내보낼 폴더 선택")
+}
+
+fn export_request(
+    s: &App,
+    project_id: String,
+    folder: &str,
+    usage: ExportUsage,
+    items: Vec<ExportItemRequest>,
+) -> Result<ExportRequest> {
+    let target_dir = s.path(folder)?.into_os_string().into_string();
+    let target_dir = target_dir.map_err(|_| AppError::new(ErrorCode::ExportPathInvalid))?;
+    Ok(ExportRequest {
+        project_id,
+        target_dir,
+        usage,
+        items,
+    })
+}
+
+#[tauri::command(async)]
+pub fn export_plan(
+    s: S,
+    project_id: String,
+    folder: String,
+    usage: ExportUsage,
+    items: Vec<ExportItemRequest>,
+) -> Result<ExportPlan> {
+    export::plan(
+        &*s.library()?,
+        &export_request(&s, project_id, &folder, usage, items)?,
+    )
+}
+
+#[tauri::command(async)]
+pub fn export_run(
+    s: S,
+    project_id: String,
+    folder: String,
+    usage: ExportUsage,
+    items: Vec<ExportItemRequest>,
+    plan_hash: String,
+    overwrite: bool,
+) -> Result<String> {
+    let request = export_request(&s, project_id, &folder, usage, items)?;
+    s.jobs()?.submit(&JobSpec::Export {
+        request,
+        plan_hash,
+        overwrite,
+    })
+}

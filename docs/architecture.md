@@ -65,10 +65,10 @@ Asset_Studio/
 | 종류 | 담당 | 상한(초깃값) |
 |---|---|---|
 | Tauri 주 스레드 | 창 | 여기서 계산 금지 |
-| Tokio | 파일 I/O, 프로세스 대기, 네트워크 | 기본값 |
+| Tauri의 비동기 스레드 | IPC 명령, 썸네일 | 기본값. 1단계는 tokio를 직접 쓰지 않는다 |
+| 작업 스레드 | 작업을 차례로 실행 | 1. 동시 실행과 메모리 예산은 T2-02 |
 | Rayon 전용 풀 | 픽셀·메시·해시 | 물리 코어 수 − 1 = 7 |
-| DB 쓰기 | 전용 스레드 1개와 채널 | 1 |
-| DB 읽기 | WAL 읽기 연결 | 4 |
+| DB | 잠금으로 보호하는 연결 | 1. 목록이 쓰기를 기다리는 것이 측정되면 읽기 연결을 나눈다 |
 | Blender·FFmpeg | 자식 프로세스 + Job Object | 각 1 |
 | ONNX | 세션 1개, 내부 스레드 제한 | 1 |
 
@@ -86,25 +86,21 @@ Asset_Studio/
 
 ### 4.2 1단계 명령
 
-| 명령 | 입력 | 출력 |
-|---|---|---|
-| `library_open` / `library_create` | 폴더 선택 토큰 | `LibraryInfo` |
-| `project_list` / `project_create` / `project_update` | 이름, 프리셋 | `ProjectDto` |
-| `import_pick` | 프로젝트, 출처 정보 | 작업 ID (Rust가 파일 대화상자를 연다) |
-| `asset_list` | 필터, 커서 | `Page<AssetRow>` |
-| `asset_get` | 에셋 ID | `AssetDetail` |
-| `preset_list` / `preset_save` | 프리셋 JSON | `PresetRevisionDto` |
-| `pipeline_preview` | 리비전, 레시피 | 임시 결과 ID (DB에 남기지 않음) |
-| `pipeline_run` | 리비전 목록, 레시피 | 작업 ID |
-| `job_list` / `job_cancel` / `job_retry` | 작업 ID | `JobDto` |
-| `job_subscribe` | 채널 | 진행 이벤트 |
-| `revision_compare` | 두 리비전 | 차이 통계, 미리보기 ID |
-| `revision_decide` | 결정, 사유, 예외 규칙 | `RevisionDto` |
-| `license_save` / `license_attach` | 라이선스 정보 | `LicenseDto` |
-| `export_plan` | 프로젝트, 프로필 | 파일 목록, 충돌, 차단 사유 |
-| `export_run` | 계획 ID, 덮어쓰기 확인 | 작업 ID |
+인자와 반환 타입은 [ipc.ts](../apps/desktop/src/ipc.ts)에 있다. 등록한 명령과 이 파일이 어긋나면 테스트가 실패한다.
 
-파일 선택은 Rust에서 대화상자를 열어 받은 경로를 서버 쪽 토큰으로 보관한다. 웹 화면이 임의 경로를 만들어 넘길 수 없다. 끌어다 놓기는 Tauri의 창 이벤트로 Rust가 직접 받는다.
+| 묶음 | 명령 |
+|---|---|
+| 라이브러리 | `library_status`, `library_pick`, `library_open`, `library_create` |
+| 프로젝트 | `project_list`, `project_create`, `project_update` |
+| 가져오기 | `pick_files`, `import_start` |
+| 에셋 | `asset_list`(필터, 커서), `asset_get`, `asset_rename` |
+| 권리 | `source_set`, `license_list`, `license_add`, `license_attach`, `license_detach`, `rights_get` |
+| 변환 | `preset_list`, `preset_save`, `pipeline_recipe`, `pipeline_preview`(DB에 남기지 않음), `pipeline_run` |
+| 검토 | `revision_findings`, `revision_compare`, `revision_decide` |
+| 작업 | `job_list`, `job_items`, `job_cancel`, `job_retry`, `job_subscribe`(진행 채널) |
+| 내보내기 | `export_pick`, `export_plan`, `export_run`(계획 해시, 덮어쓰기 확인) |
+
+파일 선택은 Rust에서 대화상자를 열고, 받은 경로를 토큰과 함께 메모리에 보관한다. 화면은 토큰만 넘기므로 임의 경로를 만들 수 없다. 끌어다 놓기는 Tauri의 창 이벤트로 Rust가 직접 받아 토큰을 알려 준다. 명령줄의 `--library <폴더>`로 다른 라이브러리를 열 수 있다.
 
 ### 4.3 오류 형식
 
@@ -120,13 +116,13 @@ pub struct AppError {
 
 ### 4.4 미리보기 프로토콜
 
-`register_asynchronous_uri_scheme_protocol`로 `thumb`과 `preview`를 등록한다. 경로에는 UUID와 크기만 온다. DB에 있는 리비전인지 확인한 뒤 파일을 읽고, 아니면 404를 돌려준다. Windows에서는 주소가 `http://thumb.localhost/...` 형태가 되므로 CSP의 `img-src`에 그 주소만 추가한다. 픽셀 화면은 `image-rendering: pixelated`와 정수 배율을 쓴다.
+`register_asynchronous_uri_scheme_protocol`로 `thumb`과 `preview`를 등록한다. `thumb` 경로는 `/<리비전 ID>/<128, 256, 512, full>`이고 `preview` 경로는 `/<미리보기 ID>`다. DB에 있는 리비전이나 메모리에 있는 미리보기인지 확인하고, 아니면 404를 돌려준다. Windows에서는 주소가 `http://thumb.localhost/...` 형태가 되므로 CSP의 `img-src`에 그 주소만 추가한다. 픽셀 화면은 `image-rendering: pixelated`와 정수 배율을 쓴다.
 
 ## 5. 보안 경계
 
 | 경계 | 위협 | 대응 |
 |---|---|---|
-| 웹 화면 → Rust | 임의 명령·경로 | capability 최소화(dialog·core만), shell·fs 플러그인 미설치, CSP `default-src 'self'`, 원격 페이지 로드 금지 |
+| 웹 화면 → Rust | 임의 명령·경로 | capability 최소화(이벤트 수신만. 대화상자도 Rust가 연다), shell·fs 플러그인 미설치, CSP `default-src 'self'`, 원격 페이지 로드 금지 |
 | 가져온 파일 → 디코더 | 폭탄 이미지, 디코더 결함 | 헤더에서 픽셀 수 확인, `image::Limits`, panic 격리, 크기 상한 |
 | ZIP | 경로 탈출, 폭탄 | 정규화한 상대 경로만 허용, 링크 거부, 전체·개별 크기와 압축비 상한 |
 | SVG·glTF·TMX | 외부 참조 | 네트워크·절대 경로·UNC 거부, 묶음 폴더 밖 참조 거부 |
@@ -158,7 +154,7 @@ stateDiagram-v2
 
 - `failed` 노드의 모든 후속은 `skipped`다. 독립 가지는 기본적으로 계속 실행한다. `stop_on_first_failure` 설정으로 바꿀 수 있다.
 - 결과 파일과 `succeeded` 상태는 한 트랜잭션에서 기록한다. 재시도로 산출물이 두 번 등록되지 않는다.
-- 취소는 `CancellationToken`이다. 네이티브 계산은 타일이나 프레임 단위로 확인하고, 외부 도구는 정상 종료 요청 → 5초 → Job Object 종료 순서다.
+- 취소는 `studio_core::Cancel`이다. 네이티브 계산은 타일이나 프레임 단위로 확인하고, 외부 도구는 정상 종료 요청 → 5초 → Job Object 종료 순서다.
 
 ### 6.2 캐시 키
 
