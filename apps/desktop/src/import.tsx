@@ -1,0 +1,199 @@
+import { type Dispatch, type SetStateAction, useState } from "react";
+import { addBatch, type Screen } from "./app";
+import type { Category } from "./bindings/Category";
+import type { ImportReport } from "./bindings/ImportReport";
+import type { JobItem } from "./bindings/JobItem";
+import type { SourceInfo } from "./bindings/SourceInfo";
+import { refresh, useAction, useItems, useJobs } from "./data";
+import { ipc } from "./ipc";
+import {
+  CATEGORY,
+  hints,
+  ITEM_STATE,
+  isActive,
+  isPalette,
+  OUTCOME,
+} from "./logic";
+import { EMPTY_SOURCE, SourceFields } from "./source";
+import { CheckBox, Choice, ErrorBox } from "./ui";
+
+/** 한 번에 고른 파일. 가져오기를 시작하면 작업 하나가 된다. */
+export type Batch = { token: string; names: string[]; jobId: string | null };
+
+export function ImportScreen(
+  props: Screen & {
+    batches: Batch[];
+    setBatches: Dispatch<SetStateAction<Batch[]>>;
+  },
+) {
+  const { project, go, batches, setBatches } = props;
+  const [category, setCategory] = useState<Category>("character");
+  const [source, setSource] = useState<SourceInfo>(EMPTY_SOURCE);
+  const [keep, setKeep] = useState(false);
+  const { busy, error, run } = useAction();
+  const jobs = useJobs();
+
+  const waiting = batches.filter((b) => b.jobId === null);
+  const count = (list: Batch[]) =>
+    list.reduce((sum, b) => sum + b.names.length, 0);
+  const mine = (jobs.data ?? []).filter((j) =>
+    batches.some((b) => b.jobId === j.id),
+  );
+  const failed = mine.filter((j) => j.state === "failed");
+  const finished = mine.length > 0 && !mine.some((j) => isActive(j.state));
+
+  const pick = () =>
+    run(async () => {
+      const picked = await ipc.pickFiles();
+      if (picked) setBatches((old) => addBatch(old, picked));
+    });
+  const start = () =>
+    run(async () => {
+      for (const batch of waiting) {
+        const jobId = await ipc.importStart(batch.token, {
+          project_id: project.id,
+          category,
+          source,
+          keep_unreadable: keep,
+        });
+        setBatches((old) =>
+          old.map((b) => (b.token === batch.token ? { ...b, jobId } : b)),
+        );
+      }
+    });
+  const retry = () =>
+    run(async () => {
+      for (const job of failed) await ipc.jobRetry(job.id);
+      await refresh();
+    });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <h1>{batches.length ? `파일 ${count(batches)}개` : "가져오기"}</h1>
+        <button type="button" className="btn" disabled={busy} onClick={pick}>
+          {waiting.length ? "파일 더 고르기" : "파일 고르기"}
+        </button>
+      </div>
+      <ErrorBox error={error} />
+      <div className="grid grid-cols-[minmax(0,1fr)_18rem] items-start gap-4">
+        <div className="space-y-4">
+          <p className="rounded-sm border border-dashed border-soft p-4 text-soft">
+            창 어디에나 파일을 끌어다 놓을 수 있습니다. 원본 파일은 바꾸지
+            않습니다.
+          </p>
+          {batches.length > 0 && (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>파일</th>
+                  <th>결과</th>
+                  <th>알릴 내용</th>
+                </tr>
+              </thead>
+              <tbody>
+                {batches.map((b) => (
+                  <BatchRows key={b.token} batch={b} go={go} />
+                ))}
+              </tbody>
+            </table>
+          )}
+          {finished && (
+            <div className="flex gap-2">
+              {failed.length > 0 && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={retry}
+                >
+                  실패한 항목 다시 시도
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => go({ at: "library" })}
+              >
+                라이브러리에서 보기
+              </button>
+            </div>
+          )}
+        </div>
+        <section className="panel space-y-4">
+          <h2>공통 정보</h2>
+          <Choice
+            label="분류"
+            value={category}
+            options={CATEGORY}
+            onChange={setCategory}
+          />
+          <SourceFields value={source} onChange={setSource} />
+          <CheckBox checked={keep} onChange={setKeep}>
+            읽지 못한 파일도 보관하기
+          </CheckBox>
+          <button
+            type="button"
+            className="btn btn-go w-full justify-center"
+            disabled={busy || waiting.length === 0}
+            onClick={start}
+          >
+            {waiting.length
+              ? `${count(waiting)}개 가져오기`
+              : "먼저 파일을 고르세요"}
+          </button>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function BatchRows({ batch, go }: { batch: Batch; go: Screen["go"] }) {
+  const items = useItems(batch.jobId);
+  return batch.names.map((name, i) => {
+    const item = items.data?.[i];
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: 순서가 바뀌지 않고 이름은 겹칠 수 있다
+      <tr key={i}>
+        <td>{name}</td>
+        <td className="whitespace-nowrap">{item && <Result item={item} />}</td>
+        <td>{item && <Note item={item} go={go} />}</td>
+      </tr>
+    );
+  });
+}
+
+const report = (item: JobItem): ImportReport | null =>
+  item.output?.kind === "import" ? item.output : null;
+
+function Result({ item }: { item: JobItem }) {
+  const r = report(item);
+  if (!r) return ITEM_STATE[item.state];
+  if (r.outcome !== "imported" || r.grade !== "transform")
+    return OUTCOME[r.outcome];
+  return `${OUTCOME.imported}. ${isPalette(r.format) ? "규격에서 쓸 수 있음" : "변환 가능"}`;
+}
+
+function Note({ item, go }: { item: JobItem; go: Screen["go"] }) {
+  const r = report(item);
+  if (!r) return item.error && `${item.error.message}. ${hints(item.error)}`;
+  const id = r.asset_id;
+  if (r.outcome === "duplicate" && id)
+    return (
+      <>
+        내용이 같은 에셋이 이미 있습니다.{" "}
+        <button
+          type="button"
+          className="link"
+          onClick={() =>
+            go({ at: "asset", ids: [id], index: 0, review: false })
+          }
+        >
+          열기
+        </button>
+      </>
+    );
+  return [...r.warnings, ...(r.error ? [r.error] : [])]
+    .map((e) => e.message)
+    .join(". ");
+}

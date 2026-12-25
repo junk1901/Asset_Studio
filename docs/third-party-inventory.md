@@ -92,7 +92,6 @@
 | @vitejs/plugin-react | 6.4.0 | MIT | 2026-12-22 | React 변환 | 1 |
 | tailwindcss | 4.3.5 | MIT | 2026-11-06 | 스타일 | 1 |
 | @tailwindcss/vite | 4.3.5 | MIT | 2026-11-06 | 스타일 빌드 | 1 |
-| radix-ui | 1.9.1 | MIT | 2026-12-17 | 접근성 있는 기본 부품 | 1 |
 | lucide-react | 1.96.0 | ISC | 2026-12-23 | 아이콘 | 1 |
 | @tanstack/react-query | 5.108.9 | MIT | 2026-12-18 | Rust 상태 조회·캐시 | 1 |
 | @tanstack/react-virtual | 3.15.4 | MIT | 2026-12-18 | 대량 목록 | 1 |
