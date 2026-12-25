@@ -87,7 +87,7 @@
 | react-dom | 19.3.1 | MIT | 2026-10-14 | UI | 1 |
 | @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | 2026-11-28 | IPC | 1 |
 | @tauri-apps/cli | 2.13.1 | Apache-2.0 OR MIT | 2026-12-12 | 빌드 도구 | 1 |
-| NSIS (Tauri가 내려받음) | 3.13 | zlib/libpng | 2026-12-25 | 설치 파일 만들기. 설치 프로그램에 실행부가 포함됨 | 1 |
+| NSIS (Tauri가 내려받음) | 3.13 | zlib/libpng, LZMA 압축 모듈은 CPL-1.0(설치 파일에 넣는 것은 예외로 허용) | 2026-12-25 | 설치 파일 만들기. 설치 프로그램에 실행부가 포함됨 | 1 |
 | typescript | 7.1.2 | Apache-2.0 | 2026-12-17 | 타입 검사 | 1 |
 | vite | 8.4.6 | MIT | 2026-12-24 | 번들러 | 1 |
 | @vitejs/plugin-react | 6.4.0 | MIT | 2026-12-22 | React 변환 | 1 |
