@@ -1,4 +1,4 @@
-use studio_core::{AppError, ErrorCode, MediaKind, SupportGrade};
+use studio_core::{AppError, ErrorCode, MediaKind, SupportGrade, palette};
 
 use crate::{
     Limits,
@@ -79,8 +79,16 @@ fn canonical(ext: &str) -> &str {
 const DECODABLE: [&str; 4] = ["png", "jpg", "webp", "bmp"];
 
 /// 앞부분만 보고 파일 전체를 읽어야 하는지 알려 준다. 큰 영상이나 모델을 통째로 읽지 않기 위해서다.
-pub fn needs_full_read(header: &[u8]) -> bool {
-    signature(header).is_some_and(|(format, _)| DECODABLE.contains(&format))
+pub fn needs_full_read(header: &[u8], name: &str) -> bool {
+    match signature(header) {
+        Some((format, _)) => DECODABLE.contains(&format),
+        None => palette_format(name).is_some(),
+    }
+}
+
+/// 팔레트는 텍스트라 시그니처가 없다. 확장자로 고르고 내용은 파서가 확인한다.
+fn palette_format(name: &str) -> Option<palette::Format> {
+    palette::Format::from_name(&extension(name)?)
 }
 
 /// 파일 내용을 검사한다. 형식이 이미지가 아니면 `bytes`는 앞부분만 있어도 된다.
@@ -114,6 +122,19 @@ pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
     }
     if bytes.is_empty() {
         p.error = Some(ErrorCode::FileEmpty.into());
+        return p;
+    }
+    if found.is_none()
+        && let Some(format) = palette_format(name)
+    {
+        match palette::parse(bytes, format) {
+            Ok(colors) => {
+                p.kind = MediaKind::Palette;
+                p.grade = SupportGrade::Transform;
+                p.meta = serde_json::json!({ "schema_version": 1, "colors": colors.len() });
+            }
+            Err(e) => p.error = Some(e),
+        }
         return p;
     }
     if !found.is_some_and(|(format, _)| DECODABLE.contains(&format)) {
@@ -206,6 +227,19 @@ mod tests {
         assert_eq!(name(b"RIFF\0\0\0\0WAVEfmt ", "소리.wav"), "wav");
         assert_eq!(name(b"plain", "이름없음"), "bin");
         assert_eq!(name(b"plain", "a.이상한 확장자"), "bin");
+    }
+
+    #[test]
+    fn palettes_are_recognised_by_content() {
+        let p = probe(b"ff0000\n00ff00\n", "야구.hex", &Limits::default());
+        assert_eq!(
+            (p.kind, p.grade),
+            (MediaKind::Palette, SupportGrade::Transform)
+        );
+        assert_eq!(p.meta["colors"], 2);
+        let p = probe(b"not a palette", "야구.hex", &Limits::default());
+        assert_eq!(p.error.unwrap().code, ErrorCode::PaletteInvalid);
+        assert!(needs_full_read(b"ff0000", "야구.hex") && !needs_full_read(b"glTF", "a.hex"));
     }
 
     #[test]

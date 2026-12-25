@@ -124,7 +124,7 @@ fn probe_file(path: &Path, name: &str, limits: &Limits) -> Result<Probe> {
     file.by_ref()
         .take(HEADER_BYTES as u64)
         .read_to_end(&mut bytes)?;
-    if needs_full_read(&bytes) {
+    if needs_full_read(&bytes, name) {
         file.read_to_end(&mut bytes)?;
     }
     Ok(probe(&bytes, name, limits))
@@ -296,6 +296,23 @@ mod tests {
         );
         assert!(e.is_err());
         assert_eq!(env.count("asset"), 0);
+    }
+
+    #[test]
+    fn imported_palette_can_be_used_by_a_preset() {
+        let env = Env::new();
+        let r = env.import(&env.file("야구.hex", b"000000\nffffff\n"), &env.options());
+        assert_eq!(r.outcome, ImportOutcome::Imported);
+        env.lib
+            .write(|tx| {
+                let id: String = tx.query_row("SELECT id FROM revision", [], |r| r.get(0))?;
+                let spec = studio_core::StylePreset {
+                    palette_revision_id: Some(id),
+                    ..Default::default()
+                };
+                studio_storage::preset::save(tx, "야구", &spec)
+            })
+            .unwrap();
     }
 
     #[test]
