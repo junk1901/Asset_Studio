@@ -60,6 +60,7 @@ impl Provider for PixelLab {
         Ok(GeneratePrice {
             micros: price.ok_or(ErrorCode::InvalidInput)?.1,
             balance: v["credits"]["usd"].as_f64().and_then(micros),
+            free_left: v["subscription"]["generations"].as_f64().map(|n| n as u32),
             guessed: true,
         })
     }
@@ -82,11 +83,15 @@ impl Provider for PixelLab {
             Some("processing") => Ok(Progress::Waiting),
             Some("completed") => {
                 let usage = [&v["usage"], &last["usage"]];
-                // 구독 횟수로 냈으면 금액이 없다.
-                let spent = usage.iter().find(|u| u["type"] == "usd");
+                let spent = usage.iter().find_map(|u| match u["type"].as_str()? {
+                    "usd" => u["usd"].as_f64().and_then(micros),
+                    // 무료나 구독 횟수로 냈으면 돈은 나가지 않았다.
+                    "generations" => Some(0),
+                    _ => None,
+                });
                 Ok(Progress::Done(Made {
                     image: picture(&last["image"]["base64"])?,
-                    micros: spent.and_then(|u| u["usd"].as_f64()).and_then(micros),
+                    micros: spent,
                     model: "pixflux".into(),
                 }))
             }
@@ -148,6 +153,7 @@ mod tests {
         }
         assert!(price(64).guessed);
         assert_eq!(price(64).balance, Some(10_500_000));
+        assert_eq!(price(64).free_left, Some(3));
         assert!(s.seen().iter().all(|r| r.line == "GET /balance"));
         assert!(s.seen()[0].head.contains("Bearer test-key-0123"));
     }
@@ -219,7 +225,7 @@ mod tests {
             spent(
                 r#"{"status":"completed","usage":{"type":"generations","generations":1},"last_response":{"image":{"base64":"iVBORw0KGgo="}}}"#
             ),
-            None
+            Some(0)
         );
         let failed = poll(r#"{"status":"failed","last_response":{"detail":"no"}}"#);
         assert!(matches!(failed, Ok(Progress::Failed(_))));

@@ -42,6 +42,7 @@ impl Provider for RetroDiffusion {
         Ok(GeneratePrice {
             micros: cost.ok_or_else(|| unreadable("비용"))?,
             balance: v["remaining_balance"].as_f64().and_then(micros),
+            free_left: None,
             guessed: false,
         })
     }

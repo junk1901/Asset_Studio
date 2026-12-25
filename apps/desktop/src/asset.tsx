@@ -271,6 +271,8 @@ function Detail(
                 {detail.generated.spent_micros === null
                   ? `서비스가 알려 주지 않음 (승인 ${money(detail.generated.approved_micros)})`
                   : money(detail.generated.spent_micros)}
+                {detail.generated.spent_micros === 0 &&
+                  " (무료나 구독 횟수를 씀)"}
               </p>
             </>
           )}

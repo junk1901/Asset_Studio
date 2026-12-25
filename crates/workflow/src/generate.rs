@@ -241,6 +241,7 @@ mod tests {
             Ok(GeneratePrice {
                 micros: v["micros"].as_u64().unwrap(),
                 balance: None,
+                free_left: None,
                 guessed: false,
             })
         }
