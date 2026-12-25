@@ -16,13 +16,16 @@ pub struct MediaMeta {
 }
 
 /// 판정 규칙을 바꾸면 올린다. 값이 낮은 행은 다시 계산할 대상이다.
-const PROBE_VERSION: u32 = 1;
+const PROBE_VERSION: u32 = 2;
 
 pub fn insert_media(db: &Connection, hash: &str, m: &MediaMeta) -> Result<()> {
     db.execute(
         "INSERT INTO media_meta(blob_hash, kind, width, height, meta_json, probe_version)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(blob_hash) DO NOTHING",
+         ON CONFLICT(blob_hash) DO UPDATE SET
+            kind = excluded.kind, width = excluded.width, height = excluded.height,
+            meta_json = excluded.meta_json, probe_version = excluded.probe_version
+         WHERE excluded.probe_version > probe_version",
         params![
             hash,
             m.kind.as_str(),
@@ -177,7 +180,8 @@ pub fn in_project(db: &Connection, id: &str, project_id: &str) -> Result<bool> {
 const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.created_at,
        r.seq, r.id, r.state, b.format, m.width, m.height,
        (SELECT id FROM revision o WHERE o.asset_id = a.id
-          AND (o.recipe_json IS NULL OR o.recipe_json ->> '$.nodes[0].type' LIKE 'sheet!_%' ESCAPE '!')
+          AND (o.recipe_json IS NULL OR o.recipe_json ->> '$.nodes[0].type' LIKE 'sheet!_%' ESCAPE '!'
+               OR o.recipe_json ->> '$.nodes[0].type' = 'svg_raster')
         ORDER BY o.seq DESC LIMIT 1)
      FROM asset a
      JOIN revision r ON r.asset_id = a.id

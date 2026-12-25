@@ -6,10 +6,12 @@ pub mod check;
 pub mod contrast;
 pub mod decode;
 pub mod finish;
+mod layered;
 pub mod pixel;
 pub mod probe;
 pub mod recipe;
 pub mod snap;
+pub mod svg;
 
 pub use check::check_image;
 pub use contrast::contrast_memory;

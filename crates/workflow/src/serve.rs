@@ -35,12 +35,16 @@ pub fn image(lib: &Library, path: &str) -> Result<Served> {
         return Err(unknown());
     }
     let file = lib.read(|c| revision::get(c, id))?;
-    if size == "full" {
-        let mime = mime(&file.format).ok_or_else(unknown)?;
+    if size == "full"
+        && let Some(mime) = mime(&file.format)
+    {
         return Ok(Served {
             mime,
             bytes: lib.read_blob(&file.hash)?,
         });
+    }
+    if file.width.is_none() {
+        return Err(unknown());
     }
     let folder = lib.root().join("thumbs");
     let cached = folder.join(format!("{}_{size}.png", file.hash));
@@ -54,8 +58,12 @@ pub fn image(lib: &Library, path: &str) -> Result<Served> {
                     bytes,
                 }); // 기다리는 동안 만들어졌다.
             }
-            let side = size.parse()?;
-            let bytes = encode_png(&shrink_to_fit(&load_image(lib, id)?, side))?;
+            let image = load_image(lib, id)?;
+            // 화면이 읽지 못하는 PSD, ASE, SVG는 원래 크기의 PNG로 바꿔 준다.
+            let bytes = match size {
+                "full" => encode_png(&image)?,
+                _ => encode_png(&shrink_to_fit(&image, size.parse()?))?,
+            };
             // 쓰는 도중에 다른 요청이 읽지 않도록 완성한 파일을 이름만 바꿔 넣는다.
             fs::create_dir_all(&folder)?;
             let temp = folder.join(new_id());
@@ -115,6 +123,33 @@ mod tests {
             (16, 9)
         );
         assert_eq!(image(&env.lib, &format!("/{id}/full")).unwrap().bytes, png);
+    }
+
+    /// 화면은 이 형식들을 읽지 못하고, SVG는 바깥 파일을 가리킬 수 있다.
+    #[test]
+    fn layered_and_vector_files_are_shown_as_png() {
+        let env = Env::new();
+        for (name, bytes) in [
+            (
+                "a.psd",
+                &include_bytes!("../../../tests/fixtures/layered/ball.psd")[..],
+            ),
+            (
+                "a.aseprite",
+                include_bytes!("../../../tests/fixtures/layered/slime.aseprite"),
+            ),
+            (
+                "a.svg",
+                include_bytes!("../../../tests/fixtures/layered/badge.svg"),
+            ),
+        ] {
+            let (_, id) = env.import(name, bytes, Env::source(SourceOrigin::Unknown));
+            let full = image(&env.lib, &format!("/{id}/full")).unwrap();
+            assert_eq!(full.mime, "image/png", "{name}");
+            assert!(full.bytes.starts_with(b"\x89PNG"), "{name}");
+            let side = if name == "a.svg" { 24 } else { 64 };
+            assert_eq!(size(&full.bytes), (side, side), "{name}");
+        }
     }
 
     #[test]

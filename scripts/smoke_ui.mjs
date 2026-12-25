@@ -180,6 +180,26 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("새 결과로 저장"); await see("3번 결과")`);
   check("다듬는 단계를 켜고 저장한다", true);
 
+  // ASE, PSD, SVG (REQ-M02-08, REQ-M05-05)
+  const add = async (file, note = "변환 가능") => {
+    pick(join(process.cwd(), "tests/fixtures/layered", file));
+    await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await see(${JSON.stringify(note)}); await press("라이브러리에서 보기")`);
+  };
+  await add("slime.aseprite");
+  await run(`await openTile("slime"); await heading("slime"); await press("모든 프레임 펼치기"); await see("4개, 한 프레임 64 × 64"); await see("walk: 3~4번")`);
+  await shot("ase");
+  check("ASE의 프레임과 태그를 시트로 펼친다", true);
+  await add("ball.psd");
+  await run(`await openTile("ball"); await heading("ball"); await see("64 × 64")`);
+  await sleep(800);
+  await shot("psd");
+  check("PSD를 연다", true);
+  await add("badge.svg", "never.png");
+  await run(`await openTile("badge"); await heading("badge"); await fill("긴 변(픽셀)", "300"); await press("이 크기로 그리기"); await see("300 × 300"); await see("SVG를 그린 그림에서")`);
+  await sleep(800);
+  await shot("svg");
+  check("SVG를 고른 크기로 그린다", true);
+
   // 규격
   await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64")`);
   await shot("preset-dialog");

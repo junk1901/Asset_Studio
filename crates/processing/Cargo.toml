@@ -14,9 +14,11 @@ workspace = true
 
 [dependencies]
 studio-core.workspace = true
+aseprite-loader.workspace = true
 image.workspace = true
 moxcms.workspace = true
 rayon.workspace = true
+resvg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

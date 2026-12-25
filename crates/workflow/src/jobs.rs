@@ -17,6 +17,7 @@ use studio_core::{
     AppError, Cancel, ErrorCode, ExportRequest, ImportOptions, Job, JobEvent, JobItem, JobKind,
     JobState, NodeState, Recipe, Result, SheetPack, SheetSplit,
 };
+use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, job, revision};
 
 use crate::{
@@ -61,6 +62,11 @@ pub enum JobSpec {
     SheetUnfold {
         project_id: String,
         input: PipelineInput,
+    },
+    SvgRaster {
+        project_id: String,
+        input: PipelineInput,
+        side: u32,
     },
     Graph {
         project_id: String,
@@ -130,6 +136,25 @@ impl JobSpec {
         })
     }
 
+    /// SVG를 긴 변이 `side`픽셀인 그림으로 그리는 작업.
+    pub fn svg_raster(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        side: u32,
+    ) -> Result<Self> {
+        let max = Limits::default().max_side;
+        if side == 0 || side > max {
+            return Err(AppError::new(ErrorCode::InvalidInput)
+                .with_detail(format!("긴 변은 1부터 {max}픽셀까지입니다")));
+        }
+        Ok(Self::SvgRaster {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            side,
+        })
+    }
+
     fn kind(&self) -> JobKind {
         match self {
             Self::Import { .. } => JobKind::Import,
@@ -137,7 +162,8 @@ impl JobSpec {
             | Self::Graph { .. }
             | Self::SheetPack { .. }
             | Self::SheetSplit { .. }
-            | Self::SheetUnfold { .. } => JobKind::Pipeline,
+            | Self::SheetUnfold { .. }
+            | Self::SvgRaster { .. } => JobKind::Pipeline,
             Self::Export { .. } => JobKind::Export,
         }
     }
@@ -149,7 +175,8 @@ impl JobSpec {
             | Self::Graph { project_id, .. }
             | Self::SheetPack { project_id, .. }
             | Self::SheetSplit { project_id, .. }
-            | Self::SheetUnfold { project_id, .. } => project_id,
+            | Self::SheetUnfold { project_id, .. }
+            | Self::SvgRaster { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         }
     }
@@ -166,7 +193,9 @@ impl JobSpec {
             Self::Pipeline { inputs, .. } => inputs.iter().map(|i| i.label.clone()).collect(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
             Self::SheetPack { name, .. } => vec![name.clone()],
-            Self::SheetSplit { input, .. } | Self::SheetUnfold { input, .. } => {
+            Self::SheetSplit { input, .. }
+            | Self::SheetUnfold { input, .. }
+            | Self::SvgRaster { input, .. } => {
                 vec![input.label.clone()]
             }
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
@@ -185,6 +214,7 @@ impl JobSpec {
             Self::SheetPack { inputs, .. } => sheet::need(lib, inputs),
             Self::SheetSplit { input, .. } => sheet::need(lib, std::slice::from_ref(input)),
             Self::SheetUnfold { .. } => sheet::unfold_need(),
+            Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             // 파일을 하나씩 쓰고, 작업에 항목이 하나뿐이라 혼자 실행한다.
             Self::Export { .. } | Self::Graph { .. } => Amounts::memory(0),
         }
@@ -218,6 +248,11 @@ impl JobSpec {
             Self::SheetUnfold { project_id, input } => {
                 sheet::unfold(lib, project_id, &input.revision_id, item).map(drop)
             }
+            Self::SvgRaster {
+                project_id,
+                input,
+                side,
+            } => sheet::rasterize(lib, project_id, &input.revision_id, *side, item).map(drop),
             Self::Graph { .. } => Err(AppError::new(ErrorCode::Internal)
                 .with_detail("그래프는 항목으로 나눠 실행하지 않습니다")),
         }

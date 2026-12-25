@@ -264,6 +264,12 @@ pub fn sheet_unfold(s: S, project_id: String, revision_id: String) -> Result<Str
     s.jobs()?.submit(&spec)
 }
 
+#[tauri::command(async)]
+pub fn svg_raster(s: S, project_id: String, revision_id: String, side: u32) -> Result<String> {
+    let spec = JobSpec::svg_raster(&*s.library()?, &project_id, &revision_id, side)?;
+    s.jobs()?.submit(&spec)
+}
+
 // ---- 리비전 검토
 
 #[tauri::command(async)]

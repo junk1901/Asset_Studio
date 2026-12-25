@@ -116,6 +116,8 @@ export const ipc = {
     call<string>("sheet_split", { projectId, revisionId, options }),
   sheetUnfold: (projectId: string, revisionId: string) =>
     call<string>("sheet_unfold", { projectId, revisionId }),
+  svgRaster: (projectId: string, revisionId: string, side: number) =>
+    call<string>("svg_raster", { projectId, revisionId, side }),
 
   revisionFindings: (revisionId: string) =>
     call<Finding[]>("revision_findings", { revisionId }),

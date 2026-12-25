@@ -115,7 +115,8 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::Outline(_)
             | Op::SheetPack(_)
             | Op::SheetSplit(_)
-            | Op::SheetUnfold(_) => size,
+            | Op::SheetUnfold(_)
+            | Op::SvgRaster(_) => size,
         };
         largest = largest.max(image_memory(size));
     }
@@ -360,7 +361,7 @@ mod tests {
         let code = |r: Result<Preview>| r.map(|_| ()).map_err(|e: AppError| e.code).unwrap_err();
         assert_eq!(
             code(preview(&env.lib, &psd, &recipe, &Cancel::default())),
-            ErrorCode::FormatUnsupported
+            ErrorCode::FileTruncated
         );
         let (_, png) = env.import(
             "a.png",

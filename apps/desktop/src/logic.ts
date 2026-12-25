@@ -257,10 +257,10 @@ export function withOutline(
   );
 }
 
-/** 변환을 시작할 리비전. 원본이거나, 프레임으로 나누거나 묶은 시트다. */
+/** 변환을 시작할 리비전. 원본이거나, 프레임으로 나눈 시트거나, SVG를 그린 그림이다. */
 export function baseOf(revisions: Revision[], from: Revision): Revision {
-  if (!from.recipe || from.recipe.nodes[0]?.type.startsWith("sheet_"))
-    return from;
+  const type = from.recipe?.nodes[0]?.type;
+  if (!type || type.startsWith("sheet_") || type === "svg_raster") return from;
   const parent = revisions.find((r) => r.id === from.parent_id);
   return parent ? baseOf(revisions, parent) : from;
 }
@@ -374,3 +374,9 @@ export const errorAt = (e: AppError, path: string | null) =>
   e.code === "EXPORT_PATH_INVALID" &&
   path !== null &&
   (e.detail === path || (e.detail?.startsWith(`${path}: `) ?? false));
+
+/** 무엇을 읽지 못했는지는 자세한 내용에만 있다. 다른 오류의 자세한 내용은 개발용이라 뺀다. */
+export const notice = (e: AppError) =>
+  e.detail && ["PARTLY_SUPPORTED", "FORMAT_UNSUPPORTED"].includes(e.code)
+    ? `${e.message}: ${e.detail}`
+    : e.message;

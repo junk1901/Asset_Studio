@@ -3,6 +3,7 @@ use studio_core::{AppError, ErrorCode, MediaKind, SupportGrade, palette};
 use crate::{
     Limits,
     decode::{Decoded, decode, is_animated},
+    svg,
 };
 
 /// 형식 판정에 필요한 앞부분 길이.
@@ -53,6 +54,12 @@ fn signature(b: &[u8]) -> Option<(&'static str, MediaKind)> {
     })
 }
 
+/// SVG는 글이라 시그니처가 없다. 확장자가 맞고 `<`로 시작하면 파서가 확인한다.
+fn find(bytes: &[u8], name: &str) -> Option<(&'static str, MediaKind)> {
+    let svg = || extension(name).as_deref() == Some("svg") && svg::looks_like(bytes);
+    signature(bytes).or_else(|| svg().then_some(("svg", MediaKind::Image)))
+}
+
 fn extension(name: &str) -> Option<String> {
     let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
     (!ext.is_empty() && ext.len() <= 10 && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
@@ -76,9 +83,9 @@ fn canonical(ext: &str) -> &str {
     }
 }
 
-const DECODABLE: [&str; 5] = ["png", "jpg", "webp", "bmp", "gif"];
+const DECODABLE: [&str; 8] = ["png", "jpg", "webp", "bmp", "gif", "aseprite", "psd", "svg"];
 
-/// 화면이 원본 그대로 보여 줄 수 있는 형식의 MIME 이름.
+/// 화면이 원본 그대로 보여 줄 수 있는 형식의 MIME 이름. SVG는 바깥 파일을 가리킬 수 있어 뺀다.
 pub fn mime(format: &str) -> Option<&'static str> {
     Some(match format {
         "png" => "image/png",
@@ -92,7 +99,7 @@ pub fn mime(format: &str) -> Option<&'static str> {
 
 /// 앞부분만 보고 파일 전체를 읽어야 하는지 알려 준다. 큰 영상이나 모델을 통째로 읽지 않기 위해서다.
 pub fn needs_full_read(header: &[u8], name: &str) -> bool {
-    match signature(header) {
+    match find(header, name) {
         Some((format, _)) => DECODABLE.contains(&format),
         None => palette_format(name).is_some(),
     }
@@ -106,7 +113,7 @@ fn palette_format(name: &str) -> Option<palette::Format> {
 /// 파일 내용을 검사한다. 형식이 이미지가 아니면 `bytes`는 앞부분만 있어도 된다.
 pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
     let ext = extension(name);
-    let found = signature(bytes);
+    let found = find(bytes, name);
     let format = match (found, &ext) {
         (Some((format, _)), _) => format.to_owned(),
         (None, Some(ext)) => canonical(ext).to_owned(),
@@ -159,6 +166,7 @@ pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
             source_color,
             has_icc,
             issues,
+            parts,
         }) => {
             p.grade = SupportGrade::Transform;
             p.width = Some(image.width());
@@ -168,9 +176,14 @@ pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
                 "source_color": source_color,
                 "icc_profile": has_icc,
                 // 프레임으로 펼칠 수 있는가. 움직이는 WebP는 첫 장면만 쓴다.
-                "animated": matches!(p.format.as_str(), "gif" | "png") && is_animated(bytes),
+                "animated": matches!(p.format.as_str(), "gif" | "png") && is_animated(bytes)
+                    || parts["frames"].as_u64().is_some_and(|n| n > 1),
                 "has_transparency": image.pixels().any(|px| px.0[3] < 255),
             });
+            if let (Some(meta), serde_json::Value::Object(parts)) = (p.meta.as_object_mut(), parts)
+            {
+                meta.extend(parts);
+            }
             p.warnings.extend(issues);
         }
         Err(e) => p.error = Some(e),
@@ -190,8 +203,8 @@ mod tests {
 
     #[test]
     fn every_decodable_format_can_be_shown() {
-        assert!(DECODABLE.iter().all(|f| mime(f).is_some()));
-        assert_eq!(mime("psd"), None);
+        let drawn: Vec<_> = DECODABLE.iter().filter(|f| mime(f).is_none()).collect();
+        assert_eq!(drawn, [&"aseprite", &"psd", &"svg"], "PNG로 바꿔 보여 준다");
     }
 
     #[test]
@@ -230,7 +243,7 @@ mod tests {
                 ErrorCode::FileTruncated,
             ),
             (b"", "빈.png", ErrorCode::FileEmpty),
-            (b"8BPS\0\x01rest", "그림.psd", ErrorCode::FormatUnsupported),
+            (b"8BPS\0\x01rest", "그림.psd", ErrorCode::FileTruncated),
             (b"what is this", "메모.xyz", ErrorCode::FormatUnsupported),
         ];
         for (bytes, name, code) in cases {
