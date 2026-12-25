@@ -1,7 +1,10 @@
 //! 여러 프레임을 시트 한 장으로 묶고 다시 나눈다.
 
 use image::{Rgba, RgbaImage, imageops};
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{MapAccess, SeqAccess, Visitor},
+};
 use studio_core::{
     AppError, ErrorCode, Rect, Result, SheetFrame, SheetMeta, SheetPack, SheetSplit, SheetTag,
 };
@@ -271,6 +274,7 @@ pub fn split((w, h): (u32, u32), s: &SheetSplit) -> Result<SheetMeta> {
 /// Aseprite가 `--format json-array`로 내보내는 시트 정보. 읽을 때는 모르는 항목을 무시한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AseSheet {
+    #[serde(deserialize_with = "list_or_map")]
     pub frames: Vec<AseFrame>,
     pub meta: AseMeta,
 }
@@ -278,12 +282,17 @@ pub struct AseSheet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AseFrame {
+    #[serde(default)]
     pub filename: String,
     pub frame: Rect,
+    #[serde(default)]
     pub rotated: bool,
+    #[serde(default)]
     pub trimmed: bool,
     pub sprite_source_size: Rect,
     pub source_size: AseSize,
+    /// TexturePacker가 만든 파일에는 시간이 없다.
+    #[serde(default = "tenth")]
     pub duration: u32,
 }
 
@@ -300,6 +309,7 @@ pub struct AseMeta {
     pub app: String,
     #[serde(default)]
     pub version: String,
+    #[serde(default)]
     pub image: String,
     #[serde(default)]
     pub format: String,
@@ -321,6 +331,59 @@ pub struct AseTag {
 
 fn forward() -> String {
     "forward".into()
+}
+
+fn tenth() -> u32 {
+    100
+}
+
+/// 프레임은 목록이거나, 이름을 키로 쓰는 표다(`json-hash`, Aseprite의 기본값). 적힌 순서를 지킨다.
+fn list_or_map<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Vec<AseFrame>, D::Error> {
+    struct Frames;
+    impl<'de> Visitor<'de> for Frames {
+        type Value = Vec<AseFrame>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("프레임 목록")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(
+            self,
+            mut list: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut out = vec![];
+            while let Some(frame) = list.next_element()? {
+                out.push(frame);
+            }
+            Ok(out)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut out = vec![];
+            while let Some((filename, frame)) = map.next_entry::<String, AseFrame>()? {
+                out.push(AseFrame { filename, ..frame });
+            }
+            Ok(out)
+        }
+    }
+    from.deserialize_any(Frames)
+}
+
+/// 시트 옆에 있는 JSON에서 프레임 정보를 읽는다. 시트 정보가 아닌 JSON이면 `None`이다.
+pub fn read_sheet(json: &[u8], (w, h): (u32, u32)) -> Option<Result<SheetMeta>> {
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    value.get("frames").and(value.get("meta"))?;
+    let read = || {
+        let meta = serde_json::from_slice::<AseSheet>(json)
+            .map_err(|e| invalid(e.to_string()))?
+            .into_meta()?;
+        meta.validate(w, h)?;
+        Ok(meta)
+    };
+    Some(read())
 }
 
 impl AseSheet {
@@ -649,6 +712,24 @@ pub(crate) mod tests {
             frames: None,
         }];
         assert!(split((64, 32), &s).is_err(), "두 줄인데 이름이 하나다");
+    }
+
+    #[test]
+    fn neighbour_json_from_common_tools_is_read() {
+        let frame = r#"{"frame":{"x":0,"y":0,"w":8,"h":8},"rotated":false,"trimmed":false,
+            "spriteSourceSize":{"x":0,"y":0,"w":8,"h":8},"sourceSize":{"w":8,"h":8}}"#;
+        let json = format!(
+            r#"{{"frames":{{"run 2":{frame},"run 10":{frame}}},"meta":{{"size":{{"w":16,"h":8}}}}}}"#
+        );
+        let meta = read_sheet(json.as_bytes(), (16, 8)).unwrap().unwrap();
+        let names: Vec<_> = meta.frames.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["run 2", "run 10"], "적힌 순서");
+        assert_eq!(meta.frames[0].duration_ms, 100);
+        assert!(
+            read_sheet(json.as_bytes(), (4, 8)).unwrap().is_err(),
+            "그림보다 크다"
+        );
+        assert!(read_sheet(b"{\"prompt\":\"a cat\"}", (4, 8)).is_none());
     }
 
     #[test]

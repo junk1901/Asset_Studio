@@ -43,9 +43,9 @@ export function ImportScreen(
   const failed = mine.filter((j) => j.state === "failed");
   const finished = mine.length > 0 && !mine.some((j) => isActive(j.state));
 
-  const pick = () =>
+  const pick = (folder: boolean) =>
     run(async () => {
-      const picked = await ipc.pickFiles();
+      const picked = await ipc.pickImport(folder);
       if (picked) setBatches((old) => addBatch(old, picked));
     });
   const start = () =>
@@ -72,15 +72,29 @@ export function ImportScreen(
     <div className="space-y-4">
       <div className="flex items-center gap-3">
         <h1>{batches.length ? `파일 ${count(batches)}개` : "가져오기"}</h1>
-        <button type="button" className="btn" disabled={busy} onClick={pick}>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => pick(false)}
+        >
           {waiting.length ? "파일 더 고르기" : "파일 고르기"}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => pick(true)}
+        >
+          폴더 고르기
         </button>
       </div>
       <ErrorBox error={error} />
       <div className="grid grid-cols-[minmax(0,1fr)_18rem] items-start gap-4">
         <div className="space-y-4">
           <p className="rounded-sm border border-dashed border-soft p-4 text-soft">
-            창 어디에나 파일을 끌어다 놓을 수 있습니다. 원본 파일은 바꾸지
+            창 어디에나 파일, 폴더, ZIP을 끌어다 놓을 수 있습니다. 지도와 타일
+            그림처럼 함께 쓰는 파일은 한 에셋으로 묶습니다. 원본 파일은 바꾸지
             않습니다.
           </p>
           {batches.length > 0 && (
@@ -177,7 +191,7 @@ function Result({ item }: { item: JobItem }) {
 
 function Note({ item, go }: { item: JobItem; go: Screen["go"] }) {
   const r = report(item);
-  if (!r) return item.error && `${item.error.message}. ${hints(item.error)}`;
+  if (!r) return item.error && `${notice(item.error)}. ${hints(item.error)}`;
   const id = r.asset_id;
   if (r.outcome === "duplicate" && id)
     return (

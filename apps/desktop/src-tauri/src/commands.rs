@@ -69,14 +69,16 @@ fn picked_by_test() -> Option<Vec<std::path::PathBuf>> {
     None
 }
 
-fn pick_folder(app: &AppHandle, s: &App, title: &str) -> Result<Option<Picked>> {
+fn choose_folder(app: &AppHandle, title: &str) -> Result<Option<std::path::PathBuf>> {
     if let Some(paths) = picked_by_test() {
-        return Ok(Some(s.remember(paths)));
+        return Ok(paths.into_iter().next());
     }
-    let Some(folder) = dialog(app).set_title(title).blocking_pick_folder() else {
-        return Ok(None);
-    };
-    Ok(Some(s.remember(vec![folder.into_path()?])))
+    let folder = dialog(app).set_title(title).blocking_pick_folder();
+    Ok(folder.map(|f| f.into_path()).transpose()?)
+}
+
+fn pick_folder(app: &AppHandle, s: &App, title: &str) -> Result<Option<Picked>> {
+    Ok(choose_folder(app, title)?.map(|folder| s.remember(vec![folder])))
 }
 
 // ---- 프로젝트
@@ -106,19 +108,31 @@ pub fn project_update(s: S, id: String, change: ProjectChange) -> Result<Project
 
 // ---- 가져오기와 에셋
 
-#[tauri::command(async)]
-pub fn pick_files(app: AppHandle, s: S) -> Result<Option<Picked>> {
+fn choose_files(app: &AppHandle) -> Result<Option<Vec<std::path::PathBuf>>> {
     if let Some(paths) = picked_by_test() {
-        return Ok(Some(s.remember(paths)));
+        return Ok(Some(paths));
     }
-    let Some(files) = dialog(&app).set_title("파일 선택").blocking_pick_files() else {
+    let Some(files) = dialog(app).set_title("파일 선택").blocking_pick_files() else {
         return Ok(None);
     };
-    let paths = files
-        .into_iter()
-        .map(|f| Ok(f.into_path()?))
-        .collect::<Result<_>>()?;
-    Ok(Some(s.remember(paths)))
+    let paths = files.into_iter().map(|f| Ok(f.into_path()?));
+    Ok(Some(paths.collect::<Result<_>>()?))
+}
+
+#[tauri::command(async)]
+pub fn pick_files(app: AppHandle, s: S) -> Result<Option<Picked>> {
+    Ok(choose_files(&app)?.map(|paths| s.remember(paths)))
+}
+
+/// 가져올 파일이나 폴더를 고른다. 폴더와 ZIP은 안을 훑어 가져올 것을 하나씩 보여 준다.
+#[tauri::command(async)]
+pub fn pick_import(app: AppHandle, s: S, folder: bool) -> Result<Option<Picked>> {
+    let paths = if folder {
+        choose_folder(&app, "가져올 폴더 선택")?.map(|p| vec![p])
+    } else {
+        choose_files(&app)?
+    };
+    Ok(paths.map(|paths| s.remember_units(paths)))
 }
 
 #[tauri::command(async)]
@@ -126,7 +140,7 @@ pub fn import_start(s: S, token: String, options: ImportOptions) -> Result<Strin
     s.library()?
         .read(|c| project::get(c, &options.project_id))?;
     s.jobs()?.submit(&JobSpec::Import {
-        paths: s.paths(&token)?,
+        units: s.units(&token)?,
         options,
     })
 }

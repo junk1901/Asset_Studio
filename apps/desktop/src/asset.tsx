@@ -328,6 +328,26 @@ function Detail(
               가져온 곳 {detail.original_path}
             </p>
           )}
+          {detail.files.length > 0 && (
+            <details>
+              <summary>함께 보관한 파일 {detail.files.length}개</summary>
+              <ul className="select-text break-all text-soft">
+                {detail.files.map((name) => (
+                  <li key={name}>{name}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {detail.missing_files.length > 0 && (
+            <div className="text-bad">
+              <p>빠진 파일이 있습니다. 폴더째 다시 가져오면 함께 들어옵니다.</p>
+              <ul className="select-text break-all">
+                {detail.missing_files.map((name) => (
+                  <li key={name}>{name}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       </div>
       {editing && (
@@ -560,6 +580,10 @@ function Settings(props: {
     queryFn: () => ipc.pipelineRecipe(preset ?? ""),
     enabled: preset !== null,
   });
+  const sheet = useQuery({
+    queryKey: ["sheet", base.id],
+    queryFn: () => ipc.sheetInfo(base.id),
+  });
   const [edited, setEdited] = useState<Recipe | null>(null);
   const [choosing, setChoosing] = useState(false);
   // 소수점을 찍는 도중의 글자도 그대로 보여 준다.
@@ -737,7 +761,7 @@ function Settings(props: {
           )}
         </div>
       )}
-      {base.recipe && (
+      {sheet.data && (
         <CheckBox
           checked={stabilize !== undefined}
           onChange={(on) =>

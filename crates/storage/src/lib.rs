@@ -11,6 +11,6 @@ pub mod preset;
 pub mod project;
 pub mod revision;
 
-pub use blob::{Source, Staged, Stored};
+pub use blob::{Open, Source, Staged, Stored};
 pub use library::Library;
 pub use rusqlite;

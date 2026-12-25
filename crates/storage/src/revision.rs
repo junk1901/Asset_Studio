@@ -74,7 +74,8 @@ pub struct NewDerived<'a> {
     pub sheet: Option<&'a str>,
 }
 
-const SHEET_FILE: &str = "sheet.json";
+/// 프레임 정보를 담는 이름. 함께 가져온 파일과 겹치지 않아야 한다.
+pub(crate) const SHEET_FILE: &str = ".asset-studio-sheet.json";
 
 /// 변환 결과를 에셋의 새 리비전으로 추가한다. 입력 그림과 팔레트를 계보로 남긴다.
 pub fn insert_derived(db: &Connection, n: &NewDerived<'_>) -> Result<String> {

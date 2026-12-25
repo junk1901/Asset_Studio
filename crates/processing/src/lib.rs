@@ -7,6 +7,7 @@ pub mod contrast;
 pub mod decode;
 pub mod finish;
 mod layered;
+pub mod links;
 pub mod pixel;
 pub mod probe;
 pub mod recipe;
@@ -15,7 +16,9 @@ pub mod svg;
 
 pub use check::check_image;
 pub use contrast::contrast_memory;
-pub use decode::{Decoded, Limits, decode, dimensions, encode_png, guard, image_memory};
+pub use decode::{
+    Decoded, Limits, decode, dimensions, dimensions_in, encode_png, guard, image_memory,
+};
 pub use image::{Rgba, RgbaImage};
 pub use probe::{Probe, probe};
 pub use recipe::{run_frames, run_op, run_recipe};

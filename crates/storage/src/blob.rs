@@ -19,6 +19,12 @@ use crate::Library;
 pub enum Source<'a> {
     File(&'a Path),
     Bytes(&'a [u8]),
+    Open(&'a dyn Open),
+}
+
+/// 디스크의 파일이 아닌 곳(예: ZIP 안)에서 읽는 내용.
+pub trait Open {
+    fn open(&self, read: &mut dyn FnMut(&mut dyn Read) -> Result<()>) -> Result<()>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,27 +75,10 @@ impl Library {
             keep: false,
         };
         fs::create_dir_all(staged.dir())?;
-        for (i, source) in sources.iter().enumerate() {
-            let path = staged.path(i);
-            let written = match source {
-                Source::File(p) => copy_hashed(&mut File::open(p)?, &path, cancel)?,
-                Source::Bytes(b) => copy_hashed(&mut &b[..], &path, cancel)?,
-            };
-            self.crash_point(Step::Staged, &mut staged)?;
-            if hash_file(&path, cancel)? != written.hash {
-                return Err(AppError::new(ErrorCode::BlobCorrupt)
-                    .with_detail("복사한 파일을 다시 읽으니 내용이 다릅니다"));
-            }
-            staged.files.push(written);
+        for source in sources {
+            staged.copy(source, cancel)?;
         }
-        self.write(|tx| {
-            let hashes: Vec<_> = staged.files.iter().map(|f| &f.hash).collect();
-            tx.execute(
-                "UPDATE import_journal SET phase = 'hashed', files_json = ?2 WHERE id = ?1",
-                params![staged.journal_id, serde_json::to_string(&hashes)?],
-            )?;
-            Ok(())
-        })?;
+        staged.hashed()?;
         self.crash_point(Step::Hashed, &mut staged)?;
         Ok(staged)
     }
@@ -159,6 +148,47 @@ impl Staged<'_> {
     /// 등록 전에 내용을 검사할 때 쓰는 위치.
     pub fn path(&self, index: usize) -> PathBuf {
         self.dir().join(index.to_string())
+    }
+
+    /// 복사한 파일을 검사해 만든 내용을 함께 등록하도록 더한다.
+    pub fn add(&mut self, bytes: &[u8]) -> Result<()> {
+        self.copy(&Source::Bytes(bytes), &Cancel::default())?;
+        self.hashed()
+    }
+
+    fn copy(&mut self, source: &Source<'_>, cancel: &Cancel) -> Result<()> {
+        let path = self.path(self.files.len());
+        let written = match source {
+            Source::File(p) => copy_hashed(&mut File::open(p)?, &path, cancel)?,
+            Source::Bytes(b) => copy_hashed(&mut &b[..], &path, cancel)?,
+            Source::Open(o) => {
+                let mut written = None;
+                o.open(&mut |r| {
+                    written = Some(copy_hashed(r, &path, cancel)?);
+                    Ok(())
+                })?;
+                written.ok_or_else(|| AppError::new(ErrorCode::Internal))?
+            }
+        };
+        let lib = self.lib;
+        lib.crash_point(Step::Staged, self)?;
+        if hash_file(&path, cancel)? != written.hash {
+            return Err(AppError::new(ErrorCode::BlobCorrupt)
+                .with_detail("복사한 파일을 다시 읽으니 내용이 다릅니다"));
+        }
+        self.files.push(written);
+        Ok(())
+    }
+
+    fn hashed(&self) -> Result<()> {
+        let hashes: Vec<_> = self.files.iter().map(|f| &f.hash).collect();
+        self.lib.write(|tx| {
+            tx.execute(
+                "UPDATE import_journal SET phase = 'hashed', files_json = ?2 WHERE id = ?1",
+                params![self.journal_id, serde_json::to_string(&hashes)?],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn files(&self) -> &[Stored] {
@@ -253,7 +283,7 @@ fn remove_readonly(path: &Path) -> Result<()> {
 }
 
 fn each_chunk(
-    from: &mut impl Read,
+    from: &mut dyn Read,
     cancel: &Cancel,
     mut f: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> Result<()> {
@@ -269,7 +299,7 @@ fn each_chunk(
     }
 }
 
-fn copy_hashed(from: &mut impl Read, to: &Path, cancel: &Cancel) -> Result<Stored> {
+fn copy_hashed(from: &mut dyn Read, to: &Path, cancel: &Cancel) -> Result<Stored> {
     let mut out = File::create_new(to)?;
     let (mut hasher, mut size) = (blake3::Hasher::new(), 0);
     each_chunk(from, cancel, |chunk| {

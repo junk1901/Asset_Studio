@@ -2,7 +2,6 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -21,7 +20,9 @@ use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, job, revision};
 
 use crate::{
-    Item, export,
+    Item,
+    bundle::Unit,
+    export,
     graph::{self, Graph, PixelNodes},
     import::{self, import_file},
     pipeline,
@@ -34,7 +35,8 @@ use crate::{
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum JobSpec {
     Import {
-        paths: Vec<PathBuf>,
+        #[serde(alias = "paths")]
+        units: Vec<Unit>,
         options: ImportOptions,
     },
     Pipeline {
@@ -182,14 +184,8 @@ impl JobSpec {
     }
 
     fn labels(&self) -> Vec<String> {
-        let name = |p: &PathBuf| {
-            p.file_name()
-                .unwrap_or(p.as_os_str())
-                .to_string_lossy()
-                .into_owned()
-        };
         match self {
-            Self::Import { paths, .. } => paths.iter().map(name).collect(),
+            Self::Import { units, .. } => units.iter().map(|u| u.label.clone()).collect(),
             Self::Pipeline { inputs, .. } => inputs.iter().map(|i| i.label.clone()).collect(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
             Self::SheetPack { name, .. } => vec![name.clone()],
@@ -205,7 +201,7 @@ impl JobSpec {
     /// 항목 하나를 실행하는 데 필요한 자원. 그래프는 노드마다 따로 정한다.
     fn need(&self, lib: &Library, index: usize) -> Amounts {
         match self {
-            Self::Import { paths, .. } => import::need(&paths[index]),
+            Self::Import { units, .. } => import::need(&units[index]),
             Self::Pipeline { inputs, recipe, .. } => lib
                 .read(|c| revision::get(c, &inputs[index].revision_id))
                 .map_or(Amounts::memory(0), |r| {
@@ -223,8 +219,8 @@ impl JobSpec {
     /// 항목 하나를 실행한다. 결과를 등록할 때 `item.succeed`를 같은 트랜잭션에서 부른다.
     fn run(&self, lib: &Library, index: usize, item: &Item) -> Result<()> {
         match self {
-            Self::Import { paths, options } => {
-                import_file(lib, &paths[index], options, item)?.error_if_rejected()
+            Self::Import { units, options } => {
+                import_file(lib, &units[index], options, item)?.error_if_rejected()
             }
             Self::Pipeline { inputs, recipe, .. } => {
                 pipeline::run(lib, &inputs[index].revision_id, recipe, item).map(drop)
@@ -578,7 +574,10 @@ impl Throttle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, path::Path};
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
     use studio_core::{Category, ImportOutcome, JobOutput, SourceInfo, SourceOrigin};
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::project;
@@ -611,7 +610,7 @@ mod tests {
         }
         fn spec(&self, paths: Vec<PathBuf>) -> JobSpec {
             JobSpec::Import {
-                paths,
+                units: paths.into_iter().map(Unit::from).collect(),
                 options: ImportOptions {
                     project_id: self.project.clone(),
                     category: Category::Prop,

@@ -377,6 +377,12 @@ export const errorAt = (e: AppError, path: string | null) =>
 
 /** 무엇을 읽지 못했는지는 자세한 내용에만 있다. 다른 오류의 자세한 내용은 개발용이라 뺀다. */
 export const notice = (e: AppError) =>
-  e.detail && ["PARTLY_SUPPORTED", "FORMAT_UNSUPPORTED"].includes(e.code)
+  e.detail &&
+  [
+    "PARTLY_SUPPORTED",
+    "FORMAT_UNSUPPORTED",
+    "SIDECAR_MISSING",
+    "ARCHIVE_UNSAFE",
+  ].includes(e.code)
     ? `${e.message}: ${e.detail}`
     : e.message;

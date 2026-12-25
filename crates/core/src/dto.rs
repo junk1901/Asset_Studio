@@ -311,6 +311,10 @@ pub struct AssetDetail {
     pub row: AssetRow,
     pub source: SourceInfo,
     pub original_path: Option<String>,
+    /// 원본과 함께 보관한 파일의 상대 경로.
+    pub files: Vec<String>,
+    /// 원본이 가리키지만 가져올 때 없었던 파일.
+    pub missing_files: Vec<String>,
     pub licenses: Vec<License>,
     /// 권리를 확인하는 데 빠진 항목.
     pub missing: Vec<String>,
