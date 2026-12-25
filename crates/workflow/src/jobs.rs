@@ -161,9 +161,8 @@ struct Shared {
     sink: Sink,
 }
 
-/// 작업을 차례로 하나씩 실행한다. 버리면 실행 중인 작업을 멈추고, 그 작업은 다음 시작 때
+/// 작업은 차례로 하나씩, 작업 안의 항목은 동시에 실행한다. 버리면 실행 중인 작업을 멈추고, 그 작업은 다음 시작 때
 /// `interrupted`로 나타난다.
-// ponytail: 작업 스레드는 하나다. 메모리 예산과 동시 실행은 T2-02에서 더한다.
 pub struct Jobs {
     shared: Arc<Shared>,
     queue: Option<mpsc::Sender<String>>,
