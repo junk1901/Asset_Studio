@@ -85,6 +85,11 @@ str_enum!(ImportOutcome {
     Imported = "imported", StoredOnly = "stored_only",
     Duplicate = "duplicate", Rejected = "rejected",
 });
+str_enum!(
+    /// `binary`는 투명·불투명 두 단계로, `keep`은 임계값 이상의 투명도를 그대로 둔다.
+    AlphaMode { Binary = "binary", Keep = "keep" }
+);
+str_enum!(VerticalAlign { Center = "center", Bottom = "bottom" });
 
 #[cfg(test)]
 mod tests {

@@ -55,3 +55,16 @@ pub struct ImportReport {
     pub warnings: Vec<AppError>,
     pub error: Option<AppError>,
 }
+
+/// 두 이미지의 차이.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DiffStats {
+    pub changed: u64,
+    pub total: u64,
+    pub max_channel_diff: u8,
+    /// 달라진 영역 `[x, y, 폭, 높이]`.
+    pub bounds: Option<[u32; 4]>,
+    /// 크기가 달라 한쪽을 늘려서 비교했다.
+    pub scaled: bool,
+}
