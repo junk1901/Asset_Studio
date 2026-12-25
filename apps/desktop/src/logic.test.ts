@@ -22,6 +22,7 @@ import {
   retryLabel,
   rowStatus,
   sequenceNotes,
+  serviceTerms,
   timeAgo,
   withOutline,
   withSnap,
@@ -351,4 +352,12 @@ test("돈은 센트 아래 자리까지 보여 준다", () => {
     "$0.00",
     "$12.345678",
   ]);
+});
+
+test("서비스 약관을 채워도 증빙은 직접 넣어야 한다", () => {
+  const terms = serviceTerms("pixellab", new Date(2026, 11, 6));
+  expect(terms.name).toBe("PixelLab 약관 (2026-12-06)");
+  expect(terms.source_url).toBe("https://www.pixellab.ai/termsofservice");
+  expect([terms.commercial_use, terms.modification]).toEqual(["yes", "yes"]);
+  expect(terms.terms_captured_at).toBeNull();
 });

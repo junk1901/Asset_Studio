@@ -8,7 +8,15 @@ import type { Service } from "./bindings/Service";
 import type { SourceInfo } from "./bindings/SourceInfo";
 import { useAction } from "./data";
 import { ipc } from "./ipc";
-import { missingText, ORIGIN, PERMISSION, SERVICE, SERVICE_URL } from "./logic";
+import {
+  missingText,
+  ORIGIN,
+  PERMISSION,
+  SERVICE,
+  SERVICE_URL,
+  serviceTerms,
+  TERMS_NOTE,
+} from "./logic";
 import { CheckBox, Choice, Dialog, ErrorBox, TextField } from "./ui";
 
 export const EMPTY_SOURCE: SourceInfo = {
@@ -231,8 +239,30 @@ function TermsFields(props: {
     options: PERMISSION,
     onChange: (p: Permission) => setTerms({ ...terms, [key]: p }),
   });
+  const [filled, setFilled] = useState<Service | null>(null);
   return (
     <fieldset className="space-y-4 border-l-2 border-line pl-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {SERVICES.map((s) => (
+          <button
+            key={s}
+            type="button"
+            className="btn"
+            onClick={() => {
+              setTerms(serviceTerms(s));
+              setFilled(s);
+            }}
+          >
+            {SERVICE[s]} 약관으로 채우기
+          </button>
+        ))}
+      </div>
+      {filled && (
+        <p className="text-soft">
+          {TERMS_NOTE[filled]} 2026-12-26에 읽은 내용입니다. 아래 라이선스
+          주소를 브라우저에서 열어 PDF로 저장한 뒤 증빙 파일로 고르세요.
+        </p>
+      )}
       <TextField
         label="라이선스 이름"
         placeholder="CC BY 4.0, 스토어 표준 라이선스 등"
