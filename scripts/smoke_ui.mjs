@@ -107,6 +107,9 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await fill("줄이는 방법", "가장 많은 색 (점이 덜 남음)"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
   check("가장 많은 색으로 줄인 미리보기가 보인다", true);
   await shot("mode");
+  await run(`await fill("줄이는 방법", "얼굴용 (눈과 입이 덜 사라짐)"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
+  check("얼굴용으로 줄인 미리보기가 보인다", true);
+  await shot("face");
   await run(`await fill("줄이는 방법", "대비 살리기 (가는 윤곽선 유지)"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
   check("대비를 살려 줄인 미리보기가 보인다", true);
   await shot("contrast");

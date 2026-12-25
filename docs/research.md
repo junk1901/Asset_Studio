@@ -67,6 +67,22 @@
 - 의존하는 image 버전이 오래되어(0.24) 필요한 함수만 옮긴다.
 - 우리 요구(REQ-M06-03)에 정확히 맞는 가장 큰 수확이다.
 
+### 축소 방법 비교 (2026-12-26)
+
+사용자가 준 캐릭터 그림을 같은 26색으로 줄여 눈으로 비교했다. 네 방법은 논문이나 공개 코드를 보고 간단히 다시 만든 것이라 원래 프로그램의 결과와 다를 수 있다.
+
+| 방법 | 확인 내용 | 결론 |
+|---|---|---|
+| 앱의 `mode` | 전신에서 가장 깨끗하다. 얼굴 64칸에서는 다문 입이 사라진다 | 전신용 |
+| [Pixelated Image Abstraction](https://gfx.cs.princeton.edu/pubs/Gerstner_2012_PIA/Gerstner_2012_PIA_small.pdf) | 얼굴에서 입과 윤곽이 가장 잘 남는다. 전신 64칸은 탁하다 | 얼굴용으로 채택(T2-20) |
+| [Pixel Art Fixer](https://github.com/Retro-Diffusion/pixel-art-fixer)의 재구성 단계 | MIT. `mode`와 비슷하고 점이 조금 더 남는다 | 사용 안 함 |
+| [K-Centroid](https://github.com/Astropulse/K-Centroid-Aseprite) | MIT. 전신 64칸에서 한쪽 눈이 뭉개진다 | 사용 안 함 |
+| [Content-Adaptive Downscaling](https://johanneskopf.de/publications/downscaling/paper/downscaling.pdf) | 윤곽선이 점으로 흩어진다 | 사용 안 함 |
+| [PAPify](https://arxiv.org/html/2611.40102) [문서] | AI가 다시 그린다. 저자의 시험에서 계산 방식을 모두 앞섰지만 AI가 심사했다. 그림 변환 코드는 아직 없다 | 지켜봄 |
+| [SD-πXL](https://github.com/AlexandreBinninger/SD-piXL) [문서] | MIT. 한 장에 몇 시간, 그래픽 메모리 24GB 권장 | 사용 안 함 |
+| [Make Your Own Sprites](https://github.com/WuZongWei6/Pixelization) [문서] | 상업적 사용 금지, CUDA 필요 | 제외 |
+| [PixelLab 그림 변환](https://www.pixellab.ai/pixellab-api) [문서] | 64칸 약 $0.006, 128칸 약 $0.007. 시험하지 않았다 | 필요하면 연결 |
+
 ### 나머지
 
 | 후보 | 확인 내용 | 결론 |

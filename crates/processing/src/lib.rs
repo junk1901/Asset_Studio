@@ -14,6 +14,7 @@ pub mod pixel;
 pub mod probe;
 pub mod recipe;
 pub mod snap;
+mod superpixel;
 pub mod svg;
 
 pub use check::check_image;
@@ -24,3 +25,4 @@ pub use decode::{
 pub use image::{Rgba, RgbaImage};
 pub use probe::{Probe, probe};
 pub use recipe::{run_frames, run_op, run_recipe};
+pub use superpixel::superpixel_memory;
