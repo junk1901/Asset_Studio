@@ -1,0 +1,316 @@
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::Path,
+};
+
+use studio_core::{
+    AppError, Cancel, ErrorCode, ImportOptions, ImportOutcome, ImportReport, Result, SupportGrade,
+};
+use studio_processing::{
+    Limits, Probe,
+    probe::{HEADER_BYTES, needs_full_read, probe},
+};
+use studio_storage::{Library, Source, asset};
+
+/// 작업 실행기가 항목 하나를 처리할 때 넘기는 정보.
+#[derive(Debug, Clone, Default)]
+pub struct Item {
+    pub job_id: Option<String>,
+    pub cancel: Cancel,
+}
+
+/// 파일 하나를 가져온다. 파일이 잘못된 경우는 보고서의 `error`로, 라이브러리 문제와 취소는
+/// `Err`로 돌려준다. 앞의 경우에는 나머지 파일을 계속 처리할 수 있다.
+pub fn import_file(
+    lib: &Library,
+    path: &Path,
+    options: &ImportOptions,
+    item: &Item,
+) -> Result<ImportReport> {
+    let file_name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mut report = ImportReport {
+        file_name,
+        outcome: ImportOutcome::Rejected,
+        asset_id: None,
+        format: "bin".into(),
+        grade: SupportGrade::Store,
+        width: None,
+        height: None,
+        warnings: vec![],
+        error: None,
+    };
+    let limits = Limits::default();
+    if let Err(e) = check_source(path, &limits) {
+        report.error = Some(e);
+        return Ok(report);
+    }
+
+    // 먼저 복사하고 사본을 검사한다. 검사하는 사이 원본이 바뀌어도 결과가 어긋나지 않는다.
+    let staged = lib.stage(item.job_id.as_deref(), &[Source::File(path)], &item.cancel)?;
+    let found = probe_file(&staged.path(0), &report.file_name, &limits)?;
+    item.cancel.check()?;
+    report.format = found.format;
+    report.grade = found.grade;
+    report.width = found.width;
+    report.height = found.height;
+    report.warnings = found.warnings;
+    report.error = found.error;
+    if let Some(e) = &report.error
+        && (!options.keep_unreadable || e.code == ErrorCode::FileEmpty)
+    {
+        return Ok(report);
+    }
+
+    let media = asset::MediaMeta {
+        kind: found.kind,
+        width: found.width,
+        height: found.height,
+        meta: found.meta,
+    };
+    staged.commit(&[&report.format], |tx, files| {
+        if let Some(id) = asset::find_original(tx, &options.project_id, &files[0].hash)? {
+            report.outcome = ImportOutcome::Duplicate;
+            report.asset_id = Some(id);
+            return Ok(());
+        }
+        asset::insert_media(tx, &files[0].hash, &media)?;
+        let issues: Vec<_> = report.warnings.iter().chain(&report.error).collect();
+        let id = asset::insert_original(
+            tx,
+            &asset::NewOriginal {
+                project_id: &options.project_id,
+                category: options.category,
+                file_name: &report.file_name,
+                hash: &files[0].hash,
+                source: &options.source,
+                original_path: &path.to_string_lossy(),
+                detail: serde_json::json!({ "issues": issues }),
+            },
+        )?;
+        report.outcome = if report.error.is_none() {
+            ImportOutcome::Imported
+        } else {
+            ImportOutcome::StoredOnly
+        };
+        report.asset_id = Some(id);
+        Ok(())
+    })?;
+    Ok(report)
+}
+
+fn check_source(path: &Path, limits: &Limits) -> Result<()> {
+    let meta = fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(AppError::new(ErrorCode::InvalidInput).with_detail("파일이 아닙니다"));
+    }
+    if meta.len() > limits.max_file_bytes {
+        return Err(AppError::new(ErrorCode::LimitExceeded).with_detail(format!(
+            "{}바이트, 허용 {}바이트",
+            meta.len(),
+            limits.max_file_bytes
+        )));
+    }
+    Ok(File::open(path).map(drop)?)
+}
+
+fn probe_file(path: &Path, name: &str, limits: &Limits) -> Result<Probe> {
+    let mut file = File::open(path)?;
+    let mut bytes = vec![];
+    file.by_ref()
+        .take(HEADER_BYTES as u64)
+        .read_to_end(&mut bytes)?;
+    if needs_full_read(&bytes) {
+        file.read_to_end(&mut bytes)?;
+    }
+    Ok(probe(&bytes, name, limits))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use studio_core::{Category, SourceInfo, SourceOrigin};
+    use studio_processing::{Rgba, RgbaImage, encode_png};
+    use studio_storage::project;
+
+    struct Env {
+        dir: tempfile::TempDir,
+        lib: Library,
+    }
+
+    impl Env {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let lib = Library::create(&dir.path().join("lib")).unwrap();
+            Self { dir, lib }
+        }
+        fn options(&self) -> ImportOptions {
+            let project = self
+                .lib
+                .write(|tx| project::create(tx, "시험", ""))
+                .unwrap();
+            ImportOptions {
+                project_id: project.id,
+                category: Category::Character,
+                source: SourceInfo {
+                    origin: SourceOrigin::SelfMade,
+                    url: None,
+                    creator: Some("나".into()),
+                    tool: None,
+                    tool_version: None,
+                },
+                keep_unreadable: false,
+            }
+        }
+        fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            path
+        }
+        fn count(&self, table: &str) -> i64 {
+            let sql = format!("SELECT count(*) FROM {table}");
+            self.lib
+                .read(|c| Ok(c.query_row(&sql, [], |r| r.get(0))?))
+                .unwrap()
+        }
+        fn import(&self, path: &Path, o: &ImportOptions) -> ImportReport {
+            import_file(&self.lib, path, o, &Item::default()).unwrap()
+        }
+    }
+
+    fn picture() -> Vec<u8> {
+        encode_png(&RgbaImage::from_fn(8, 6, |x, y| {
+            Rgba([x as u8, y as u8, 3, 255])
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn tc_m02_02_original_bytes_are_untouched() {
+        let env = Env::new();
+        let bytes = picture();
+        let path = env.file("원화 1.png", &bytes);
+        let before = blake3::hash(&bytes).to_hex().to_string();
+        let r = env.import(&path, &env.options());
+        assert_eq!(
+            (r.outcome, r.width, r.height),
+            (ImportOutcome::Imported, Some(8), Some(6))
+        );
+        assert_eq!(
+            blake3::hash(&fs::read(&path).unwrap()).to_hex().as_str(),
+            before
+        );
+        assert_eq!(env.lib.read_blob(&before).unwrap(), bytes);
+
+        let (name, rel, origin, rights): (String, String, String, String) = env
+            .lib
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT display_name, rel_path, r.origin, rights_state FROM asset a
+                     JOIN revision r ON r.asset_id = a.id JOIN revision_file f ON f.revision_id = r.id",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(
+            (name.as_str(), rel.as_str(), origin.as_str()),
+            ("원화 1", "원화 1.png", "original")
+        );
+        assert_eq!(rights, "unknown");
+    }
+
+    #[test]
+    fn tc_m02_03_one_blob_two_projects() {
+        let env = Env::new();
+        let path = env.file("a.png", &picture());
+        env.import(&path, &env.options());
+        env.import(&path, &env.options());
+        assert_eq!((env.count("blob"), env.count("project_asset")), (1, 2));
+    }
+
+    #[test]
+    fn same_file_twice_in_one_project_is_reported_not_duplicated() {
+        let env = Env::new();
+        let path = env.file("a.png", &picture());
+        let o = env.options();
+        let first = env.import(&path, &o);
+        let second = env.import(&path, &o);
+        assert_eq!(second.outcome, ImportOutcome::Duplicate);
+        assert_eq!(second.asset_id, first.asset_id);
+        assert_eq!(env.count("asset"), 1);
+    }
+
+    #[test]
+    fn unreadable_file_is_rejected_or_kept_by_choice() {
+        let env = Env::new();
+        let path = env.file("그림.psd", b"8BPS\0\x01");
+        let mut o = env.options();
+        let r = env.import(&path, &o);
+        assert_eq!(r.outcome, ImportOutcome::Rejected);
+        assert_eq!(r.error.unwrap().code, ErrorCode::FormatUnsupported);
+        assert_eq!((env.count("asset"), env.count("blob")), (0, 0));
+
+        o.keep_unreadable = true;
+        let r = env.import(&path, &o);
+        assert_eq!(
+            (r.outcome, r.grade),
+            (ImportOutcome::StoredOnly, SupportGrade::Store)
+        );
+        assert_eq!((env.count("asset"), env.count("blob")), (1, 1));
+
+        // 빈 파일은 보관할 내용이 없다.
+        let r = env.import(&env.file("빈.png", b""), &o);
+        assert_eq!(r.outcome, ImportOutcome::Rejected);
+    }
+
+    #[test]
+    fn missing_file_folder_and_project() {
+        let env = Env::new();
+        let o = env.options();
+        assert_eq!(
+            env.import(&env.dir.path().join("없음.png"), &o)
+                .error
+                .unwrap()
+                .code,
+            ErrorCode::Io
+        );
+        assert_eq!(
+            env.import(env.dir.path(), &o).outcome,
+            ImportOutcome::Rejected
+        );
+        let bad = ImportOptions {
+            project_id: "없음".into(),
+            ..o
+        };
+        let e = import_file(
+            &env.lib,
+            &env.file("a.png", &picture()),
+            &bad,
+            &Item::default(),
+        );
+        assert!(e.is_err());
+        assert_eq!(env.count("asset"), 0);
+    }
+
+    #[test]
+    fn imports_from_long_korean_path() {
+        let env = Env::new();
+        let mut deep = env.dir.path().join("한글 폴더");
+        while deep.as_os_str().len() < 300 {
+            deep.push("아주 긴 폴더 이름 abcdefghij");
+        }
+        fs::create_dir_all(&deep).unwrap();
+        let path = deep.join("원화.png");
+        fs::write(&path, picture()).unwrap();
+        assert_eq!(
+            env.import(&path, &env.options()).outcome,
+            ImportOutcome::Imported
+        );
+    }
+}
