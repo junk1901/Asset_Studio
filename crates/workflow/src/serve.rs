@@ -1,12 +1,20 @@
 //! 화면이 주소로 읽는 이미지. 주소에는 리비전 ID와 크기만 오고, 파일 경로는 받지 않는다.
 
-use std::{fs, io::Write};
+use std::{
+    fs,
+    io::Write,
+    sync::{Mutex, PoisonError},
+};
 
 use studio_core::{AppError, ErrorCode, Result, new_id};
 use studio_processing::{encode_png, pixel::shrink_to_fit, probe::mime};
 use studio_storage::{Library, revision};
 
 use crate::pipeline::load_image;
+
+/// 목록을 열면 수백 장을 한꺼번에 요청한다. 원본을 여러 장 동시에 풀면 메모리가 부족해지므로
+/// 한 장씩 만든다. 이미 만든 것은 기다리지 않고 읽는다.
+static MAKING: Mutex<()> = Mutex::new(());
 
 const SIZES: [&str; 3] = ["128", "256", "512"];
 
@@ -39,9 +47,16 @@ pub fn image(lib: &Library, path: &str) -> Result<Served> {
     let bytes = match fs::read(&cached) {
         Ok(bytes) => bytes,
         Err(_) => {
+            let _one = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Ok(bytes) = fs::read(&cached) {
+                return Ok(Served {
+                    mime: "image/png",
+                    bytes,
+                }); // 기다리는 동안 만들어졌다.
+            }
             let side = size.parse()?;
             let bytes = encode_png(&shrink_to_fit(&load_image(lib, id)?, side))?;
-            // 여러 요청이 같은 그림을 동시에 만들 수 있어 완성한 파일을 이름만 바꿔 넣는다.
+            // 쓰는 도중에 다른 요청이 읽지 않도록 완성한 파일을 이름만 바꿔 넣는다.
             fs::create_dir_all(&folder)?;
             let temp = folder.join(new_id());
             fs::File::create_new(&temp)?.write_all(&bytes)?;
