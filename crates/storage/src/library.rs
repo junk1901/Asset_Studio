@@ -19,6 +19,8 @@ pub struct Library {
     root: PathBuf,
     // ponytail: 연결 하나를 읽기와 쓰기가 함께 쓴다. 목록 조회가 쓰기를 기다리게 되면 읽기 연결을 나눈다.
     db: Mutex<Connection>,
+    #[cfg(test)]
+    pub(crate) crash: Mutex<Option<crate::blob::Step>>,
     _lock: File,
 }
 
@@ -73,11 +75,15 @@ impl Library {
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
         )?;
         migrate(&mut db, root, MIGRATIONS)?;
-        Ok(Self {
+        let lib = Self {
             root: root.to_owned(),
             db: Mutex::new(db),
+            #[cfg(test)]
+            crash: Mutex::new(None),
             _lock: lock,
-        })
+        };
+        lib.recover()?;
+        Ok(lib)
     }
 
     pub fn root(&self) -> &Path {
