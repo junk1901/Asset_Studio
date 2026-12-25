@@ -11,6 +11,7 @@ import type { Job } from "./bindings/Job";
 import type { JobKind } from "./bindings/JobKind";
 import type { JobState } from "./bindings/JobState";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
+import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
@@ -133,6 +134,57 @@ export const isSound = (format: string) =>
 export const isSoundRow = (r: AssetRow) =>
   isSound(r.format) || (r.format === "ogg" && r.revision_count > 1);
 
+/** 정보를 읽는 3D 형식. Rust의 `mesh::readable`과 같아야 한다. */
+export const isModel = (format: string) =>
+  ["glb", "gltf", "fbx", "obj"].includes(format);
+
+/** 개수와 이름. 이름은 20개까지만 적는다. */
+function named(names: string[]): string {
+  if (!names.length) return "없음";
+  const shown = names.slice(0, 20).map((n) => n || "이름 없음");
+  const more =
+    names.length > shown.length ? ` 외 ${names.length - shown.length}개` : "";
+  return `${names.length.toLocaleString()}개: ${shown.join(", ")}${more}`;
+}
+
+/** 3D 모델의 정보를 이름과 값으로. */
+export function modelFacts(m: ModelInfo): [string, string][] {
+  const some = (n: number, unit: string) =>
+    n ? `${n.toLocaleString()}${unit}` : "없음";
+  const side = (v: number) => {
+    if (!m.in_meters) return `${Number(v.toFixed(3))}`;
+    return v < 1
+      ? `${Number((v * 100).toFixed(1))}cm`
+      : `${Number(v.toFixed(2))}m`;
+  };
+  const size = m.size
+    ? `가로 ${side(m.size[0])}, 높이 ${side(m.size[1])}, 깊이 ${side(m.size[2])}${m.in_meters ? "" : " (파일에 단위가 없음)"}`
+    : "알 수 없음";
+  const faces =
+    m.faces === m.triangles
+      ? some(m.faces, "개")
+      : `${some(m.faces, "개")} (삼각형 ${some(m.triangles, "개")})`;
+  return [
+    ["크기", size],
+    [
+      "모양",
+      `메시 ${some(m.meshes, "개")}, 정점 ${some(m.vertices, "개")}, 면 ${faces}`,
+    ],
+    ["재질", named(m.materials)],
+    ["그림", some(m.textures, "장")],
+    ["뼈", some(m.bones, "개")],
+    [
+      "애니메이션",
+      named(
+        m.clips.map(
+          (c) =>
+            `${c.name || "이름 없음"} ${Number((c.duration_ms / 1000).toFixed(1))}초`,
+        ),
+      ),
+    ],
+  ];
+}
+
 export function audioText(a: AudioInfo): string {
   const tenths = Math.round(a.duration_ms / 100);
   const length =
@@ -146,6 +198,7 @@ export function audioText(a: AudioInfo): string {
 
 export function rowStatus(r: AssetRow): string {
   if (isPalette(r.format)) return "팔레트";
+  if (isModel(r.format)) return "3D 모델";
   if (!isImage(r) && !isSoundRow(r)) return "보관만";
   if (r.state !== "approved" || r.rights === "cleared") return STATE[r.state];
   const rights = r.rights === "restricted" ? "사용 제한" : "권리 확인 필요";

@@ -1,0 +1,5 @@
+newmtl 몸
+Kd 0.4 0.5 0.6
+newmtl 나무
+Kd 1 1 1
+map_Kd robot.png

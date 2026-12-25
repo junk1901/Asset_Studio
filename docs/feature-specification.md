@@ -80,7 +80,7 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 - **내부 구조**: `probe`(시그니처와 헤더만 읽음) → `stage`(라이브러리 안 staging으로 복사하며 해시) → `verify` → `commit`(blob 이동과 DB 기록) → 썸네일 작업 등록. 디코더는 probe 결과로만 고른다.
 - **데이터**: `asset`, `asset_source`, `revision`, `revision_file`, `blob`, `import_journal`.
 - **의존**: M19, M21, M22.
-- **OSS**: image, moxcms, blake3, zip, aseprite-loader, psd, resvg, gltf, ufbx, tobj, tiled. **직접 구현**: 시그니처 표, 한도 검사, 묶음 규칙, 복구 저널.
+- **OSS**: image, moxcms, blake3, zip, aseprite-loader, psd, resvg, gltf, ufbx, tiled. **직접 구현**: 시그니처 표, 한도 검사, 묶음 규칙, 복구 저널.
 - **외부 연동**: FFmpeg(영상), Blender(BLEND).
 - **오류 처리**: 파일별로 격리한다. 한 파일이 실패해도 나머지는 계속한다. 디코더 panic은 작업 경계에서 `catch_unwind`로 받아 `DECODER_PANIC`으로 기록한다. `aseprite-loader`와 `psd`에 일부 blend mode에서 panic하는 코드가 있어 꼭 필요하다.
 - **테스트 전략**: 정상·절단·위장 fixture, 단계별 실패 주입, 악성 ZIP. fixture는 직접 만들어 권리 문제를 없앤다.
@@ -190,8 +190,9 @@ M19(작업)와 M21(리비전)은 결과물을 만드는 모든 모듈이 사용�
 - **내부 구조**: `mesh::probe` → `mesh::validate` → (네이티브) `mesh::lod` / (Blender) 정리·리토폴로지. 읽기와 검사는 Rust, 편집은 Blender가 맡는다.
 - **데이터**: `media_meta(kind=model)`, `mesh_report`, `base_mesh`, `attachment`.
 - **의존**: M18(Blender), M20.
-- **OSS**: gltf, ufbx, tobj, meshopt, three.js. **직접 구현**: 검사 규칙(간선 표 기반), 베이스 메시 등록부, 표면 거리 비교.
+- **OSS**: gltf, ufbx(FBX·OBJ), meshopt, three.js. **직접 구현**: 검사 규칙(간선 표 기반), 베이스 메시 등록부, 표면 거리 비교.
 - **외부 연동**: Blender, MPFB2(사용자 설치 애드온). GNM·Anny·MHR은 미리 구운 GLB를 가져오는 방식이다.
+- **정보 읽기**: 크기는 처음 자세에서 뼈의 움직임까지 적용해 잰다. 단위는 m, Y축이 위다. OBJ는 단위가 없어 숫자만 보여 준다.
 - **오류 처리**: FBX 해석 실패는 Blender 변환을 제안한다. 리토폴로지 결과는 자동 승인하지 않는다.
 - **테스트 전략**: 코드로 만든 구·정육면체에 결함을 심는다. 상세: [mesh-processing.md](mesh-processing.md), [base-mesh-system.md](base-mesh-system.md).
 

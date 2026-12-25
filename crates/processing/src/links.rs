@@ -3,11 +3,15 @@
 use resvg::usvg::roxmltree;
 use serde_json::Value;
 
+use crate::mesh;
+
 /// 가리키는 이름을 찾으려고 읽는 최대 길이. OBJ는 앞부분에만 적혀 있다.
 pub fn bytes_to_read(ext: &str) -> Option<u64> {
     match ext {
         "gltf" | "glb" | "tmx" | "tsx" | "tx" | "ldtk" | "mtl" => Some(64 << 20),
         "obj" => Some(1 << 20),
+        // 그림의 이름은 모양 뒤에 있어 끝까지 읽어야 한다.
+        "fbx" => Some(mesh::MAX_BYTES),
         _ => None,
     }
 }
@@ -18,6 +22,7 @@ pub fn links(ext: &str, bytes: &[u8]) -> Vec<String> {
     let mut out = match ext {
         "gltf" => gltf(bytes),
         "glb" => glb(bytes),
+        "fbx" => mesh::fbx_links(bytes),
         "obj" => values(&text(), &["mtllib"]),
         "mtl" => values(&text(), &["map_", "bump", "disp", "decal", "refl", "norm"]),
         "tmx" | "tsx" | "tx" => tiled(&text()),
@@ -107,7 +112,7 @@ fn ldtk(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let (mut out, mut i) = (vec![], 0);
     while i < bytes.len() {
@@ -140,6 +145,9 @@ mod tests {
 
         let obj = b"# mtllib no.mtl\nmtllib my ball.mtl\nv 0 0 0\n";
         assert_eq!(links("obj", obj), ["my ball.mtl"]);
+        let fbx = std::fs::read("../../tests/fixtures/model/robot.fbx").unwrap();
+        assert_eq!(links("fbx", &fbx), ["robot.png"]);
+        assert!(links("fbx", &fbx[..900]).is_empty());
         let mtl = b"newmtl a\nKd 1 1 1\nmap_Kd my color.png\r\nmap_Bump -bm 0.5 n.png\n";
         assert_eq!(links("mtl", mtl), ["my color.png", "n.png"]);
 

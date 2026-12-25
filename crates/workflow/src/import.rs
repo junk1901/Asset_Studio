@@ -11,14 +11,14 @@ use studio_core::{
 use studio_processing::{
     Limits, Probe,
     atlas::read_sheet,
-    dimensions, dimensions_in, image_memory, links,
+    dimensions, dimensions_in, image_memory, links, mesh,
     probe::{HEADER_BYTES, needs_full_read, probe},
 };
 use studio_storage::{Library, Source, asset};
 
 use crate::{
     Item,
-    bundle::{Part, Unit},
+    bundle::{Part, Unit, resolve},
     scheduler::Amounts,
     sound,
 };
@@ -40,8 +40,12 @@ pub fn long_path(path: PathBuf) -> PathBuf {
 /// ZIP 안의 그림 크기를 알아낼 때 읽는 길이.
 const HEAD: u64 = 1 << 20;
 
-/// 가져오는 데 필요한 자원. 이미지는 풀어서 검사하고 나머지는 조금씩 복사만 한다. 묶음은 파일을
-/// 하나씩 검사하므로 가장 큰 것만 센다.
+/// 3D 파일을 읽는 동안 쓰는 메모리가 파일 크기의 몇 배인가. 재 보니 OBJ가 5배로 가장 많았고, 안을
+/// 압축한 FBX는 더 쓸 수 있어 넉넉히 잡았다.
+const MODEL_COPIES: u64 = 8;
+
+/// 가져오는 데 필요한 자원. 이미지와 3D 파일은 풀어서 검사하고 나머지는 조금씩 복사만 한다. 묶음은 파일을
+/// 하나씩 검사하므로 가장 큰 것만 센다. 3D 파일은 함께 쓰는 파일도 통째로 읽는다.
 pub fn need(unit: &Unit) -> Amounts {
     let one = |part: &Part| {
         let limits = Limits::default();
@@ -54,7 +58,12 @@ pub fn need(unit: &Unit) -> Amounts {
         };
         size.map_or(0, |size| part.size().unwrap_or(0) + image_memory(size))
     };
-    Amounts::memory(unit.parts().map(one).max().unwrap_or(0))
+    let bytes = |part: &Part| part.size().map_or(0, |n| n.min(mesh::MAX_BYTES));
+    let model = match mesh::readable(&unit.main.ext()) {
+        true => bytes(&unit.main) * MODEL_COPIES + unit.with.iter().map(bytes).sum::<u64>(),
+        false => 0,
+    };
+    Amounts::memory(unit.parts().map(one).fold(model, u64::max))
 }
 
 /// 파일 하나나 묶음 하나를 가져온다. 파일이 잘못된 경우는 보고서의 `error`로, 라이브러리 문제와
@@ -109,6 +118,25 @@ pub fn import_file(
             }
             Err(e) => found.error = Some(e),
         }
+    }
+    if mesh::readable(&found.format) {
+        let folder = unit.main.name.rsplit_once('/').map_or("", |(f, _)| f);
+        let beside = |link: &str| {
+            let name = resolve(folder, link)?.to_lowercase();
+            let at = unit
+                .with
+                .iter()
+                .position(|p| p.name.to_lowercase() == name)?;
+            read_model(&staged.path(at + 1)).ok()
+        };
+        match mesh::probe(&found.format, &read_model(&staged.path(0))?, &beside) {
+            Ok(model) => {
+                (found.grade, found.error) = (SupportGrade::Preview, None);
+                found.meta = serde_json::json!({ "schema_version": 1, "model": model });
+            }
+            Err(e) => found.error = Some(e),
+        }
+        item.cancel.check()?;
     }
     report.format = found.format;
     report.grade = found.grade;
@@ -221,6 +249,15 @@ pub fn import_file(
         item.succeed(tx, &JobOutput::Import(report.clone()))
     })?;
     Ok(report)
+}
+
+/// 상한보다 한 바이트까지 더 읽어, 넘는 파일을 통째로 읽지 않고도 알아챈다.
+fn read_model(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = vec![];
+    File::open(path)?
+        .take(mesh::MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 pub(crate) fn probe_file(path: &Path, name: &str, limits: &Limits) -> Result<Probe> {
@@ -476,6 +513,83 @@ mod tests {
             ImportOutcome::StoredOnly
         );
         assert_eq!(env.count("asset"), 3);
+    }
+
+    #[test]
+    fn tc_m07_01_models_are_imported_with_their_facts() {
+        let model = |name: &str| fs::read(format!("../../tests/fixtures/model/{name}")).unwrap();
+        let (gltf, bin, png) = (model("robot.gltf"), model("robot.bin"), model("robot.png"));
+        let (fbx, obj, mtl) = (model("robot.fbx"), model("robot.obj"), model("robot.mtl"));
+        let env = Env::new();
+        let o = env.options();
+        let facts = |r: &ImportReport| {
+            let d = detail(&env, r);
+            (d.revisions[0].model.clone().unwrap(), d.files)
+        };
+
+        // 정점이 든 파일이 없으면 크기만 모른다. 나중에 함께 가져오면 채운다.
+        let alone = import_zip(&env, &[("m/robot.gltf", &gltf)], &o).remove(0);
+        assert_eq!(
+            (alone.outcome, alone.grade),
+            (ImportOutcome::Imported, SupportGrade::Preview)
+        );
+        assert_eq!(alone.warnings[0].code, ErrorCode::SidecarMissing);
+        assert_eq!(facts(&alone).0.size, None);
+        let pack: &[(&str, &[u8])] = &[
+            ("m/robot.gltf", &gltf),
+            ("m/robot.bin", &bin),
+            ("m/robot.png", &png),
+        ];
+        let whole = import_zip(&env, pack, &o).remove(0);
+        assert_eq!(whole.warnings, []);
+        let (info, files) = facts(&whole);
+        assert_eq!(files, ["robot.bin", "robot.png"]);
+        assert_eq!((info.triangles, info.clips.len()), (24, 2));
+        assert!(info.size.is_some() && facts(&alone).0.size.is_some());
+
+        // OBJ의 재질 파일과 FBX의 그림도 한 에셋이 된다.
+        let pack: &[(&str, &[u8])] = &[
+            ("robot.obj", &obj),
+            ("robot.mtl", &mtl),
+            ("robot.png", &png),
+        ];
+        let (info, files) = facts(&import_zip(&env, pack, &o)[0]);
+        assert_eq!((info.textures, files.len()), (1, 2));
+        let pack: &[(&str, &[u8])] = &[("robot.fbx", &fbx), ("robot.png", &png)];
+        let (info, files) = facts(&import_zip(&env, pack, &o)[0]);
+        assert_eq!((info.bones, files.len()), (2, 1));
+    }
+
+    #[test]
+    fn models_ask_for_memory_for_the_files_beside_them_too() {
+        let env = Env::new();
+        let part = |name: &str, size: usize| Part {
+            path: env.file(name, &vec![0; size]),
+            name: name.into(),
+            entry: None,
+        };
+        let unit = |with| Unit {
+            label: String::new(),
+            main: part("a.gltf", 1000),
+            with,
+            missing: vec![],
+            problem: None,
+        };
+        let alone = need(&unit(vec![])).memory;
+        let beside = need(&unit(vec![part("a.bin", 5000)])).memory;
+        assert!(alone >= 6000, "OBJ는 파일의 다섯 배를 넘게 쓴다: {alone}");
+        assert!(beside >= alone + 5000, "{beside}");
+    }
+
+    #[test]
+    fn a_broken_model_is_kept_with_the_reason() {
+        let env = Env::new();
+        let path = env.file("반쪽.glb", b"glTF\x02\0\0\0\xff\0\0\0");
+        let r = env.import(&path, &env.options());
+        assert_eq!(
+            (r.outcome, r.error.unwrap().code),
+            (ImportOutcome::StoredOnly, ErrorCode::FileTruncated)
+        );
     }
 
     #[test]

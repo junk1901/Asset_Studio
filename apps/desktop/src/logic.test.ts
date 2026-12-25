@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Finding } from "./bindings/Finding";
 import type { Job } from "./bindings/Job";
+import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
 import {
@@ -16,6 +17,7 @@ import {
   isSoundRow,
   jobStatus,
   jobTitle,
+  modelFacts,
   money,
   mostUseful,
   moveFocus,
@@ -88,6 +90,12 @@ describe("에셋 상태 문구", () => {
       "팔레트",
     );
     expect(rowStatus({ ...file, format: "hex" })).toBe("팔레트");
+  });
+  test("3D 파일은 모델이라고 한다", () => {
+    const file = { ...row, width: null, height: null };
+    for (const format of ["glb", "gltf", "fbx", "obj"])
+      expect(rowStatus({ ...file, format })).toBe("3D 모델");
+    expect(rowStatus({ ...file, format: "blend" })).toBe("보관만");
   });
   test("OGG로 바꾼 소리는 그림처럼 상태를 보여 준다", () => {
     const file = { ...row, width: null, height: null };
@@ -383,4 +391,49 @@ test("서비스 약관을 채워도 증빙은 직접 넣어야 한다", () => {
   expect(terms.source_url).toBe("https://www.pixellab.ai/termsofservice");
   expect([terms.commercial_use, terms.modification]).toEqual(["yes", "yes"]);
   expect(terms.terms_captured_at).toBeNull();
+});
+
+describe("3D 모델의 정보", () => {
+  const robot: ModelInfo = {
+    meshes: 2,
+    vertices: 1600,
+    faces: 12,
+    triangles: 24,
+    materials: ["몸", ""],
+    textures: 1,
+    bones: 2,
+    clips: [{ name: "walk", duration_ms: 1200 }],
+    size: [0.255, 1.7, 1],
+    in_meters: true,
+  };
+  const facts = (more: Partial<ModelInfo>) =>
+    Object.fromEntries(modelFacts({ ...robot, ...more }));
+  test("있는 것을 모두 보여 준다", () => {
+    expect(facts({})).toEqual({
+      크기: "가로 25.5cm, 높이 1.7m, 깊이 1m",
+      모양: "메시 2개, 정점 1,600개, 면 12개 (삼각형 24개)",
+      재질: "2개: 몸, 이름 없음",
+      그림: "1장",
+      뼈: "2개",
+      애니메이션: "1개: walk 1.2초",
+    });
+  });
+  test("없는 것과 모르는 것을 구분한다", () => {
+    const none = { materials: [], textures: 0, bones: 0, clips: [] };
+    expect(facts({ ...none, faces: 24, size: null })).toEqual({
+      크기: "알 수 없음",
+      모양: "메시 2개, 정점 1,600개, 면 24개",
+      재질: "없음",
+      그림: "없음",
+      뼈: "없음",
+      애니메이션: "없음",
+    });
+    expect(facts({ in_meters: false }).크기).toBe(
+      "가로 0.255, 높이 1.7, 깊이 1 (파일에 단위가 없음)",
+    );
+  });
+  test("이름이 많으면 앞의 것만 보여 준다", () => {
+    const materials = Array.from({ length: 30 }, (_, i) => `m${i}`);
+    expect(facts({ materials }).재질).toMatch(/^30개: m0, .*m19 외 10개$/);
+  });
 });

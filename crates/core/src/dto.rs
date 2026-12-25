@@ -199,6 +199,33 @@ pub struct AudioInfo {
     pub sample_rate: u32,
 }
 
+/// 3D 파일에 적힌 정보. 같은 메시를 여러 번 놓아도 한 번만 센다.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ModelInfo {
+    pub meshes: u32,
+    /// 파일에 적힌 정점 수. glTF는 노멀이나 UV가 갈라지는 곳에서 정점을 나누어 다른 형식보다 많다.
+    pub vertices: u32,
+    pub faces: u32,
+    pub triangles: u32,
+    pub materials: Vec<String>,
+    pub textures: u32,
+    pub bones: u32,
+    pub clips: Vec<Clip>,
+    /// 폭, 높이, 깊이. Y축이 위다. 함께 쓰는 파일이 없어 잴 수 없으면 없다.
+    pub size: Option<[f32; 3]>,
+    /// 거짓이면 파일에 단위가 없어 `size`가 몇 m인지 모른다.
+    pub in_meters: bool,
+}
+
+/// 3D 파일에 든 애니메이션 하나.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Clip {
+    pub name: String,
+    pub duration_ms: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Revision {
@@ -219,6 +246,8 @@ pub struct Revision {
     pub animated: bool,
     /// FFmpeg로 읽은 소리만 있다.
     pub audio: Option<AudioInfo>,
+    /// 읽을 수 있는 3D 파일만 있다.
+    pub model: Option<ModelInfo>,
     pub created_at: i64,
 }
 
