@@ -5,7 +5,10 @@ use studio_core::{AppError, ErrorCode, Result, now_ms};
 
 /// 순서대로 적용한다. 각 파일은 끝에서 `PRAGMA user_version`을 자기 번호로 올린다.
 /// 배포한 파일은 고치지 않고 새 파일을 추가한다.
-pub(crate) const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_node_cache.sql"),
+];
 
 pub(crate) fn version(db: &Connection) -> Result<usize> {
     Ok(db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))? as usize)
@@ -119,8 +122,22 @@ mod tests {
     }
 
     #[test]
+    fn libraries_from_the_first_release_can_be_opened() {
+        let (dir, mut db) = v1_library();
+        migrate(&mut db, dir.path(), MIGRATIONS).unwrap();
+        assert_eq!(version(&db).unwrap(), MIGRATIONS.len());
+        let name: String = db
+            .query_row("SELECT name FROM project", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name, "야구");
+        assert_eq!(backups(dir.path()).len(), 1);
+    }
+
+    #[test]
     fn schema_matches_design_document() {
         let doc = include_str!("../../../docs/data-model.md").replace("\r\n", "\n");
-        assert!(doc.contains(MIGRATIONS[0].replace("\r\n", "\n").trim()));
+        for sql in MIGRATIONS {
+            assert!(doc.contains(sql.replace("\r\n", "\n").trim()));
+        }
     }
 }

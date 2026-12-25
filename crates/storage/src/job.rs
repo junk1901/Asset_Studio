@@ -50,6 +50,28 @@ pub fn create(
     graph_json: &str,
     items: usize,
 ) -> Result<String> {
+    let keys: Vec<_> = (0..items).map(|i| i.to_string()).collect();
+    let nodes = keys.iter().map(|key| (key.as_str(), kind.as_str(), 1));
+    insert(db, kind, project_id, graph_json, nodes)
+}
+
+/// 그래프 작업을 대기 상태로 만든다. 노드마다 이름, 종류, 버전을 넘긴다.
+pub fn create_graph<'a>(
+    db: &Connection,
+    project_id: &str,
+    graph_json: &str,
+    nodes: impl Iterator<Item = (&'a str, &'a str, u32)>,
+) -> Result<String> {
+    insert(db, JobKind::Pipeline, Some(project_id), graph_json, nodes)
+}
+
+fn insert<'a>(
+    db: &Connection,
+    kind: JobKind,
+    project_id: Option<&str>,
+    graph_json: &str,
+    nodes: impl Iterator<Item = (&'a str, &'a str, u32)>,
+) -> Result<String> {
     let id = new_id();
     db.execute(
         "INSERT INTO job(id, project_id, kind, graph_json, state, created_at)
@@ -58,10 +80,10 @@ pub fn create(
     )?;
     let mut insert = db.prepare(
         "INSERT INTO node_run(id, job_id, node_key, node_type, node_version, state)
-         VALUES (?1, ?2, ?3, ?4, 1, 'pending')",
+         VALUES (?1, ?2, ?3, ?4, ?5, 'pending')",
     )?;
-    for i in 0..items {
-        insert.execute(params![new_id(), id, i.to_string(), kind.as_str()])?;
+    for (key, kind, version) in nodes {
+        insert.execute(params![new_id(), id, key, kind, version])?;
     }
     Ok(id)
 }
@@ -88,11 +110,14 @@ pub fn graph(db: &Connection, id: &str) -> Result<String> {
 
 pub struct Node {
     pub id: String,
+    pub key: String,
     pub index: usize,
     pub state: NodeState,
     pub attempts: u32,
     pub error: Option<AppError>,
     pub output: Option<JobOutput>,
+    /// 다른 실행의 결과를 다시 썼다면 그 노드 실행.
+    pub reused_from: Option<String>,
 }
 
 pub fn nodes(db: &Connection, job_id: &str) -> Result<Vec<Node>> {
@@ -100,18 +125,20 @@ pub fn nodes(db: &Connection, job_id: &str) -> Result<Vec<Node>> {
         "SELECT n.id, CAST(n.node_key AS INTEGER), n.state,
                 (SELECT count(*) FROM job_attempt a WHERE a.node_run_id = n.id),
                 (SELECT error_json FROM job_attempt a WHERE a.node_run_id = n.id ORDER BY seq DESC LIMIT 1),
-                n.output_json
-         FROM node_run n WHERE n.job_id = ?1 ORDER BY 2",
+                n.output_json, n.node_key, n.reused_from
+         FROM node_run n WHERE n.job_id = ?1 ORDER BY 2, n.id",
     )?;
     let rows = q.query_map([job_id], |r| {
         let (error, output): (Option<String>, Option<String>) = (r.get(4)?, r.get(5)?);
         Ok(Node {
             id: r.get(0)?,
+            key: r.get(6)?,
             index: r.get::<_, u32>(1)? as usize,
             state: text(r, 2)?,
             attempts: r.get(3)?,
             error: error.and_then(|e| serde_json::from_str(&e).ok()),
             output: output.and_then(|o| serde_json::from_str(&o).ok()),
+            reused_from: r.get(7)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -139,12 +166,17 @@ pub fn cancel_queued(db: &Connection, id: &str) -> Result<bool> {
     Ok(cancelled)
 }
 
-/// 끝난 작업의 성공하지 못한 항목을 다시 대기 상태로 돌린다.
+/// 사용자가 골라야 할 것이 남아 멈춘다.
+pub fn wait(db: &Connection, id: &str) -> Result<()> {
+    move_state(db, id, JobState::Running, JobState::AwaitingReview).map(drop)
+}
+
+/// 끝났거나 멈춘 작업의 성공하지 못한 항목을 다시 대기 상태로 돌린다.
 pub fn requeue(db: &Connection, id: &str) -> Result<()> {
     let job = get(db, id)?;
     if !matches!(
         job.state,
-        JobState::Failed | JobState::Cancelled | JobState::Interrupted
+        JobState::Failed | JobState::Cancelled | JobState::Interrupted | JobState::AwaitingReview
     ) {
         return Err(AppError::new(ErrorCode::InvalidState).with_detail(job.state.as_str()));
     }
@@ -231,6 +263,65 @@ fn end(
     db.execute(
         "UPDATE job_attempt SET ended_at = ?2, outcome = ?3, error_code = ?4, error_json = ?5 WHERE id = ?1",
         params![a.id, now_ms(), outcome, error.map(|e| e.code.as_str()), json],
+    )?;
+    Ok(())
+}
+
+/// 전에 만든 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cached {
+    pub node_id: String,
+    pub output: JobOutput,
+}
+
+/// 같은 캐시 키로 가장 최근에 직접 만든 결과. 다시 쓴 기록은 찾지 않는다.
+pub fn cached(db: &Connection, key: &str) -> Result<Option<Cached>> {
+    let found: Option<(String, String)> = db
+        .query_row(
+            "SELECT n.id, n.output_json FROM node_run n
+             WHERE n.cache_key = ?1 AND n.state = 'succeeded' AND n.reused_from IS NULL
+             ORDER BY (SELECT max(ended_at) FROM job_attempt a WHERE a.node_run_id = n.id) DESC, n.id DESC
+             LIMIT 1",
+            [key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    found
+        .map(|(node_id, output)| {
+            Ok(Cached {
+                node_id,
+                output: serde_json::from_str(&output)?,
+            })
+        })
+        .transpose()
+}
+
+pub fn set_cache_key(db: &Connection, node_id: &str, key: &str) -> Result<()> {
+    db.execute(
+        "UPDATE node_run SET cache_key = ?2 WHERE id = ?1",
+        [node_id, key],
+    )?;
+    Ok(())
+}
+
+/// 실행하지 않고 전에 만든 결과로 끝낸다. 시도 기록은 남기지 않는다.
+pub fn reuse(db: &Connection, node_id: &str, from: &Cached) -> Result<()> {
+    db.execute(
+        "UPDATE node_run SET state = 'succeeded', reused_from = ?2, output_json = ?3 WHERE id = ?1",
+        [
+            node_id,
+            &from.node_id,
+            &serde_json::to_string(&from.output)?,
+        ],
+    )?;
+    Ok(())
+}
+
+/// 앞 노드가 실패해 실행하지 않는다.
+pub fn skip(db: &Connection, node_id: &str) -> Result<()> {
+    db.execute(
+        "UPDATE node_run SET state = 'skipped' WHERE id = ?1",
+        [node_id],
     )?;
     Ok(())
 }

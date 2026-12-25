@@ -207,12 +207,7 @@ mod tests {
             Env::source(SourceOrigin::SelfMade),
         );
         let hash = env.lib.read(|c| revision::get(c, &id)).unwrap().hash;
-        let path = env.lib.blob_path(&hash).unwrap();
-        let mut p = std::fs::metadata(&path).unwrap().permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        p.set_readonly(false);
-        std::fs::set_permissions(&path, p).unwrap();
-        std::fs::write(&path, b"broken").unwrap();
+        env.damage(&hash);
         let e = decide(&env.lib, &request(&env, &id, Decision::Approved)).unwrap_err();
         assert_eq!(e.code, ErrorCode::BlobCorrupt);
     }

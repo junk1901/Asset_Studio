@@ -95,6 +95,14 @@ str_enum!(
     /// 상업용은 모든 입력의 권리가 확인되어야 내보낼 수 있다.
     ExportUsage { Commercial = "commercial", NonCommercial = "non_commercial" }
 );
+str_enum!(
+    /// 노드 포트의 종류. 서로 다른 종류는 이을 수 없다.
+    PortType {
+        Image = "image", ImageSeq = "image_seq", Mask = "mask", Palette = "palette",
+        RefSet = "ref_set", GeometryMap = "geometry_map", Video = "video", Model = "model",
+        TextureSet = "texture_set", Sheet = "sheet", Audio = "audio", Report = "report",
+    }
+);
 str_enum!(VerticalAlign { Center = "center", Bottom = "bottom" });
 
 #[cfg(test)]

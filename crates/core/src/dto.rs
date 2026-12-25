@@ -1,12 +1,14 @@
 //! 화면과 주고받는 값. Rust 타입이 기준이고 TypeScript 타입은 자동으로 만든다.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
     AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
-    NodeState, Recipe, RevisionOrigin, RevisionState, Rights, RightsState, Severity, SourceOrigin,
-    StylePreset, SupportGrade,
+    NodeState, PortType, Recipe, RevisionOrigin, RevisionState, Rights, RightsState, Severity,
+    SourceOrigin, StylePreset, SupportGrade,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -137,8 +139,26 @@ pub struct JobItem {
 #[ts(export)]
 pub enum JobOutput {
     Import(ImportReport),
-    Revision { revision_id: String },
-    Export { export_id: String },
+    Revision {
+        revision_id: String,
+    },
+    Export {
+        export_id: String,
+    },
+    /// 그래프 노드가 포트마다 만든 파일.
+    Node {
+        outputs: BTreeMap<String, PortValue>,
+    },
+}
+
+/// 노드 사이를 오가는 값. 내용은 파일 저장소에 있다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct PortValue {
+    #[serde(rename = "type")]
+    pub kind: PortType,
+    pub hash: String,
 }
 
 /// 화면에 보내는 진행 상황. 놓쳐도 `Job`을 다시 조회하면 된다.
