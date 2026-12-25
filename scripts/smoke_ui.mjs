@@ -1,0 +1,223 @@
+// 빌드한 앱의 화면을 사람처럼 눌러 가져오기부터 내보내기까지 확인한다.
+// 사용법: node scripts/smoke_ui.mjs [실행 파일]
+// 먼저 실행: npm --prefix apps/desktop run build
+//           cargo build -p asset-studio --features tauri/custom-protocol
+// STUDIO_SHOTS에 폴더를 주면 화면 사진을 남긴다.
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
+import { check, sleep, withApp } from "./app_driver.mjs";
+
+/** 가운데에 반투명한 원이 있는 정사각형 PNG. */
+function png(size) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(size, 0);
+  head.writeUInt32BE(size, 4);
+  head.set([8, 6], 8);
+  const rows = Buffer.alloc((size * 4 + 1) * size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const far = Math.hypot(x - size / 2, y - size / 2) / (size / 2);
+      rows.set([200, x, y, far < 0.7 ? 255 : far < 0.9 ? 150 : 0], y * (size * 4 + 1) + 1 + x * 4);
+    }
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([signature, chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+const shots = process.env.STUDIO_SHOTS;
+
+await withApp(9334, async ({ temp, send, run, pick, problems }) => {
+  await run(`
+    const all = (css, root = document) => [...root.querySelectorAll(css)];
+    window.cmd = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
+    window.wait = async (what, f) => {
+      for (let i = 0; i < 80; i++) {
+        const v = await f();
+        if (v) return v;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error("기다리다 멈춤: " + what + "\\n" + document.body.innerText.slice(0, 1500));
+    };
+    window.scope = () => document.querySelector("dialog[open]") ?? document.body;
+    window.button = (text) => all("button", scope()).find((b) => (b.innerText.trim() || b.ariaLabel) === text && !b.disabled);
+    window.press = async (text) => (await wait("버튼 " + text, () => button(text))).click();
+    window.see = (text) => wait("글 " + text, () => scope().textContent.includes(text));
+    window.heading = (text) => wait("제목 " + text, () => all("h1").some((h) => h.textContent === text));
+    window.control = (name) => wait("입력 " + name, () => all("input,select,textarea", scope()).find((el) =>
+      el.ariaLabel === name || el.labels?.[0]?.textContent.startsWith(name)));
+    window.fill = async (name, value) => {
+      const el = await control(name);
+      if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === value))
+        value = [...el.options].find((o) => o.text === value || o.text.endsWith(": " + value)).value;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
+      el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    };
+    window.tick = async (name) => (await control(name)).click();
+    window.tile = (name) => wait("에셋 " + name, () => all('[role="option"]').find((t) => t.innerText.includes(name)));
+    window.openTile = async (name) => (await tile(name)).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    window.all = all;`);
+  const shot = async (name) => {
+    if (!shots) return;
+    await sleep(400);
+    const { data } = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+  };
+  const key = async (name, code) => {
+    for (const type of ["keyDown", "keyUp"])
+      await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code });
+  };
+
+  // 홈
+  await run(`await fill("프로젝트", "시험"); await see("검토 대기 2개")`);
+  check("홈에 검토할 개수가 보인다", true);
+  await shot("home");
+
+  // 1만 건 목록 (TC-M03-01). 예제는 네 개 가운데 하나를 타일로 만든다.
+  await run(`await fill("프로젝트", "대량 목록"); await see("권리 확인 필요 10,000개"); await press("확인 안 됨 10,000개 보기"); await heading("에셋 10,000개"); await see("조건 지우기"); await press("조건 지우기")`);
+  check("1만 건 목록이 열린다", true);
+  check("보이는 줄만 그린다", (await run(`await tile("대량"); return all('[role="option"]').length`)) < 200);
+  await run(`await fill("분류", "타일"); await heading("에셋 2,500개")`);
+  check("TC-M03-01 필터 결과 수가 맞다", true);
+  await run(`(await tile("대량")).parentElement.parentElement.focus()`);
+  await key("End", 35);
+  const end = await run(`return (await wait("마지막 에셋", () => {
+    const id = document.querySelector('[role="listbox"]').getAttribute("aria-activedescendant");
+    return id && document.getElementById(id);
+  })).innerText`);
+  // 목록은 최근 것부터이므로 마지막은 가장 먼저 만든 타일이다.
+  check("End 키로 마지막 에셋까지 간다", end.includes("대량 00000"), end);
+  await key("Enter", 13);
+  await run(`await heading("대량 00000"); await press("목록"); await heading("에셋 2,500개"); await tile("대량 00000")`);
+  check("상세에서 돌아오면 필터와 자리가 그대로다", true);
+  await run(`await press("조건 지우기"); await heading("에셋 10,000개")`);
+  await run(`(await tile("대량")).click(); await see("1개 선택")`);
+  await shot("library-10000");
+
+  // 여러 에셋의 출처를 한 번에. 예제에는 제작자가 없어 상업용으로 쓸 수 없다.
+  await run(`await fill("프로젝트", "시험"); await press("라이브러리"); await openTile("예제 2"); await see("상업용으로 내보낼 수 없음"); await press("팔레트"); await heading("팔레트"); await press("목록")`);
+  check("권리를 막는 다른 에셋으로 갈 수 있다", true);
+  await run(`await tile("예제 0"); const tiles = all('[role="option"]'); tiles[0].click();
+    tiles.at(-1).dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+    await see("4개 선택"); await press("출처와 라이선스 지정"); await tick("고른 4개"); await fill("얻은 방법", "직접 제작"); await fill("제작자", "시험하는 사람"); await press("저장"); await see("에셋 4개의 출처와 권리를 저장했습니다")`);
+  check("고른 에셋의 출처를 한 번에 바꾼다", true);
+
+  // 상세 (TC-M03-03)
+  await run(`await openTile("예제 2"); await heading("예제 2")`);
+  const row = await run(`
+    const project = (await cmd("project_list")).find((p) => p.name === "시험");
+    const page = await cmd("asset_list", { filter: { project_id: project.id, category: null, rights: null, state: null }, after: null });
+    return cmd("asset_get", { id: page.rows.find((r) => r.name === "예제 2").id });`);
+  const [made, original] = row.revisions;
+  await run(`await see("상업용으로 쓸 수 있음")`);
+  const text = await run(`return document.querySelector("main").innerText`);
+  for (const [what, value] of [["원본 해시", original.hash], ["원본 리비전", "원본\n"], ["결과 리비전", "2번 결과"], ["출처", "직접 제작, 제작자"], ["권리", "확인됨"]])
+    check(`TC-M03-03 상세에 ${what}가 있다`, text.includes(value), text);
+  check("결과의 기준점이 보인다", await run(`return !!document.querySelector('[title="기준점 (64, 116)"]')`));
+  await shot("asset-side");
+
+  // 픽셀 차이 (TC-M21-03)
+  const { stats } = await run(`return cmd("revision_compare", { a: "${original.id}", b: "${made.id}" })`);
+  const shown = await run(`await press("차이만"); return Number((await wait("차이 수", () => document.querySelector("[data-changed]"))).dataset.changed)`);
+  check("TC-M21-03 화면의 차이 수가 엔진 계산과 같다", shown === stats.changed && shown > 0, { shown, stats });
+  const mask = await run(`return wait("차이 그림", () => { const i = document.querySelector('img[alt="달라진 픽셀의 위치"]'); return i?.complete && [i.naturalWidth, i.naturalHeight]; })`);
+  check("달라진 위치가 그림으로 보인다", mask[0] > 0, mask);
+  await shot("asset-diff");
+  await run(`await press("겹쳐 보기")`);
+  await shot("asset-over");
+  await run(`await press("나란히")`);
+
+  // 미리보기와 새 결과
+  await run(`await fill("투명도 임계값", "200"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
+  check("미리보기는 리비전을 만들지 않는다", (await run(`return (await cmd("asset_get", { id: "${row.row.id}" })).revisions.length`)) === 2);
+  await run(`await press("새 결과로 저장"); await see("3번 결과"); await wait("새 결과 선택", () => all('[aria-label="리비전"] button').at(-1).ariaPressed === "true")`);
+  check("새 결과가 저장되고 바로 보인다", true);
+
+  // 검토와 승인. 검토할 것은 예제 1의 결과와 예제 2의 새 결과다.
+  await run(`await press("홈"); await press("검토 시작"); await see("검토 1 / 2")`);
+  await shot("review");
+  await run(`const first = document.querySelector("h1").textContent;
+    await press("승인"); await see("검토 2 / 2"); await see("승인했습니다");
+    await press("승인"); await heading("지금 할 일"); await see("검토하거나 고칠 것이 없습니다")`);
+  check("승인하면 다음 에셋으로 넘어가고 끝나면 홈으로 간다", true);
+
+  // 내보내기
+  const out = join(temp, "내보낸 곳");
+  mkdirSync(out);
+  pick(out);
+  await run(`await press("내보내기"); await press("내보낼 폴더 고르기"); await wait("줄", () => all("tbody tr").length === 2)`);
+  await run(`await fill("예제 1 파일 이름", "../밖.png"); await see("쓸 수 없는 이름입니다")`);
+  check("폴더 밖을 가리키는 이름은 막는다", await run(`return !button("2개 내보내기")`));
+  await run(`await fill("예제 1 파일 이름", "영웅/걷기.png"); await press("2개 내보내기"); await see("폴더로 내보냈습니다")`);
+  const files = readdirSync(out, { recursive: true }).map(String);
+  check("고친 이름으로 파일이 생긴다", existsSync(join(out, "영웅", "걷기.png")), files);
+  const manifest = files.find((f) => f.endsWith(".json"));
+  check("manifest가 함께 생긴다", manifest && readFileSync(join(out, manifest), "utf8").includes("걷기.png"), files);
+  await run(`await press("홈"); await press("내보내기"); await press("내보낼 폴더 고르기"); await fill("예제 1 파일 이름", "영웅/걷기.png"); await see("기존 파일")`);
+  await run(`await wait("덮어쓰기 확인", () => all("label").some((l) => l.innerText.startsWith("기존 파일")))`);
+  check("있는 파일은 확인해야 바꾼다", await run(`return !button("2개 내보내기")`));
+  await shot("export");
+  await run(`await tick("기존 파일"); await press("2개 내보내기"); await see("폴더로 내보냈습니다")`);
+  check("확인하면 다시 내보낸다", true);
+
+  // 가져오기: 새 그림, 이미 있는 그림, 깨진 그림, 팔레트
+  const file = (name, bytes) => (writeFileSync(join(temp, name), bytes), join(temp, name));
+  const picture = png(200);
+  pick(file("새 그림.png", picture), file("같은 그림.png", picture), file("깨짐.png", picture.subarray(0, 300)), file("색.hex", "ff0000\n00ff00\n"));
+  await run(`await press("가져오기"); await press("파일 고르기"); await heading("파일 4개"); await press("4개 가져오기"); await press("라이브러리에서 보기")`).catch(async (e) => {
+    await shot("import-error");
+    throw e;
+  });
+  await run(`await press("가져오기"); await see("실패")`);
+  const results = await run(`return all("tbody tr").map((r) => r.cells[1].innerText)`);
+  check("가져온 결과가 파일마다 보인다", results.join() === "등록됨. 변환 가능,이미 있음,실패,등록됨. 규격에서 쓸 수 있음", results);
+  await shot("import");
+  await run(`await press("작업"); await see("깨짐.png")`);
+  check("작업 화면에 실패한 항목과 이유가 있다", await run(`return document.body.innerText.includes("손상되었습니다")`));
+  await shot("jobs");
+
+  // 출처가 없는 에셋: 승인은 되지만 상업용으로 못 내보낸다. 출처를 채우면 풀린다.
+  await run(`await press("라이브러리"); (await tile("새 그림")).click(); await press("프리셋으로 변환"); await see("1개를 변환합니다");
+    await wait("변환 끝", async () => all('[role="option"]').some((t) => t.innerText.includes("새 그림") && t.innerText.includes("검토 대기")));
+    await openTile("새 그림"); await heading("새 그림")`);
+  await run(`await press("승인"); await see("지금 상태: 승인됨"); await press("목록"); (await tile("새 그림")).click(); await press("내보내기")`);
+  pick(out);
+  await run(`await press("홈"); await press("내보내기"); await press("내보낼 폴더 고르기"); await see("지금은 내보낼 수 없습니다")`);
+  await shot("export-blocked");
+  check("권리를 모르는 에셋은 상업용으로 못 내보낸다", await run(`return !button("3개 내보내기")`));
+  await run(`await press("고치기"); await heading("새 그림"); await press("고치기"); await fill("얻은 방법", "직접 제작"); await fill("제작자", "시험하는 사람")`);
+  await shot("source-dialog");
+  await run(`await press("저장"); await see("상업용으로 쓸 수 있음")`);
+  check("출처를 채우면 권리가 확인된다", true);
+
+  // 규격
+  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64")`);
+  await shot("preset-dialog");
+  await run(`await press("이 규격 쓰기"); await see("작은 캐릭터: 64 × 64")`);
+  check("새 규격을 만들어 쓴다", true);
+
+  // 규격에 맞지 않는 원본은 예외 사유가 있어야 승인된다.
+  await run(`await press("라이브러리"); await openTile("예제 0"); await heading("예제 0"); await press("승인"); await see("예외로 허용")`);
+  check("검사 오류가 있으면 승인할 수 없다", await run(`return !button("승인")`));
+  await run(`all("section label input[type=checkbox]").filter((c) => c.labels[0].innerText.includes("예외로 허용")).forEach((c) => c.click());
+    await fill("사유", "참고용 원본"); await press("승인"); await see("지금 상태: 승인됨")`);
+  check("예외와 사유를 적으면 승인된다", true);
+
+  for (const theme of ["light", "dark"]) {
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+    await run(`await press("홈"); await heading("지금 할 일")`);
+    await shot(`home-${theme}`);
+    await run(`await press("라이브러리"); await openTile("예제 2"); await heading("예제 2"); await see("상업용으로")`);
+    await shot(`asset-${theme}`);
+  }
+  check("규격을 바꿔도 지난 결과의 기준점은 그대로다", await run(`return !!document.querySelector('[title="기준점 (64, 116)"]')`));
+  check("화면 오류와 막힌 요청이 없다", problems.length === 0, problems);
+});
