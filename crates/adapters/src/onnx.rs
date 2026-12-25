@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::Mutex};
 
-use ort::{environment::Environment, session::Session, value::Tensor};
+use ort::{environment::Environment, ep, session::Session, value::Tensor};
 use studio_core::{AppError, ErrorCode, Result};
 
 /// 프로세스에 하나만 만들 수 있다. 처음 연 실행 라이브러리를 앱을 끌 때까지 쓴다.
@@ -31,6 +31,9 @@ impl Model {
         let session = Session::builder(&environment(library)?)
             .map_err(failed)?
             .with_intra_threads(threads)
+            .map_err(failed)?
+            // 메모리를 미리 넉넉히 잡지 않는다. BiRefNet lite가 7.7GB 대신 6.4GB를 쓴다.
+            .with_execution_providers([ep::CPU::default().with_arena_allocator(false).build()])
             .map_err(failed)?
             .commit_from_file(model)
             .map_err(failed)?;
