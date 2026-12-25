@@ -5,12 +5,14 @@ pub mod dto;
 pub mod error;
 pub mod palette;
 pub mod preset;
+pub mod recipe;
 pub mod types;
 
 pub use cancel::Cancel;
 pub use dto::*;
 pub use error::{AppError, ErrorCode, Result, UserAction};
-pub use preset::StylePreset;
+pub use preset::*;
+pub use recipe::Recipe;
 pub use types::*;
 
 /// 시간순으로 정렬되는 새 ID(UUID v7).

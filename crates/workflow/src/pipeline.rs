@@ -1,0 +1,286 @@
+//! 레시피를 실행해 새 리비전을 만든다.
+
+use std::collections::HashMap;
+
+use serde_json::json;
+use studio_core::{
+    AppError, Cancel, DiffStats, ErrorCode, Finding, MediaKind, Recipe, Result, Severity,
+    palette::{self, Color},
+};
+use studio_processing::{
+    Limits, RgbaImage, check_image, decode, encode_png, guard, pixel, run_recipe,
+};
+use studio_storage::{Library, Source, asset, preset, revision};
+
+use crate::Item;
+
+/// 저장하지 않은 변환 결과.
+#[derive(Debug)]
+pub struct Preview {
+    pub image: RgbaImage,
+    pub findings: Vec<Finding>,
+}
+
+/// 리비전을 작업용 이미지로 읽는다. 저장된 파일이 손상되었으면 실패한다.
+pub fn load_image(lib: &Library, revision_id: &str) -> Result<RgbaImage> {
+    let hash = lib.read(|c| revision::get(c, revision_id))?.hash;
+    Ok(decode(&lib.read_blob(&hash)?, &Limits::default())?.image)
+}
+
+pub fn load_palette(lib: &Library, revision_id: &str) -> Result<Vec<Color>> {
+    let file = lib.read(|c| revision::get(c, revision_id))?;
+    let format = palette::Format::from_name(&file.format)
+        .ok_or_else(|| AppError::new(ErrorCode::PaletteInvalid).with_detail(&file.format))?;
+    palette::parse(&lib.read_blob(&file.hash)?, format)
+}
+
+/// 프리셋 규격으로 이미지를 검사한다. 검사가 실패하면 통과로 보지 않고 오류로 남긴다.
+pub fn check(lib: &Library, image: &RgbaImage, preset_revision_id: &str) -> Result<Vec<Finding>> {
+    let spec = lib.read(|c| preset::get(c, preset_revision_id))?.spec;
+    let palette = spec
+        .palette_revision_id
+        .as_deref()
+        .map(|id| load_palette(lib, id))
+        .transpose()?;
+    Ok(guard(ErrorCode::Internal, || {
+        Ok(check_image(image, &spec, palette.as_deref()))
+    })
+    .unwrap_or_else(|e| {
+        vec![Finding {
+            rule_id: "check.failed".into(),
+            rule_version: 1,
+            severity: Severity::Error,
+            message: "검사를 끝내지 못했습니다".into(),
+            evidence: json!({ "error": e.to_string() }),
+        }]
+    }))
+}
+
+/// 결과를 계산만 한다. 설정을 바꾸며 미리 볼 때 쓴다.
+pub fn preview(
+    lib: &Library,
+    revision_id: &str,
+    recipe: &Recipe,
+    cancel: &Cancel,
+) -> Result<Preview> {
+    let input = load_image(lib, revision_id)?;
+    let palettes: HashMap<_, _> = recipe
+        .palettes()
+        .map(|id| Ok((id.to_owned(), load_palette(lib, id)?)))
+        .collect::<Result<_>>()?;
+    let image = run_recipe(recipe, &input, &palettes, cancel)?;
+    let findings = match &recipe.preset_revision_id {
+        Some(id) => check(lib, &image, id)?,
+        None => vec![],
+    };
+    Ok(Preview { image, findings })
+}
+
+/// 결과를 새 리비전으로 저장하고 그 ID를 돌려준다. 작업 기록 없이는 부를 수 없다.
+pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Result<String> {
+    let attempt = item
+        .attempt
+        .as_ref()
+        .ok_or_else(|| AppError::new(ErrorCode::Internal).with_detail("작업 기록이 없습니다"))?;
+    let parent = lib.read(|c| revision::get(c, revision_id))?;
+    let Preview { image, findings } = preview(lib, revision_id, recipe, &item.cancel)?;
+    let png = encode_png(&image)?;
+    let media = asset::MediaMeta {
+        kind: MediaKind::Image,
+        width: Some(image.width()),
+        height: Some(image.height()),
+        meta: json!({ "schema_version": 1, "source_color": "Rgba8", "icc_profile": false,
+                      "has_transparency": image.pixels().any(|p| p.0[3] < 255) }),
+    };
+    let stem = parent
+        .file_name
+        .rsplit_once('.')
+        .map_or(parent.file_name.as_str(), |(stem, _)| stem);
+    let file_name = format!("{stem}.png");
+    lib.stage(item.job_id.as_deref(), &[Source::Bytes(&png)], &item.cancel)?
+        .commit(&["png"], |tx, files| {
+            item.succeed(tx)?;
+            let hash = &files[0].hash;
+            asset::insert_media(tx, hash, &media)?;
+            let id = revision::insert_derived(
+                tx,
+                &revision::NewDerived {
+                    parent: &parent,
+                    recipe,
+                    node_run_id: &attempt.node_id,
+                    file_name: &file_name,
+                    hash,
+                },
+            )?;
+            revision::set_findings(tx, &id, &findings)?;
+            Ok(id)
+        })
+}
+
+/// 두 리비전의 픽셀 차이.
+pub fn compare(lib: &Library, a: &str, b: &str) -> Result<DiffStats> {
+    Ok(pixel::diff(&load_image(lib, a)?, &load_image(lib, b)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Env;
+    use studio_core::{AppError, RevisionOrigin, RevisionState, SourceOrigin, StylePreset};
+
+    #[test]
+    fn tc_m21_01_results_never_replace_older_revisions() {
+        let env = Env::new();
+        let recipe = Recipe::from_preset("", &StylePreset::default());
+        let recipe = Recipe {
+            preset_revision_id: Some(env.use_preset().id),
+            ..recipe
+        };
+        let (asset, original) = env.import(
+            "원화.png",
+            &Env::picture(1),
+            Env::source(SourceOrigin::SelfMade),
+        );
+        let before = env.lib.read(|c| revision::list(c, &asset)).unwrap();
+        let ids: Vec<_> = (0..3).map(|_| env.convert(&original, &recipe)).collect();
+
+        let after = env.lib.read(|c| revision::list(c, &asset)).unwrap();
+        assert_eq!(after.len(), 4);
+        assert_eq!(after.last(), before.first(), "원본 행이 그대로여야 한다");
+        assert_eq!(
+            after.iter().map(|r| r.seq).collect::<Vec<_>>(),
+            [4, 3, 2, 1]
+        );
+        for r in &after[..3] {
+            assert!(ids.contains(&r.id));
+            assert_eq!(
+                (r.origin, r.state),
+                (RevisionOrigin::Derived, RevisionState::InReview)
+            );
+            assert_eq!(
+                (r.width, r.height, r.parent_id.as_ref()),
+                (Some(128), Some(128), Some(&original))
+            );
+            // REQ-M06-02: 같은 입력과 설정이면 파일까지 같다.
+            assert_eq!(r.hash, after[0].hash);
+        }
+        env.lib.read_blob(&before[0].hash).unwrap();
+        for sql in [
+            "UPDATE revision SET seq = 9",
+            "DELETE FROM revision",
+            "DELETE FROM revision_file",
+        ] {
+            assert!(
+                env.lib.write(|tx| Ok(tx.execute(sql, [])?)).is_err(),
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn tc_m21_02_lineage_reaches_original_and_palette() {
+        let env = Env::new();
+        let preset = env.use_preset();
+        let recipe = Recipe::from_preset(&preset.id, &preset.spec);
+        let (_, original) = env.import(
+            "원화.png",
+            &Env::picture(1),
+            Env::source(SourceOrigin::SelfMade),
+        );
+        let first = env.convert(&original, &recipe);
+        let second = env.convert(&first, &recipe);
+        let line = env.lib.read(|c| revision::lineage(c, &second)).unwrap();
+        for id in [
+            &second,
+            &first,
+            &original,
+            preset.spec.palette_revision_id.as_ref().unwrap(),
+        ] {
+            assert!(line.contains(id));
+        }
+        assert_eq!(line.len(), 4);
+    }
+
+    #[test]
+    fn tc_m04_02_result_remembers_its_preset_revision() {
+        let env = Env::new();
+        let v1 = env.use_preset();
+        let (_, original) = env.import(
+            "원화.png",
+            &Env::picture(1),
+            Env::source(SourceOrigin::SelfMade),
+        );
+        let id = env.convert(&original, &Recipe::from_preset(&v1.id, &v1.spec));
+        let old = env.lib.read(|c| revision::get(c, &id)).unwrap();
+        let mut spec = v1.spec.clone();
+        spec.alpha.threshold = 200;
+        env.lib
+            .write(|tx| studio_storage::preset::save(tx, &v1.name, &spec))
+            .unwrap();
+        let now = env.lib.read(|c| revision::get(c, &id)).unwrap();
+        assert_eq!(now, old);
+        assert_eq!(now.recipe.unwrap().preset_revision_id, Some(v1.id));
+    }
+
+    #[test]
+    fn preview_matches_run_and_stores_nothing() {
+        let env = Env::new();
+        let preset = env.use_preset();
+        let recipe = Recipe::from_preset(&preset.id, &preset.spec);
+        let (_, original) = env.import(
+            "원화.png",
+            &Env::picture(1),
+            Env::source(SourceOrigin::SelfMade),
+        );
+        let (revisions, blobs) = (env.count("revision"), env.count("blob"));
+        let shown = preview(&env.lib, &original, &recipe, &Cancel::default()).unwrap();
+        assert_eq!(shown.findings, []);
+        assert_eq!(
+            (env.count("revision"), env.count("blob")),
+            (revisions, blobs)
+        );
+        let id = env.convert(&original, &recipe);
+        assert_eq!(load_image(&env.lib, &id).unwrap(), shown.image);
+    }
+
+    #[test]
+    fn unreadable_source_and_missing_preset_are_reported() {
+        let env = Env::new();
+        let (_, psd) = env.import("a.psd", b"8BPS\0\x01", Env::source(SourceOrigin::Unknown));
+        let recipe = Recipe::from_preset("없음", &StylePreset::default());
+        let code = |r: Result<Preview>| r.map(|_| ()).map_err(|e: AppError| e.code).unwrap_err();
+        assert_eq!(
+            code(preview(&env.lib, &psd, &recipe, &Cancel::default())),
+            ErrorCode::FormatUnsupported
+        );
+        let (_, png) = env.import(
+            "a.png",
+            &Env::picture(1),
+            Env::source(SourceOrigin::Unknown),
+        );
+        assert_eq!(
+            code(preview(&env.lib, &png, &recipe, &Cancel::default())),
+            ErrorCode::NotFound
+        );
+    }
+
+    #[test]
+    fn compare_uses_the_pixel_engine() {
+        let env = Env::new();
+        let (_, a) = env.import(
+            "a.png",
+            &Env::picture(1),
+            Env::source(SourceOrigin::Unknown),
+        );
+        let (_, b) = env.import(
+            "b.png",
+            &Env::picture(9),
+            Env::source(SourceOrigin::Unknown),
+        );
+        let d = compare(&env.lib, &a, &b).unwrap();
+        assert_eq!(
+            (d.changed, d.total, d.max_channel_diff),
+            (60 * 140, 16_000, 8)
+        );
+    }
+}

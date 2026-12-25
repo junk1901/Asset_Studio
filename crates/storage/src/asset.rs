@@ -103,3 +103,14 @@ pub fn insert_original(db: &Connection, n: &NewOriginal<'_>) -> Result<String> {
     )?;
     Ok(asset_id)
 }
+
+pub fn rename(db: &Connection, id: &str, name: &str) -> Result<()> {
+    let name = crate::project::clean_name(name)?;
+    crate::project::expect_one(
+        db.execute(
+            "UPDATE asset SET display_name = ?2 WHERE id = ?1",
+            [id, name],
+        )?,
+        id,
+    )
+}

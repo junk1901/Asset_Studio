@@ -15,12 +15,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 use studio_core::{
     AppError, Cancel, ErrorCode, ImportOptions, Job, JobEvent, JobItem, JobKind, JobState,
-    NodeState, Result,
+    NodeState, Recipe, Result,
 };
 use studio_processing::guard;
-use studio_storage::{Library, job};
+use studio_storage::{Library, job, revision};
 
-use crate::{Item, import::import_file};
+use crate::{Item, import::import_file, pipeline};
 
 /// 다시 실행하는 데 필요한 모든 입력. `job.graph_json`에 저장한다.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,18 +30,58 @@ pub enum JobSpec {
         paths: Vec<PathBuf>,
         options: ImportOptions,
     },
+    Pipeline {
+        project_id: String,
+        inputs: Vec<PipelineInput>,
+        recipe: Recipe,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PipelineInput {
+    pub revision_id: String,
+    pub label: String,
 }
 
 impl JobSpec {
+    /// 여러 리비전에 같은 레시피를 적용하는 작업. 레시피와 ID를 미리 확인한다.
+    pub fn pipeline(
+        lib: &Library,
+        project_id: &str,
+        revision_ids: &[String],
+        recipe: Recipe,
+    ) -> Result<Self> {
+        recipe.validate()?;
+        let inputs = lib.read(|c| {
+            revision_ids
+                .iter()
+                .map(|id| {
+                    let label = revision::get(c, id)?.file_name;
+                    Ok(PipelineInput {
+                        revision_id: id.clone(),
+                        label,
+                    })
+                })
+                .collect::<Result<_>>()
+        })?;
+        Ok(Self::Pipeline {
+            project_id: project_id.to_owned(),
+            inputs,
+            recipe,
+        })
+    }
+
     fn kind(&self) -> JobKind {
         match self {
             Self::Import { .. } => JobKind::Import,
+            Self::Pipeline { .. } => JobKind::Pipeline,
         }
     }
 
     fn project_id(&self) -> &str {
         match self {
             Self::Import { options, .. } => &options.project_id,
+            Self::Pipeline { project_id, .. } => project_id,
         }
     }
 
@@ -54,6 +94,7 @@ impl JobSpec {
         };
         match self {
             Self::Import { paths, .. } => paths.iter().map(name).collect(),
+            Self::Pipeline { inputs, .. } => inputs.iter().map(|i| i.label.clone()).collect(),
         }
     }
 
@@ -62,6 +103,9 @@ impl JobSpec {
         match self {
             Self::Import { paths, options } => {
                 import_file(lib, &paths[index], options, item)?.error_if_rejected()
+            }
+            Self::Pipeline { inputs, recipe, .. } => {
+                pipeline::run(lib, &inputs[index].revision_id, recipe, item).map(drop)
             }
         }
     }
@@ -492,6 +536,30 @@ mod tests {
             300,
             "이미 끝난 항목을 다시 등록하지 않는다"
         );
+    }
+
+    #[test]
+    fn pipeline_job_converts_each_input_once() {
+        use crate::testing::Env;
+        let env = Env::new();
+        let preset = env.use_preset();
+        let recipe = Recipe::from_preset(&preset.id, &preset.spec);
+        let source = || Env::source(SourceOrigin::SelfMade);
+        let ids: Vec<_> = (0..3)
+            .map(|i| {
+                env.import(&format!("{i}.png"), &Env::picture(i), source())
+                    .1
+            })
+            .collect();
+        let (jobs, rx) = start(&env.lib);
+        let before = env.count("revision");
+        let spec = JobSpec::pipeline(&env.lib, &env.project, &ids, recipe.clone()).unwrap();
+        let id = jobs.submit(&spec).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Succeeded);
+        assert_eq!(env.count("revision"), before + 3);
+        assert_eq!(jobs.items(&id).unwrap()[2].label, "2.png");
+        let e = JobSpec::pipeline(&env.lib, &env.project, &["없음".into()], recipe).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotFound);
     }
 
     /// 자식 프로세스를 실제로 강제 종료한다. 정리 코드가 전혀 실행되지 않는 경우를 확인한다.
