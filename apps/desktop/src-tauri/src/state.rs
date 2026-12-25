@@ -7,7 +7,7 @@ use std::{
 
 use studio_core::{AppError, ErrorCode, JobEvent, Picked, Result, new_id};
 use studio_storage::Library;
-use studio_workflow::jobs::Jobs;
+use studio_workflow::{import::long_path, jobs::Jobs};
 use tauri::{AppHandle, Manager, ipc::Channel};
 
 /// 웹 화면에는 넘기지 않는, 앱이 떠 있는 동안의 상태.
@@ -137,6 +137,7 @@ impl App {
 
     /// 사용자가 고른 경로를 보관하고, 화면에는 이름과 토큰만 준다.
     pub fn remember(&self, paths: Vec<PathBuf>) -> Picked {
+        let paths: Vec<_> = paths.into_iter().map(long_path).collect();
         let names = paths
             .iter()
             .map(|p| match p.file_name() {
