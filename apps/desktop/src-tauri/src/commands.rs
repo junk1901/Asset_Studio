@@ -5,7 +5,7 @@
 use studio_core::*;
 use studio_processing::encode_png;
 use studio_storage::{asset, license as licenses, preset, project, revision, tag};
-use studio_workflow::{export, jobs::JobSpec, license, pipeline, review, sheet};
+use studio_workflow::{export, jobs::JobSpec, license, matte::ModelFiles, pipeline, review, sheet};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 
 use crate::{dialog, state::App};
@@ -85,7 +85,7 @@ fn pick_folder(app: &AppHandle, s: &App, title: &str) -> Result<Option<Picked>> 
 
 #[tauri::command(async)]
 pub fn settings_get(s: S) -> SettingsView {
-    s.settings().view()
+    s.settings().view(&s.models())
 }
 
 #[tauri::command(async)]
@@ -111,6 +111,17 @@ pub fn tool_reset(s: S, kind: ToolKind) -> Result<()> {
     s.change_settings(|all| {
         all.tools.remove(&kind);
         Ok(())
+    })
+}
+
+/// 사용자가 목록을 보고 승인한 파일을 받는다.
+#[tauri::command(async)]
+pub fn background_download(s: S, approved: Vec<String>) -> Result<String> {
+    let jobs = s.jobs()?;
+    s.change_settings(|all| all.approve(approved))?;
+    jobs.submit(&JobSpec::Download {
+        folder: s.models(),
+        approved: s.settings().approved,
     })
 }
 
@@ -337,6 +348,13 @@ pub fn sheet_aseprite(s: S, project_id: String, revision_id: String) -> Result<S
 #[tauri::command(async)]
 pub fn svg_raster(s: S, project_id: String, revision_id: String, side: u32) -> Result<String> {
     let spec = JobSpec::svg_raster(&*s.library()?, &project_id, &revision_id, side)?;
+    s.jobs()?.submit(&spec)
+}
+
+#[tauri::command(async)]
+pub fn background_remove(s: S, project_id: String, revision_ids: Vec<String>) -> Result<String> {
+    let files = ModelFiles::find(&s.models())?;
+    let spec = JobSpec::remove_background(&*s.library()?, &project_id, &revision_ids, files)?;
     s.jobs()?.submit(&spec)
 }
 

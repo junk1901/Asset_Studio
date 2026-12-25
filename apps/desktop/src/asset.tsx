@@ -31,7 +31,12 @@ import {
   withStep,
 } from "./logic";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
-import { AsepritePanel, SheetPanel, VectorPanel } from "./sheet";
+import {
+  AsepritePanel,
+  BackgroundPanel,
+  SheetPanel,
+  VectorPanel,
+} from "./sheet";
 import { SourceDialog } from "./source";
 import { TagDialog } from "./tags";
 import {
@@ -317,6 +322,14 @@ function Detail(
         {isAse(right.format) && !preview && (
           <AsepritePanel
             key={`ase${right.id}`}
+            project={project}
+            revision={right}
+            onSaved={pick}
+          />
+        )}
+        {image && right.format !== "svg" && !preview && (
+          <BackgroundPanel
+            key={`matte${right.id}`}
             project={project}
             revision={right}
             onSaved={pick}

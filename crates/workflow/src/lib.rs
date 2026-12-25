@@ -6,6 +6,7 @@ pub mod graph;
 pub mod import;
 pub mod jobs;
 pub mod license;
+pub mod matte;
 pub mod pipeline;
 pub mod review;
 pub mod scheduler;

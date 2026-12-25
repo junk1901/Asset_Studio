@@ -98,6 +98,18 @@ impl Env {
             .unwrap()
     }
 
+    /// 작업 기록이 있는 항목.
+    pub fn item(&self) -> Item {
+        let attempt = self.lib.write(|tx| {
+            let id = job::create(tx, JobKind::Pipeline, Some(&self.project), "{}", 1)?;
+            job::begin(tx, &job::nodes(tx, &id)?[0].id)
+        });
+        Item {
+            attempt: Some(attempt.unwrap()),
+            ..Default::default()
+        }
+    }
+
     /// 작업 기록을 하나 만들고 변환을 실행한다.
     pub fn convert(&self, revision_id: &str, recipe: &Recipe) -> String {
         let (job, attempt) = self

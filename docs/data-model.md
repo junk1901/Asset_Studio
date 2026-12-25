@@ -285,11 +285,6 @@ CREATE TABLE workflow_revision (
   graph_json TEXT NOT NULL CHECK (json_valid(graph_json)), created_at INTEGER NOT NULL,
   UNIQUE (workflow_id, seq)
 ) STRICT;
-CREATE TABLE ai_model (
-  id TEXT PRIMARY KEY, purpose TEXT NOT NULL, name TEXT NOT NULL, source_url TEXT NOT NULL,
-  file_hash TEXT NOT NULL, size INTEGER NOT NULL, license_id TEXT NOT NULL REFERENCES license_record(id),
-  approved_at INTEGER                        -- NULL이면 내려받거나 실행할 수 없음
-) STRICT;
 ```
 
 ### 5.2 3B단계 — 레퍼런스·지오메트리 맵·턴테이블·공급자
@@ -322,7 +317,7 @@ CREATE TABLE geometry_map (
   unit_scale REAL, camera_json TEXT CHECK (camera_json IS NULL OR json_valid(camera_json)),
   normal_space TEXT CHECK (normal_space IN ('camera','world','tangent')),
   normal_y TEXT CHECK (normal_y IN ('opengl','directx')),
-  model_id TEXT REFERENCES ai_model(id),
+  model_hash TEXT,                           -- 쓴 모델 파일의 SHA-256. 목록은 코드에 있다
   CHECK (provenance = 'rendered' OR depth_scale IS NOT 'metric'),   -- 실제 렌더링만 실측 단위를 가진다
   CHECK (provenance <> 'rendered'  OR camera_json IS NOT NULL),
   CHECK (provenance <> 'estimated' OR model_id IS NOT NULL),

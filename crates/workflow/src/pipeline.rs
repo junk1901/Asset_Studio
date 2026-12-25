@@ -117,7 +117,8 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::SheetSplit(_)
             | Op::SheetUnfold(_)
             | Op::SheetAseprite(_)
-            | Op::SvgRaster(_) => size,
+            | Op::SvgRaster(_)
+            | Op::BackgroundRemove(_) => size,
         };
         largest = largest.max(image_memory(size));
     }
@@ -179,6 +180,7 @@ pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Re
     let made = sheet::Made {
         image: &shown.image,
         sheet: shown.sheet.as_ref(),
+        mask: None,
         file_name: &format!("{stem}.png"),
     };
     sheet::save(lib, &made, &shown.findings, item, |tx, saved| {
@@ -191,6 +193,7 @@ pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Re
             file_name: saved.file_name,
             hash: saved.hash,
             sheet: saved.sheet,
+            mask: saved.mask,
         };
         revision::insert_derived(tx, &new)
     })

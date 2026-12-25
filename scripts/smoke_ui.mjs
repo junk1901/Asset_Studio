@@ -223,6 +223,13 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("settings");
   const saved = JSON.parse(readFileSync(join(temp, "settings.json"), "utf8"));
   check("프로그램과 자원 상한을 확인하고 저장한다", saved.limits.threads === 2 && saved.tools.aseprite.endsWith("fake_tool.exe"));
+
+  // 배경 제거 (REQ-M18-09). 목록만 보고 닫는다. 승인하지 않았으므로 아무것도 받지 않아야 한다.
+  await run(`await press("받을 파일 보기"); await see("BiRefNet lite"); await see("라이선스 MIT"); await see("huggingface.co")`);
+  await shot("models");
+  await run(`await press("닫기"); await press("라이브러리"); await openTile("예제 0"); await heading("예제 0"); await see("설정에서 모델을 먼저 받아 주세요")`);
+  check("승인하기 전에는 모델을 받지 않는다", (await run(`return !button("배경 지우기")`)) && !existsSync(join(temp, "models")));
+
   await run(`await press("라이브러리"); await openTile("tiles"); await heading("tiles"); await press("Aseprite로 펼치기"); await see("시트에서 다시 변환합니다")`);
   await shot("aseprite");
   check("앱이 읽지 못한 파일을 외부 프로그램으로 펼친다", true);

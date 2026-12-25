@@ -79,6 +79,11 @@ impl App {
         lock(&self.settings).clone()
     }
 
+    /// 받은 모델을 두는 곳. 라이브러리와 달리 다른 PC로 옮기지 않는다.
+    pub fn models(&self) -> PathBuf {
+        self.settings_file.with_file_name("models")
+    }
+
     /// 바꾼 설정이 올바르고 저장되었을 때만 쓴다.
     pub fn change_settings(&self, change: impl FnOnce(&mut Settings) -> Result<()>) -> Result<()> {
         let mut current = lock(&self.settings);

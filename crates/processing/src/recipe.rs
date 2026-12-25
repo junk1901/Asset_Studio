@@ -132,9 +132,10 @@ pub fn run_op(
         | Op::SheetSplit(_)
         | Op::SheetUnfold(_)
         | Op::SheetAseprite(_)
-        | Op::SvgRaster(_) => {
+        | Op::SvgRaster(_)
+        | Op::BackgroundRemove(_) => {
             return Err(AppError::new(ErrorCode::InvalidInput)
-                .with_detail("시트로 묶거나 나누는 일은 다른 처리와 함께 할 수 없습니다"));
+                .with_detail("시트와 배경 제거는 다른 처리와 함께 할 수 없습니다"));
         }
     })
 }

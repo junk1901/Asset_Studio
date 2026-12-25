@@ -16,7 +16,10 @@ pub use dto::*;
 pub use error::{AppError, ErrorCode, Result, UserAction};
 pub use license::{License, LicenseTerms, Notice, Rights};
 pub use preset::*;
-pub use recipe::{Recipe, SheetAseprite, SheetPack, SheetRow, SheetSplit, SheetUnfold, SvgRaster};
+pub use recipe::{
+    BackgroundRemove, Recipe, SheetAseprite, SheetPack, SheetRow, SheetSplit, SheetUnfold,
+    SvgRaster,
+};
 pub use sheet::{Rect, SheetFrame, SheetMeta, SheetTag};
 pub use types::*;
 

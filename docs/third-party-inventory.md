@@ -62,7 +62,7 @@
 | tobj | 4.0.5 | MIT | 2026-08-02 | OBJ 읽기 | N | 3A |
 | ufbx | 0.11.8 | MIT OR Unlicense | 2026-12-13 | FBX 읽기 | N | 3A |
 | glam | 0.34.4 | MIT OR Apache-2.0 | 2026-12-21 | 벡터 계산 | N | 3A |
-| reqwest | 0.13.5 | MIT OR Apache-2.0 | 2026-09-08 | HTTPS 클라이언트 | N | 3B |
+| ureq | 3.6.0 | MIT OR Apache-2.0 | - | HTTPS 클라이언트. 암호화는 Windows 것을 쓴다 | N | 2 |
 | keyring | 4.2.0 | MIT OR Apache-2.0 | 2026-08-29 | Windows 자격 증명 | N | 3B |
 | meshopt | 0.7.0 | MIT OR Apache-2.0 | 2026-10-17 | 메시 감소·LOD | N | 3C |
 | bevy_mikktspace | 1.0.0 | Zlib AND (MIT OR Apache-2.0) | 2026-02-17 | 탄젠트 계산 | N | 3C |

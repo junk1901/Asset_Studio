@@ -43,6 +43,8 @@ pub fn load(lib: &Library, revision_id: &str) -> Result<(Vec<Frame>, Option<Shee
 pub(crate) struct Made<'a> {
     pub image: &'a RgbaImage,
     pub sheet: Option<&'a SheetMeta>,
+    /// 배경을 지웠다면 그때 쓴 마스크.
+    pub mask: Option<&'a RgbaImage>,
     pub file_name: &'a str,
 }
 
@@ -50,6 +52,7 @@ pub(crate) struct Made<'a> {
 pub(crate) struct Saved<'a> {
     pub hash: &'a str,
     pub sheet: Option<&'a str>,
+    pub mask: Option<&'a str>,
     pub node_run_id: &'a str,
     pub file_name: &'a str,
 }
@@ -69,9 +72,15 @@ pub(crate) fn save(
     let image = made.image;
     let png = encode_png(image)?;
     let json = made.sheet.map(serde_json::to_vec).transpose()?;
+    let mask = made.mask.map(encode_png).transpose()?;
     let mut sources = vec![Source::Bytes(&png)];
-    sources.extend(json.as_deref().map(Source::Bytes));
-    let formats = &["png", "json"][..sources.len()];
+    let mut formats = vec!["png"];
+    for (bytes, format) in [(&json, "json"), (&mask, "png")] {
+        if let Some(bytes) = bytes {
+            sources.push(Source::Bytes(bytes));
+            formats.push(format);
+        }
+    }
     let media = asset::MediaMeta {
         kind: if json.is_some() {
             MediaKind::Sheet
@@ -87,14 +96,15 @@ pub(crate) fn save(
     };
     let staged = lib.stage(item.job_id.as_deref(), &sources, &item.cancel)?;
     item.wait_turn()?;
-    staged.commit(formats, |tx, files| {
+    staged.commit(&formats, |tx, files| {
         let hash = &files[0].hash;
         asset::insert_media(tx, hash, &media)?;
         let id = record(
             tx,
             &Saved {
                 hash,
-                sheet: files.get(1).map(|f| f.hash.as_str()),
+                sheet: json.as_ref().map(|_| files[1].hash.as_str()),
+                mask: mask.as_ref().and(files.last()).map(|f| f.hash.as_str()),
                 node_run_id: &attempt.node_id,
                 file_name: made.file_name,
             },
@@ -182,6 +192,7 @@ pub fn pack(
     let made = Made {
         image: &image,
         sheet: Some(&meta),
+        mask: None,
         file_name: &format!("{name}.png"),
     };
     save(lib, &made, &findings, item, |tx, saved| {
@@ -197,6 +208,7 @@ pub fn pack(
                 file_name: saved.file_name,
                 hash: saved.hash,
                 sheet: saved.sheet,
+                mask: saved.mask,
             };
             revision::insert_derived(tx, &new)
         })
@@ -323,6 +335,26 @@ fn attach(
     (image, meta, frames): (&RgbaImage, Option<&SheetMeta>, &[&RgbaImage]),
     item: &Item,
 ) -> Result<String> {
+    attach_masked(
+        lib,
+        project_id,
+        revision_id,
+        op,
+        (image, meta, frames),
+        None,
+        item,
+    )
+}
+
+pub(crate) fn attach_masked(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    op: Op,
+    (image, meta, frames): (&RgbaImage, Option<&SheetMeta>, &[&RgbaImage]),
+    mask: Option<&RgbaImage>,
+    item: &Item,
+) -> Result<String> {
     let parent = lib.read(|c| revision::get(c, revision_id))?;
     let preset = lib
         .read(|c| project::get(c, project_id))?
@@ -335,6 +367,7 @@ fn attach(
     let made = Made {
         image,
         sheet: meta,
+        mask,
         file_name: &format!("{}.png", stem(&parent.file_name)),
     };
     save(lib, &made, &findings, item, |tx, saved| {
@@ -347,6 +380,7 @@ fn attach(
             file_name: saved.file_name,
             hash: saved.hash,
             sheet: saved.sheet,
+            mask: saved.mask,
         };
         revision::insert_derived(tx, &new)
     })
@@ -375,11 +409,10 @@ mod tests {
     use super::*;
     use crate::{export, jobs::JobSpec, license, review::decide, testing::Env};
     use studio_core::{
-        Decision, DecisionRequest, ExportRequest, ExportUsage, JobKind, RevisionOrigin,
-        RightsState, SheetRow, SourceInfo, SourceOrigin,
+        Decision, DecisionRequest, ExportRequest, ExportUsage, RevisionOrigin, RightsState,
+        SheetRow, SourceInfo, SourceOrigin,
     };
     use studio_processing::{Rgba, pixel};
-    use studio_storage::job;
 
     const TIGHT: SheetPack = SheetPack {
         columns: None,
@@ -391,14 +424,7 @@ mod tests {
     };
 
     fn item(env: &Env) -> Item {
-        let attempt = env.lib.write(|tx| {
-            let id = job::create(tx, JobKind::Pipeline, Some(&env.project), "{}", 1)?;
-            job::begin(tx, &job::nodes(tx, &id)?[0].id)
-        });
-        Item {
-            attempt: Some(attempt.unwrap()),
-            ..Default::default()
-        }
+        env.item()
     }
 
     fn inputs(env: &Env, ids: &[&String]) -> Vec<PipelineInput> {

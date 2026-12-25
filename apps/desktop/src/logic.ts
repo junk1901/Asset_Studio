@@ -78,7 +78,7 @@ const JOB_KIND: Record<JobKind, string> = {
   import: "가져오기",
   pipeline: "변환",
   export: "내보내기",
-  maintenance: "정리",
+  maintenance: "내려받기",
 };
 const JOB_STATE: Record<JobState, string> = {
   queued: "기다리는 중",
@@ -259,10 +259,11 @@ export function withOutline(
   );
 }
 
-/** 변환을 시작할 리비전. 원본이거나, 프레임으로 나눈 시트거나, SVG를 그린 그림이다. */
+/** 변환을 시작할 리비전. 원본이거나, 프레임으로 나눈 시트거나, SVG를 그리거나 배경을 지운 그림이다. */
 export function baseOf(revisions: Revision[], from: Revision): Revision {
   const type = from.recipe?.nodes[0]?.type;
-  if (!type || type.startsWith("sheet_") || type === "svg_raster") return from;
+  const starts = ["svg_raster", "background_remove"];
+  if (!type || type.startsWith("sheet_") || starts.includes(type)) return from;
   const parent = revisions.find((r) => r.id === from.parent_id);
   return parent ? baseOf(revisions, parent) : from;
 }

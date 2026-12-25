@@ -84,6 +84,11 @@ error_codes! {
     ToolMissing = "TOOL_MISSING", "외부 프로그램을 찾을 수 없습니다", [OpenSettings];
     ToolFailed = "TOOL_FAILED", "외부 프로그램이 일을 끝내지 못했습니다", [Retry, OpenSettings];
     ToolTimeout = "TOOL_TIMEOUT", "외부 프로그램이 너무 오래 걸려 멈췄습니다", [Retry];
+    ApprovalNeeded = "APPROVAL_NEEDED", "먼저 승인해야 하는 일입니다", [OpenSettings];
+    NetworkFailed = "NETWORK_FAILED", "인터넷에서 받지 못했습니다", [Retry];
+    HashMismatch = "HASH_MISMATCH", "파일이 등록된 것과 달라 쓰지 않았습니다", [Retry];
+    ModelMissing = "MODEL_MISSING", "필요한 모델을 아직 받지 않았습니다", [OpenSettings];
+    ModelFailed = "MODEL_FAILED", "모델을 실행하지 못했습니다", [Retry];
     Cancelled = "CANCELLED", "작업을 취소했습니다", [Retry];
     Interrupted = "INTERRUPTED", "앱이 종료되어 작업이 중단되었습니다", [Retry];
     FileBusy = "FILE_BUSY", "다른 프로그램이 파일을 사용하고 있습니다", [Retry];

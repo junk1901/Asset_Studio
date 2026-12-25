@@ -218,6 +218,48 @@ export function AsepritePanel(props: {
   );
 }
 
+/** 모델로 배경을 투명하게 한다. 모델을 받지 않았으면 설정으로 안내한다. */
+export function BackgroundPanel(props: {
+  project: Project;
+  revision: Revision;
+  onSaved: (revisionId: string) => void;
+}) {
+  const { project, revision, onSaved } = props;
+  const { working, error, start } = useRevisionJob(onSaved);
+  const { data } = useQuery({
+    queryKey: ["settings"],
+    queryFn: ipc.settingsGet,
+  });
+  const sheet = useQuery({
+    queryKey: ["sheet", revision.id],
+    queryFn: () => ipc.sheetInfo(revision.id),
+  });
+  const ready = data?.background.every((f) => f.ready) ?? false;
+  // 시트는 나누기 전의 그림에서 지운다.
+  if (sheet.data !== null) return null;
+  return (
+    <section className="panel space-y-2">
+      <h2>배경 제거</h2>
+      <p>
+        {ready
+          ? "배경을 투명하게 한 새 결과를 만듭니다. 변환은 그 결과에서 시작합니다."
+          : "쓰려면 설정에서 모델을 먼저 받아 주세요."}
+      </p>
+      <ErrorBox error={error} />
+      <button
+        type="button"
+        className="btn"
+        disabled={working || !ready}
+        onClick={() =>
+          start(() => ipc.backgroundRemove(project.id, [revision.id]))
+        }
+      >
+        배경 지우기
+      </button>
+    </section>
+  );
+}
+
 /** SVG는 크기가 없는 그림이라, 쓸 크기를 정해 새로 그린다. */
 export function VectorPanel(props: {
   project: Project;
