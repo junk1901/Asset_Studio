@@ -2,6 +2,7 @@
 
 pub mod asset;
 mod blob;
+pub mod export;
 pub mod job;
 mod library;
 pub mod license;

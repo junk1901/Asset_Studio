@@ -14,13 +14,13 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use studio_core::{
-    AppError, Cancel, ErrorCode, ImportOptions, Job, JobEvent, JobItem, JobKind, JobState,
-    NodeState, Recipe, Result,
+    AppError, Cancel, ErrorCode, ExportRequest, ImportOptions, Job, JobEvent, JobItem, JobKind,
+    JobState, NodeState, Recipe, Result,
 };
 use studio_processing::guard;
 use studio_storage::{Library, job, revision};
 
-use crate::{Item, import::import_file, pipeline};
+use crate::{Item, export, import::import_file, pipeline};
 
 /// 다시 실행하는 데 필요한 모든 입력. `job.graph_json`에 저장한다.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +34,12 @@ pub enum JobSpec {
         project_id: String,
         inputs: Vec<PipelineInput>,
         recipe: Recipe,
+    },
+    Export {
+        request: ExportRequest,
+        /// 사용자가 확인한 계획. 실행할 때 내용이 달라졌으면 거부한다.
+        plan_hash: String,
+        overwrite: bool,
     },
 }
 
@@ -75,6 +81,7 @@ impl JobSpec {
         match self {
             Self::Import { .. } => JobKind::Import,
             Self::Pipeline { .. } => JobKind::Pipeline,
+            Self::Export { .. } => JobKind::Export,
         }
     }
 
@@ -82,6 +89,7 @@ impl JobSpec {
         match self {
             Self::Import { options, .. } => &options.project_id,
             Self::Pipeline { project_id, .. } => project_id,
+            Self::Export { request, .. } => &request.project_id,
         }
     }
 
@@ -95,6 +103,7 @@ impl JobSpec {
         match self {
             Self::Import { paths, .. } => paths.iter().map(name).collect(),
             Self::Pipeline { inputs, .. } => inputs.iter().map(|i| i.label.clone()).collect(),
+            Self::Export { request, .. } => vec![request.target_dir.clone()],
         }
     }
 
@@ -107,6 +116,11 @@ impl JobSpec {
             Self::Pipeline { inputs, recipe, .. } => {
                 pipeline::run(lib, &inputs[index].revision_id, recipe, item).map(drop)
             }
+            Self::Export {
+                request,
+                plan_hash,
+                overwrite,
+            } => export::run(lib, request, plan_hash, *overwrite, item).map(drop),
         }
     }
 }
@@ -560,6 +574,37 @@ mod tests {
         assert_eq!(jobs.items(&id).unwrap()[2].label, "2.png");
         let e = JobSpec::pipeline(&env.lib, &env.project, &["없음".into()], recipe).unwrap_err();
         assert_eq!(e.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn export_job_reports_why_it_was_refused() {
+        use crate::testing::Env;
+        use studio_core::ExportUsage;
+        let env = Env::new();
+        let (_, id) = env.import(
+            "a.png",
+            &Env::picture(1),
+            Env::source(SourceOrigin::SelfMade),
+        );
+        let (jobs, rx) = start(&env.lib);
+        let request = ExportRequest {
+            project_id: env.project.clone(),
+            target_dir: env.dir.path().to_string_lossy().into_owned(),
+            usage: ExportUsage::Commercial,
+            items: vec![studio_core::ExportItemRequest {
+                revision_id: id,
+                path: None,
+            }],
+        };
+        let spec = JobSpec::Export {
+            request,
+            plan_hash: String::new(),
+            overwrite: false,
+        };
+        let job = jobs.submit(&spec).unwrap();
+        assert_eq!(wait(&rx).state, JobState::Failed);
+        let error = jobs.items(&job).unwrap().remove(0).error.unwrap();
+        assert_eq!(error.code, ErrorCode::NotApproved);
     }
 
     /// 자식 프로세스를 실제로 강제 종료한다. 정리 코드가 전혀 실행되지 않는 경우를 확인한다.

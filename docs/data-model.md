@@ -463,25 +463,32 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
 
 ### 7.3 Export manifest
 
+형식은 [manifest-1.schema.json](schemas/manifest-1.schema.json)으로 고정한다. 폴더에 이 파일이 있으면 내보내기가 끝난 것이다.
+
 ```json
 {
   "schema": "asset-studio/manifest@1",
   "export_id": "0194…", "created_at": "2026-12-25T09:00:00Z",
   "project": { "id": "0194…", "name": "Star Player" },
+  "usage": "commercial",
   "items": [{
-    "path": "characters/pitcher_idle_S_00.png",
+    "path": "character/투수.png",
     "asset_id": "0194…", "revision_id": "0194…",
     "blake3": "…", "sha256": "…", "size": 1234,
     "image": { "width": 128, "height": 128, "color_space": "srgb", "alpha": "straight" },
     "anchor": { "x": 64, "y": 116 },
-    "rights": { "state": "cleared", "license_ids": ["0194…"], "waivers": [] }
+    "waived_rules": [],
+    "rights": { "state": "cleared", "license_ids": ["0194…"], "problems": [] }
   }],
   "notices": ["third-party-notices.txt"],
   "tools": [{ "kind": "asset-studio", "version": "0.1.0" }]
 }
 ```
 
-SHA-256을 함께 넣는 이유는 BLAKE3 도구가 없는 환경에서도 검증할 수 있게 하기 위해서다.
+- SHA-256을 함께 넣는 이유는 BLAKE3 도구가 없는 환경에서도 검증할 수 있게 하기 위해서다. [verify_export.py](../scripts/verify_export.py)가 앱 코드 없이 다시 계산한다.
+- `anchor`는 이미지 크기가 프리셋과 같을 때만 있고, 아니면 `null`이다.
+- 비상업용으로 내보내면 `rights.problems`에 권리가 확인되지 않은 에셋과 빠진 항목이 남는다.
+- 이미지는 항상 sRGB 8비트 RGBA PNG로 나간다.
 
 ### 7.4 좌표와 방향 규약
 
