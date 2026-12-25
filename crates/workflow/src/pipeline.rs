@@ -11,7 +11,7 @@ use studio_core::{
 };
 use studio_processing::{
     Limits, RgbaImage, atlas, check_image, contrast_memory, decode, dimensions, guard,
-    image_memory, pixel, run_frames,
+    image_memory, pixel, run_frames, superpixel_memory,
 };
 use studio_storage::{Library, preset, revision};
 
@@ -97,9 +97,12 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
         size = match op {
             Op::PixelResize(p) => {
                 let to = (p.width, p.height);
-                if p.method == ScaleMethod::Contrast {
-                    largest = largest.max(image_memory(size) + contrast_memory(size, to));
-                }
+                let more = match p.method {
+                    ScaleMethod::Contrast => contrast_memory(size, to),
+                    ScaleMethod::Superpixel => superpixel_memory(size),
+                    ScaleMethod::Nearest | ScaleMethod::Mode => 0,
+                };
+                largest = largest.max(image_memory(size) + more);
                 to
             }
             Op::Pad(p) => (
@@ -227,13 +230,20 @@ mod tests {
         assert!(need(1024) >= file + 1024 * 1024 * 16, "결과가 더 크다");
         // 이미지로 읽을 수 없으면 실행할 때 오류로 알린다.
         assert_eq!(super::need(&env.lib, "없음", []).memory, 0);
-        let mut preset = StylePreset::default();
-        preset.scale.method = ScaleMethod::Contrast;
-        let recipe = Recipe::from_preset("", &preset);
-        let ops = recipe.nodes.iter().map(|n| &n.op);
+        let with = |method| {
+            let mut preset = StylePreset::default();
+            preset.scale.method = method;
+            let recipe = Recipe::from_preset("", &preset);
+            super::need(&env.lib, &hash, recipe.nodes.iter().map(|n| &n.op)).memory
+        };
         assert!(
-            super::need(&env.lib, &hash, ops).memory > 2 * need(128),
+            with(ScaleMethod::Contrast) > 2 * need(128),
             "중간 그림이 크다"
+        );
+        assert_eq!(
+            with(ScaleMethod::Superpixel),
+            file + 100 * 160 * 32,
+            "픽셀마다 색과 칸을 적어 둔다"
         );
 
         let path = env.file("b.png", &png);

@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use studio_core::{
     AppError, Cancel, ErrorCode, Recipe, Rect, Result,
     palette::Color,
-    recipe::{Fit, Op},
+    recipe::{Fit, Node, Op, PixelResize},
 };
 
 use crate::{finish, pixel, snap::pixel_snap};
@@ -30,7 +30,7 @@ pub fn run_frames(
     cancel: &Cancel,
 ) -> Result<Vec<RgbaImage>> {
     recipe.validate()?;
-    for node in &recipe.nodes {
+    for (i, node) in recipe.nodes.iter().enumerate() {
         cancel.check()?;
         let mut op = node.op.clone();
         let mut together = None;
@@ -45,18 +45,42 @@ pub fn run_frames(
             Op::Outline(p) if p.color.is_none() => p.color = finish::darkest(&frames),
             _ => {}
         }
+        let colors = palette_after(&recipe.nodes[i + 1..], palettes);
         frames = frames
             .par_iter()
             .map(|im| {
                 cancel.check()?;
-                match together {
-                    Some(rect) => pixel::crop(im, rect),
-                    None => run_op(&op, im, palettes),
+                match (&op, together) {
+                    (_, Some(rect)) => pixel::crop(im, rect),
+                    (Op::PixelResize(p), None) => scale(p, im, colors),
+                    _ => run_op(&op, im, palettes),
                 }
             })
             .collect::<Result<_>>()?;
     }
     Ok(frames)
+}
+
+/// 뒤에서 맞출 팔레트. 색을 섞어 찍을 때는 섞기 전의 색이 필요하므로 알려 주지 않는다.
+fn palette_after<'a>(nodes: &[Node], palettes: &'a HashMap<String, Vec<Color>>) -> &'a [Color] {
+    let map = nodes.iter().find_map(|n| match &n.op {
+        Op::PaletteMap(p) => Some(p),
+        _ => None,
+    });
+    map.filter(|p| p.dither == 0)
+        .and_then(|p| palettes.get(&p.palette_revision_id))
+        .map_or(&[], Vec::as_slice)
+}
+
+fn scale(p: &PixelResize, im: &RgbaImage, palette: &[Color]) -> Result<RgbaImage> {
+    let fits = im.width() <= p.width && im.height() <= p.height;
+    match p.fit {
+        Fit::Stretch => pixel::resize(im, p.width, p.height, p.method, palette),
+        Fit::Original if fits => pixel::place(im, p.width, p.height, p.align),
+        Fit::Contain | Fit::Original => {
+            pixel::resize_contain(im, p.width, p.height, p.align, p.method, palette)
+        }
+    }
 }
 
 fn same_size(frames: &[RgbaImage]) -> Result<()> {
@@ -102,14 +126,7 @@ pub fn run_op(
                 })?
                 .0
         }
-        Op::PixelResize(p) => match p.fit {
-            Fit::Contain => pixel::resize_contain(im, p.width, p.height, p.align, p.method)?,
-            Fit::Stretch => pixel::resize(im, p.width, p.height, p.method)?,
-            Fit::Original if im.width() <= p.width && im.height() <= p.height => {
-                pixel::place(im, p.width, p.height, p.align)?
-            }
-            Fit::Original => pixel::resize_contain(im, p.width, p.height, p.align, p.method)?,
-        },
+        Op::PixelResize(p) => scale(p, im, &[])?,
         Op::Pad(p) => pixel::pad(im, p.left, p.top, p.right, p.bottom)?,
         Op::PaletteMap(p) => {
             let palette = palettes.get(&p.palette_revision_id).ok_or_else(|| {
@@ -228,7 +245,11 @@ mod tests {
             let recipe = Recipe::from_preset("p", &preset);
             run_recipe(&recipe, &im, &HashMap::new(), &Cancel::default()).unwrap()
         };
-        for method in [ScaleMethod::Mode, ScaleMethod::Contrast] {
+        for method in [
+            ScaleMethod::Mode,
+            ScaleMethod::Superpixel,
+            ScaleMethod::Contrast,
+        ] {
             let made = run(method, 1);
             assert!(made != run(ScaleMethod::Nearest, 1));
             // 도트를 키우는 마지막 단계는 픽셀을 그대로 반복한다.
@@ -238,6 +259,38 @@ mod tests {
                     .all(|(x, y, p)| p == dots.get_pixel(x / 4 * 4, y / 4 * 4))
             );
         }
+    }
+
+    #[test]
+    fn superpixel_knows_the_palette_that_follows() {
+        let im = RgbaImage::from_fn(200, 200, |x, y| {
+            Rgba([(x + y) as u8 / 2, (y / 2) as u8, 120, 255])
+        });
+        let palette = vec![[20, 10, 120], [90, 90, 120], [180, 40, 130]];
+        let mut preset = StylePreset {
+            palette_revision_id: Some("색".into()),
+            ..Default::default()
+        };
+        preset.scale.method = ScaleMethod::Superpixel;
+        let mut recipe = Recipe::from_preset("p", &preset);
+        let palettes = HashMap::from([("색".to_owned(), palette.clone())]);
+        // 팔레트에 맞추기 바로 앞의 그림을 본다.
+        let scaled = |recipe: &Recipe| {
+            let at = recipe.nodes.iter().position(|n| n.key == "scale").unwrap();
+            palette_after(&recipe.nodes[at + 1..], &palettes).to_vec()
+        };
+        assert_eq!(scaled(&recipe), palette);
+        let out = run_recipe(&recipe, &im, &palettes, &Cancel::default()).unwrap();
+        assert!(out.pixels().any(|p| p.0[3] > 0));
+        for n in &mut recipe.nodes {
+            if let Op::PaletteMap(p) = &mut n.op {
+                p.dither = 50;
+            }
+        }
+        assert!(
+            scaled(&recipe).is_empty(),
+            "섞어 찍으려면 원래 색이 필요하다"
+        );
     }
 
     #[test]

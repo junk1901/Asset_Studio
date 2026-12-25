@@ -72,9 +72,11 @@ pub struct Animation {
 }
 
 crate::types::str_enum!(
-    /// 줄이는 방법. `mode`는 칸마다 가장 많은 색을 고르고, `contrast`는 가는 윤곽선과 눈에 띄는
-    /// 색을 살린다. 키울 때는 모두 가장 가까운 픽셀을 쓴다.
-    ScaleMethod { Nearest = "nearest", Mode = "mode", Contrast = "contrast" }
+    /// 줄이는 방법. `mode`는 칸마다 가장 많은 색을 고르고, `superpixel`은 칸의 모양을 그림에 맞춰
+    /// 눈과 입을 살리고, `contrast`는 가는 윤곽선과 눈에 띄는 색을 살린다. 키울 때는 모두 가장 가까운 픽셀을 쓴다.
+    ScaleMethod {
+        Nearest = "nearest", Mode = "mode", Superpixel = "superpixel", Contrast = "contrast",
+    }
 );
 crate::types::str_enum!(Projection { Orthographic = "orthographic", Perspective = "perspective" });
 crate::types::str_enum!(AnchorKind { GroundCenter = "ground_center", Center = "center", Custom = "custom" });

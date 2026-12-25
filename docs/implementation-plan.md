@@ -1,7 +1,7 @@
 # 구현 계획
 
 - 기준일: 2026-12-25 · 상태: **1단계 완료(2026-12-25). 2단계는 코드를 마쳤고, 유료 생성 서비스는 사용자가 키를 넣으면 실물로 확인한다.**
-- 요구사항 139개, 작업 77개(보류한 API 연동 포함). 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
+- 요구사항 140개, 작업 78개(보류한 API 연동 포함). 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
 
 ## 1. 순서를 정한 기준
 
@@ -98,6 +98,7 @@ npm run typecheck && npm run lint && npm test && npm run build
 | T2-14 | PixelLab API 어댑터 | T3B-07, 가격·약관 확인과 예산 승인 | adapters::provider::pixellab | M | REQ-M18-11 |
 | T2-15 | 두 서비스의 MCP 연결 안내와 결과 가져오기 | T1-06 | docs/mcp-pixel-services.md | S | REQ-M18-12 |
 | T2-19 | 칸마다 가장 많은 색을 고르는 축소 | T1-07 | processing::mode | S | REQ-M06-07 |
+| T2-20 | 얼굴용 축소(칸의 모양을 그림에 맞춤) | T1-07 | processing::superpixel | S | REQ-M06-08 |
 
 **종료 조건**: AC-13 전체, AC-18~AC-21, AC-27, AC-36 통과. PixelOE 기준 출력과의 비교 보고서.
 
