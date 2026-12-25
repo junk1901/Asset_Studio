@@ -139,7 +139,8 @@ pub fn in_project(db: &Connection, id: &str, project_id: &str) -> Result<bool> {
 }
 
 const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.created_at,
-       r.seq, r.id, r.state, b.format, m.width, m.height
+       r.seq, r.id, r.state, b.format, m.width, m.height,
+       (SELECT id FROM revision o WHERE o.asset_id = a.id AND o.seq = 1)
      FROM asset a
      JOIN revision r ON r.asset_id = a.id
        AND r.seq = (SELECT max(seq) FROM revision x WHERE x.asset_id = a.id)
@@ -160,6 +161,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<AssetRow> {
         format: r.get(8)?,
         width: r.get(9)?,
         height: r.get(10)?,
+        original_id: r.get(11)?,
     })
 }
 
@@ -365,6 +367,7 @@ mod tests {
             (Some("C:/원본"), &["creator".to_owned()][..])
         );
         assert_eq!((d.revisions.len(), d.licenses.len()), (1, 0));
+        assert_eq!(d.row.original_id, d.revisions[0].id);
         assert_eq!(d.source, lib.read(|c| license::source(c, &id)).unwrap());
         assert_eq!(
             lib.read(|c| detail(c, "없음")).unwrap_err().code,

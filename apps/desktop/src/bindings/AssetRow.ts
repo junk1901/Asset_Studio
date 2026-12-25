@@ -5,6 +5,10 @@ import type { RightsState } from "./RightsState";
 
 export type AssetRow = { id: string, name: string, category: Category, rights: RightsState, created_at: number, revision_count: number, 
 /**
+ * 첫 리비전. 변환은 항상 원본에서 시작한다.
+ */
+original_id: string, 
+/**
  * 최신 리비전.
  */
 revision_id: string, state: RevisionState, format: string, width: number | null, height: number | null, };

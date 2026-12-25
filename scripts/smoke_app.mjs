@@ -83,7 +83,7 @@ try {
   check("모르는 이미지 주소는 거부한다", (await image(`${made.id}/128`)) === null);
   check("경로를 넣은 주소는 거부한다", (await image("..%2f..%2fcatalog.db/full")) === null);
 
-  const projects = await run(`return cmd("project_list")`);
+  const projects = await run(`return (await cmd("project_list")).filter((p) => p.name === "시험")`);
   const preview = await run(`
     const recipe = await cmd("pipeline_recipe", { presetRevisionId: "${projects[0].preset_revision_id}" });
     const p = await cmd("pipeline_preview", { revisionId: "${original}", recipe });

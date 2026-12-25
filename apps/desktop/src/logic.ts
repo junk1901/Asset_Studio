@@ -1,0 +1,206 @@
+// 화면이 보여 줄 문구와 판단. 화면 부품과 Rust 호출을 쓰지 않는다.
+import type { AppError } from "./bindings/AppError";
+import type { AssetRow } from "./bindings/AssetRow";
+import type { Category } from "./bindings/Category";
+import type { Finding } from "./bindings/Finding";
+import type { ImportOutcome } from "./bindings/ImportOutcome";
+import type { Job } from "./bindings/Job";
+import type { JobKind } from "./bindings/JobKind";
+import type { JobState } from "./bindings/JobState";
+import type { NodeState } from "./bindings/NodeState";
+import type { Permission } from "./bindings/Permission";
+import type { RevisionState } from "./bindings/RevisionState";
+import type { RightsState } from "./bindings/RightsState";
+import type { SourceOrigin } from "./bindings/SourceOrigin";
+import type { UserAction } from "./bindings/UserAction";
+
+export const CATEGORY: Record<Category, string> = {
+  character: "캐릭터",
+  prop: "소품",
+  building: "건물",
+  tile: "타일",
+  ui: "UI",
+  vfx: "효과",
+  audio: "소리",
+  palette: "팔레트",
+  reference: "참고 자료",
+  base_mesh: "베이스 메시",
+  other: "기타",
+};
+export const ORIGIN: Record<SourceOrigin, string> = {
+  unknown: "모름",
+  self_made: "직접 제작",
+  store: "스토어·무료 배포",
+  ai_generated: "AI 생성",
+  editor: "편집 도구",
+  derived: "다른 에셋에서 만듦",
+};
+export const STATE: Record<RevisionState, string> = {
+  draft: "원본",
+  in_review: "검토 대기",
+  approved: "승인됨",
+  rejected: "반려됨",
+  superseded: "이전 승인본",
+};
+export const RIGHTS: Record<RightsState, string> = {
+  cleared: "확인됨",
+  review_required: "증빙 필요",
+  unknown: "확인 안 됨",
+  restricted: "사용 제한",
+};
+export const PERMISSION: Record<Permission, string> = {
+  unknown: "모름",
+  yes: "허용",
+  no: "금지",
+};
+export const OUTCOME: Record<ImportOutcome, string> = {
+  imported: "등록됨",
+  stored_only: "보관만",
+  duplicate: "이미 있음",
+  rejected: "실패",
+};
+export const ITEM_STATE: Record<NodeState, string> = {
+  pending: "기다리는 중",
+  running: "처리 중",
+  awaiting_review: "확인 필요",
+  succeeded: "완료",
+  failed: "실패",
+  cancelled: "취소됨",
+  skipped: "건너뜀",
+};
+const JOB_KIND: Record<JobKind, string> = {
+  import: "가져오기",
+  pipeline: "변환",
+  export: "내보내기",
+  maintenance: "정리",
+};
+const JOB_STATE: Record<JobState, string> = {
+  queued: "기다리는 중",
+  running: "실행 중",
+  awaiting_review: "확인 필요",
+  succeeded: "완료",
+  failed: "실패",
+  cancelled: "취소됨",
+  interrupted: "앱이 꺼져 중단됨",
+};
+const MISSING: Record<string, string> = {
+  license: "라이선스",
+  creator: "제작자",
+  name: "라이선스 이름",
+  source_url: "출처 주소",
+  commercial_use: "상업 이용 조건",
+  modification: "수정 조건",
+  attribution_text: "표시할 문구",
+  proof: "증빙 파일",
+};
+const HINT: Record<UserAction, string> = {
+  retry: "다시 시도해 주세요.",
+  choose_folder: "다른 폴더를 골라 주세요.",
+  update_app: "앱을 업데이트해 주세요.",
+  open_log: "앱 로그에 자세한 기록이 있습니다.",
+  pick_file: "다른 파일을 골라 주세요.",
+  keep_original_only: "보관만 하려면 읽지 못한 파일도 보관하기를 켜세요.",
+  refresh: "화면을 새로 열어 확인해 주세요.",
+  edit_input: "입력한 값을 고쳐 주세요.",
+  review_issues: "검사 결과를 확인해 주세요.",
+  review_rights: "출처와 라이선스를 확인해 주세요.",
+  confirm_overwrite: "바뀌는 파일을 확인해 주세요.",
+};
+
+export const hints = (e: AppError) => e.actions.map((a) => HINT[a]).join(" ");
+export const missingText = (missing: string[]) =>
+  missing.map((m) => MISSING[m] ?? m).join(", ");
+
+export const isPalette = (format: string) => ["gpl", "hex"].includes(format);
+export const isImage = (r: { width: number | null }) => r.width !== null;
+
+export function rowStatus(r: AssetRow): string {
+  if (isPalette(r.format)) return "팔레트";
+  if (!isImage(r)) return "보관만";
+  if (r.state !== "approved" || r.rights === "cleared") return STATE[r.state];
+  const rights = r.rights === "restricted" ? "사용 제한" : "권리 확인 필요";
+  return `${STATE.approved}, ${rights}`;
+}
+
+export const jobTitle = (j: Job) => `${JOB_KIND[j.kind]} ${j.total}개`;
+export const isActive = (s: JobState) => s === "queued" || s === "running";
+export const jobStatus = (j: Job) =>
+  j.state === "failed" && j.failed > 0
+    ? `${j.failed}개 실패`
+    : JOB_STATE[j.state];
+export function retryLabel(j: Job): string | null {
+  if (j.state === "failed") return `실패한 ${j.total - j.succeeded}개 다시`;
+  if (j.state === "interrupted" || j.state === "cancelled")
+    return j.total > j.succeeded
+      ? `남은 ${j.total - j.succeeded}개 계속`
+      : "마무리하기";
+  return null;
+}
+
+export function timeAgo(ms: number, now = Date.now()): string {
+  const minutes = Math.floor((now - ms) / 60_000);
+  if (minutes < 1) return "방금";
+  if (minutes < 60) return `${minutes}분 전`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}시간 전`;
+  return `${Math.floor(minutes / 1440)}일 전`;
+}
+
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)}KB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)}MB`;
+}
+
+export const openErrors = (findings: Finding[]) =>
+  findings.filter((f) => f.severity === "error");
+
+/** 지금 승인할 수 없는 이유. 마지막 확인은 Rust가 다시 한다. */
+export function approvalProblem(
+  findings: Finding[],
+  waived: string[],
+  note: string,
+): string | null {
+  const errors = openErrors(findings);
+  if (errors.some((f) => !waived.includes(f.rule_id)))
+    return "오류를 고치거나 예외로 허용해야 승인할 수 있습니다";
+  if (errors.length > 0 && !note.trim())
+    return "예외로 허용하는 사유를 적어 주세요";
+  return null;
+}
+
+export const ZOOMS = [1, 2, 4, 8, 16];
+/** 칸에 다 들어가는 가장 큰 배율. 1배로도 넘치면 1배다. */
+export const fitZoom = (paneW: number, paneH: number, w: number, h: number) =>
+  ZOOMS.findLast((z) => w * z <= paneW && h * z <= paneH) ?? 1;
+
+/** 방향키를 누른 뒤의 위치. 다른 키면 null이다. */
+export function moveFocus(
+  at: number,
+  key: string,
+  columns: number,
+  total: number,
+): number | null {
+  const last = total - 1;
+  switch (key) {
+    case "ArrowRight":
+      return Math.min(at + 1, last);
+    case "ArrowLeft":
+      return Math.max(at - 1, 0);
+    case "ArrowDown":
+      return Math.min(at + columns, last);
+    case "ArrowUp":
+      return at < columns ? at : at - columns;
+    case "Home":
+      return 0;
+    case "End":
+      return last;
+    default:
+      return null;
+  }
+}
+
+/** 이 이름 때문에 난 오류인지. Rust가 `이름` 또는 `이름: 이유`로 알려 준다. */
+export const errorAt = (e: AppError, path: string | null) =>
+  e.code === "EXPORT_PATH_INVALID" &&
+  path !== null &&
+  (e.detail === path || (e.detail?.startsWith(`${path}: `) ?? false));

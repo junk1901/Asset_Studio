@@ -5,8 +5,8 @@ use std::{
 };
 
 use studio_core::{
-    AppError, ErrorCode, ImportOptions, ImportOutcome, ImportReport, JobOutput, Result,
-    SupportGrade,
+    AppError, Category, ErrorCode, ImportOptions, ImportOutcome, ImportReport, JobOutput,
+    MediaKind, Result, SupportGrade,
 };
 use studio_processing::{
     Limits, Probe,
@@ -68,6 +68,12 @@ pub fn import_file(
         height: found.height,
         meta: found.meta,
     };
+    // 여러 파일에 같은 분류를 고르므로, 내용으로 확실히 아는 팔레트는 따로 분류한다.
+    let category = if media.kind == MediaKind::Palette {
+        Category::Palette
+    } else {
+        options.category
+    };
     let format = report.format.clone();
     staged.commit(&[&format], |tx, files| {
         if let Some(id) = asset::find_original(tx, &options.project_id, &files[0].hash)? {
@@ -81,7 +87,7 @@ pub fn import_file(
             tx,
             &asset::NewOriginal {
                 project_id: &options.project_id,
-                category: options.category,
+                category,
                 file_name: &report.file_name,
                 hash: &files[0].hash,
                 source: &options.source,
@@ -131,7 +137,7 @@ fn probe_file(path: &Path, name: &str, limits: &Limits) -> Result<Probe> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use studio_core::{Category, SourceInfo, SourceOrigin};
+    use studio_core::{SourceInfo, SourceOrigin};
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::project;
 
@@ -306,6 +312,19 @@ mod tests {
         );
         assert!(e.is_err());
         assert_eq!(env.count("asset"), 0);
+    }
+
+    #[test]
+    fn palette_files_are_filed_as_palettes() {
+        let env = Env::new();
+        let o = env.options(); // 캐릭터로 가져온다.
+        let r = env.import(&env.file("색.hex", b"ff0000\n"), &o);
+        let row = env
+            .lib
+            .read(|c| asset::detail(c, r.asset_id.as_deref().unwrap()))
+            .unwrap()
+            .row;
+        assert_eq!(row.category, Category::Palette);
     }
 
     #[test]

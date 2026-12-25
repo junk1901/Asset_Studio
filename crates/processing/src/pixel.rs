@@ -215,17 +215,20 @@ pub fn palette_map(im: &RgbaImage, palette: &[[u8; 3]]) -> Result<RgbaImage> {
     Ok(out)
 }
 
-/// 두 이미지의 다른 픽셀을 센다. 크기가 다르면 작은 쪽을 큰 쪽 크기로 늘려 비교한다.
-pub fn diff(a: &RgbaImage, b: &RgbaImage) -> DiffStats {
+/// 차이 그림에서 다른 픽셀에 칠하는 색. 스프라이트의 투명 표시로 쓰던 색이라 그림에 드물다.
+const MARK: Rgba<u8> = Rgba([255, 0, 255, 255]);
+
+/// 두 이미지의 다른 픽셀을 세고, 그 자리만 칠한 그림을 함께 돌려준다. 크기가 다르면 작은 쪽을
+/// 큰 쪽 크기로 늘려 비교한다.
+pub fn diff(a: &RgbaImage, b: &RgbaImage) -> (DiffStats, RgbaImage) {
     let (w, h) = (a.width().max(b.width()), a.height().max(b.height()));
     let fit = |im: &RgbaImage| imageops::resize(im, w, h, imageops::FilterType::Nearest);
     let scaled = a.dimensions() != b.dimensions();
     if scaled {
-        return DiffStats {
-            scaled,
-            ..diff(&fit(a), &fit(b))
-        };
+        let (stats, mask) = diff(&fit(a), &fit(b));
+        return (DiffStats { scaled, ..stats }, mask);
     }
+    let mut mask = RgbaImage::new(w, h);
     let mut max = 0;
     let mut changed = 0;
     let area = bounds(
@@ -241,17 +244,19 @@ pub fn diff(a: &RgbaImage, b: &RgbaImage) -> DiffStats {
                 max = max.max(d);
                 (d > 0).then(|| {
                     changed += 1;
+                    mask.put_pixel(x, y, MARK);
                     (x, y)
                 })
             }),
     );
-    DiffStats {
+    let stats = DiffStats {
         changed,
         total: u64::from(w) * u64::from(h),
         max_channel_diff: max,
         bounds: area,
         scaled,
-    }
+    };
+    (stats, mask)
 }
 
 /// 목록에 보여 줄 작은 그림. 이미 작으면 그대로 둔다. 결과물에는 쓰지 않는다.
@@ -519,18 +524,25 @@ mod tests {
     #[test]
     fn diff_counts_changed_pixels() {
         let a = RgbaImage::new(10, 10);
-        assert_eq!(diff(&a, &a).changed, 0);
+        assert_eq!(diff(&a, &a).0.changed, 0);
         let mut b = a.clone();
         b.put_pixel(2, 3, Rgba([0, 0, 0, 5]));
         b.put_pixel(7, 4, Rgba([0, 9, 0, 0]));
-        let d = diff(&a, &b);
+        let (d, mask) = diff(&a, &b);
+        let marked: Vec<_> = mask
+            .enumerate_pixels()
+            .filter(|(_, _, p)| p.0[3] > 0)
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        assert_eq!(marked, [(2, 3), (7, 4)], "세어 준 픽셀만 표시한다");
         assert_eq!(
             (d.changed, d.total, d.max_channel_diff, d.scaled),
             (2, 100, 9, false)
         );
         assert_eq!(d.bounds, Some([2, 3, 6, 2]));
         // 크기가 다르면 작은 쪽을 큰 쪽에 맞춘 뒤 비교한다.
-        let d = diff(&RgbaImage::new(5, 5), &b);
+        let (d, mask) = diff(&RgbaImage::new(5, 5), &b);
+        assert_eq!(mask.dimensions(), (10, 10));
         assert_eq!((d.changed, d.scaled), (2, true));
     }
 }

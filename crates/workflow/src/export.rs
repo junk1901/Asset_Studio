@@ -121,10 +121,10 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
             if r.state != RevisionState::Approved {
                 return Err(AppError::new(ErrorCode::NotApproved).with_detail(&r.file_name));
             }
+            let (name, category) = asset::label(db, &r.asset_id)?;
             let path = match item.path {
                 Some(path) => path,
                 None => {
-                    let (name, category) = asset::label(db, &r.asset_id)?;
                     let base = format!("{}/{}", category.as_str(), safe_file_name(&name));
                     let numbered = (2..).map(|n| format!("{base}_{n}.png"));
                     let mut names = std::iter::once(format!("{base}.png")).chain(numbered);
@@ -137,6 +137,7 @@ fn resolve_items(db: &Connection, request: &ExportRequest) -> Result<Vec<ExportP
             Ok(ExportPlanItem {
                 revision_id: r.id,
                 asset_id: r.asset_id,
+                asset_name: name,
                 path,
                 rights,
             })
@@ -663,6 +664,7 @@ mod tests {
             p.items.iter().map(|i| &i.revision_id).collect::<Vec<_>>(),
             [&c.id]
         );
+        assert_eq!(p.items[0].asset_name, "투수");
 
         let mut r = c.request();
         r.items = vec![ExportItemRequest {

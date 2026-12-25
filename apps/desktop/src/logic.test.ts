@@ -1,0 +1,180 @@
+import { describe, expect, test } from "vitest";
+import type { AssetRow } from "./bindings/AssetRow";
+import type { Finding } from "./bindings/Finding";
+import type { Job } from "./bindings/Job";
+import {
+  approvalProblem,
+  errorAt,
+  fitZoom,
+  hints,
+  jobStatus,
+  jobTitle,
+  moveFocus,
+  retryLabel,
+  rowStatus,
+  timeAgo,
+} from "./logic";
+
+const row: AssetRow = {
+  id: "a",
+  name: "투수",
+  category: "character",
+  rights: "cleared",
+  created_at: 0,
+  revision_count: 1,
+  original_id: "o",
+  revision_id: "r",
+  state: "draft",
+  format: "png",
+  width: 10,
+  height: 10,
+};
+const job: Job = {
+  id: "j",
+  kind: "import",
+  state: "running",
+  project_id: null,
+  total: 50,
+  succeeded: 48,
+  failed: 2,
+  created_at: 0,
+  finished_at: null,
+};
+const finding: Finding = {
+  rule_id: "palette.outside",
+  rule_version: 1,
+  severity: "error",
+  message: "팔레트에 없는 색이 있습니다",
+  evidence: { count: 14, first: [52, 31] },
+};
+
+describe("에셋 상태 문구", () => {
+  test("최신 결과의 상태를 쓴다", () => {
+    expect(rowStatus(row)).toBe("원본");
+    expect(rowStatus({ ...row, state: "in_review" })).toBe("검토 대기");
+    expect(rowStatus({ ...row, state: "approved" })).toBe("승인됨");
+    expect(rowStatus({ ...row, state: "rejected" })).toBe("반려됨");
+  });
+  test("승인되었어도 권리 문제를 함께 알린다", () => {
+    const approved = { ...row, state: "approved" } as const;
+    expect(rowStatus({ ...approved, rights: "unknown" })).toBe(
+      "승인됨, 권리 확인 필요",
+    );
+    expect(rowStatus({ ...approved, rights: "restricted" })).toBe(
+      "승인됨, 사용 제한",
+    );
+  });
+  test("변환할 수 없는 파일은 원본이라고 하지 않는다", () => {
+    const file = { ...row, width: null, height: null };
+    expect(rowStatus({ ...file, format: "psd" })).toBe("보관만");
+    expect(rowStatus({ ...file, format: "gpl", category: "palette" })).toBe(
+      "팔레트",
+    );
+    expect(rowStatus({ ...file, format: "hex" })).toBe("팔레트");
+  });
+});
+
+describe("작업", () => {
+  test("제목과 상태", () => {
+    expect(jobTitle(job)).toBe("가져오기 50개");
+    expect(jobStatus(job)).toBe("실행 중");
+    expect(jobStatus({ ...job, state: "failed" })).toBe("2개 실패");
+    expect(jobStatus({ ...job, state: "failed", failed: 0 })).toBe("실패");
+    expect(jobStatus({ ...job, state: "interrupted" })).toBe(
+      "앱이 꺼져 중단됨",
+    );
+  });
+  test("다시 할 일이 있을 때만 버튼 이름이 있다", () => {
+    expect(retryLabel(job)).toBeNull();
+    expect(retryLabel({ ...job, state: "succeeded" })).toBeNull();
+    expect(retryLabel({ ...job, state: "failed" })).toBe("실패한 2개 다시");
+    // 마지막 항목을 끝낸 직후 앱이 꺼진 작업
+    expect(
+      retryLabel({ ...job, state: "interrupted", total: 1, succeeded: 1 }),
+    ).toBe("마무리하기");
+    expect(
+      retryLabel({
+        ...job,
+        state: "interrupted",
+        total: 300,
+        succeeded: 128,
+        failed: 0,
+      }),
+    ).toBe("남은 172개 계속");
+  });
+  test("지난 시간", () => {
+    const now = 1_000_000_000_000;
+    expect(timeAgo(now - 5_000, now)).toBe("방금");
+    expect(timeAgo(now - 10 * 60_000, now)).toBe("10분 전");
+    expect(timeAgo(now - 3 * 3_600_000, now)).toBe("3시간 전");
+    expect(timeAgo(now - 2 * 86_400_000, now)).toBe("2일 전");
+  });
+});
+
+describe("승인 조건", () => {
+  test("오류가 없으면 바로 승인할 수 있다", () => {
+    expect(approvalProblem([], [], "")).toBeNull();
+    expect(
+      approvalProblem([{ ...finding, severity: "warn" }], [], ""),
+    ).toBeNull();
+  });
+  test("오류는 예외로 고르고 사유를 적어야 한다", () => {
+    expect(approvalProblem([finding], [], "사유")).toContain("예외");
+    expect(approvalProblem([finding], ["palette.outside"], "  ")).toContain(
+      "사유",
+    );
+    expect(
+      approvalProblem([finding], ["palette.outside"], "의도한 색"),
+    ).toBeNull();
+  });
+});
+
+test("배율은 칸에 들어가는 가장 큰 정수배다", () => {
+  expect(fitZoom(600, 500, 128, 128)).toBe(2);
+  expect(fitZoom(600, 520, 128, 128)).toBe(4);
+  expect(fitZoom(600, 500, 1024, 1536)).toBe(1);
+  expect(fitZoom(9000, 9000, 16, 16)).toBe(16);
+  expect(fitZoom(0, 0, 16, 16)).toBe(1);
+});
+
+test("방향키는 목록 밖으로 나가지 않는다", () => {
+  expect(moveFocus(0, "ArrowRight", 6, 20)).toBe(1);
+  expect(moveFocus(0, "ArrowLeft", 6, 20)).toBe(0);
+  expect(moveFocus(3, "ArrowDown", 6, 20)).toBe(9);
+  expect(moveFocus(17, "ArrowDown", 6, 20)).toBe(19);
+  expect(moveFocus(3, "ArrowUp", 6, 20)).toBe(3);
+  expect(moveFocus(5, "Home", 6, 20)).toBe(0);
+  expect(moveFocus(5, "End", 6, 20)).toBe(19);
+  expect(moveFocus(5, "a", 6, 20)).toBeNull();
+});
+
+test("내보내기 이름 오류는 그 이름을 쓴 줄에서 보여 준다", () => {
+  const error = (detail: string) => ({
+    code: "EXPORT_PATH_INVALID" as const,
+    message: "",
+    detail,
+    retriable: false,
+    actions: [],
+  });
+  expect(errorAt(error("a/../b.png"), "a/../b.png")).toBe(true);
+  expect(errorAt(error("a.txt: 확장자는 .png여야 합니다"), "a.txt")).toBe(true);
+  expect(errorAt(error("a.png"), "b.png")).toBe(false);
+  expect(errorAt(error("a.png"), null)).toBe(false);
+  expect(errorAt({ ...error("a.png"), code: "NOT_FOUND" }, "a.png")).toBe(
+    false,
+  );
+});
+
+test("오류에 맞는 다음 행동을 문장으로 알려 준다", () => {
+  expect(
+    hints({
+      code: "FILE_TRUNCATED",
+      message: "",
+      detail: null,
+      retriable: false,
+      actions: ["pick_file", "keep_original_only"],
+    }),
+  ).toBe(
+    "다른 파일을 골라 주세요. 보관만 하려면 읽지 못한 파일도 보관하기를 켜세요.",
+  );
+});
