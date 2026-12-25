@@ -11,10 +11,7 @@ import { ipc } from "./ipc";
 import { CATEGORY, money, SERVICE, STYLES } from "./logic";
 import { CheckBox, Choice, ErrorBox, Labeled, TextField } from "./ui";
 
-const SERVICES = Object.fromEntries(
-  Object.keys(STYLES).map((s) => [s, SERVICE[s as Service]]),
-) as Partial<Record<Service, string>>;
-const firstStyle = (s: Service) => Object.keys(STYLES[s] ?? {})[0] ?? "";
+const firstStyle = (s: Service) => Object.keys(STYLES[s])[0] ?? "";
 
 export function GenerateScreen({ project, go, notify }: Screen) {
   const services = useQuery({
@@ -77,20 +74,20 @@ export function GenerateScreen({ project, go, notify }: Screen) {
         <Choice
           label="서비스"
           value={form.service}
-          options={SERVICES}
+          options={SERVICE}
           onChange={(service) =>
             change({ service, style: firstStyle(service) })
           }
         />
         <Choice
-          label="그림체"
+          label={form.service === "pixellab" ? "시점" : "그림체"}
           value={form.style}
-          options={STYLES[form.service] ?? {}}
+          options={STYLES[form.service]}
           onChange={(style) => change({ style })}
         />
         <Labeled
           label="설명"
-          hint={`비용을 확인할 때도 이 내용이 ${name}에 전달됩니다. 영어로 적으면 더 잘 알아듣습니다.`}
+          hint={`${form.service === "retro_diffusion" ? "비용을 확인할 때도" : "만들 때"} 이 내용이 ${name}에 전달됩니다. 영어로 적으면 더 잘 알아듣습니다.`}
         >
           <textarea
             className="field"
@@ -144,11 +141,16 @@ export function GenerateScreen({ project, go, notify }: Screen) {
       <ErrorBox error={error ?? services.error} />
       {price && (
         <section className="panel space-y-3" aria-live="polite">
-          <h2>{money(price.micros)}가 듭니다</h2>
+          <h2>
+            {price.guessed && "많아야 약 "}
+            {money(price.micros)}가 듭니다
+          </h2>
           {price.balance !== null && <p>남은 돈: {money(price.balance)}</p>}
           <p>
-            {name}에 {form.width} × {form.height} 그림 한 장을 부탁합니다. 이
-            금액보다 비싸지면 보내지 않습니다.
+            {name}에 {form.width} × {form.height} 그림 한 장을 부탁합니다.{" "}
+            {price.guessed
+              ? `${name}은 미리 비용을 알려 주지 않아 가격표로 어림했습니다. 실제 금액은 다를 수 있고, 만든 뒤에 기록합니다. 구독 중이면 구독 횟수를 먼저 씁니다.`
+              : "이 금액보다 비싸지면 보내지 않습니다."}
           </p>
           <button
             type="button"

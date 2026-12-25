@@ -9,6 +9,7 @@ use ureq::Agent;
 
 use crate::http;
 
+mod pixellab;
 mod retro_diffusion;
 
 /// API 키. 화면, 로그, DB에 나가지 않도록 내용을 보여 주는 길을 이 크레이트 안에만 둔다.
@@ -138,9 +139,7 @@ impl Services {
                 &base(retro_diffusion::BASE),
                 key,
             ))),
-            Service::PixelLab => {
-                Err(AppError::new(ErrorCode::InvalidState).with_detail("아직 연결하지 않았습니다"))
-            }
+            Service::PixelLab => Ok(Box::new(pixellab::connect(&base(pixellab::BASE), key))),
         }
     }
 }
