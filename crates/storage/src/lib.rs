@@ -4,6 +4,7 @@ pub mod asset;
 mod blob;
 mod library;
 mod migrate;
+pub mod preset;
 pub mod project;
 
 pub use blob::{Source, Staged, Stored};

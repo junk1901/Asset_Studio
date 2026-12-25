@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AppError, Category, ImportOutcome, SourceOrigin, SupportGrade};
+use crate::{AppError, Category, ImportOutcome, SourceOrigin, StylePreset, SupportGrade};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -67,4 +67,16 @@ pub struct DiffStats {
     pub bounds: Option<[u32; 4]>,
     /// 크기가 달라 한쪽을 늘려서 비교했다.
     pub scaled: bool,
+}
+
+/// 저장된 프리셋 리비전. `spec`은 바뀌지 않는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PresetRevision {
+    pub id: String,
+    pub preset_id: String,
+    pub name: String,
+    pub seq: u32,
+    pub spec: StylePreset,
+    pub created_at: i64,
 }

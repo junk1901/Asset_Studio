@@ -32,6 +32,8 @@ macro_rules! str_enum {
     };
 }
 
+pub(crate) use str_enum;
+
 str_enum!(Category {
     Character = "character", Prop = "prop", Building = "building", Tile = "tile", Ui = "ui",
     Vfx = "vfx", Audio = "audio", Palette = "palette", Reference = "reference",

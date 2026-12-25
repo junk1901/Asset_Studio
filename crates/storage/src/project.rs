@@ -74,6 +74,20 @@ pub fn set_archived(db: &Connection, id: &str, archived: bool) -> Result<()> {
     )
 }
 
+/// 프로젝트가 쓸 프리셋 리비전을 고정한다. 프리셋에 새 리비전이 생겨도 따라가지 않는다.
+pub fn set_preset(db: &Connection, id: &str, preset_revision_id: Option<&str>) -> Result<()> {
+    if let Some(revision) = preset_revision_id {
+        crate::preset::get(db, revision)?;
+    }
+    expect_one(
+        db.execute(
+            "UPDATE project SET preset_revision_id = ?2 WHERE id = ?1",
+            params![id, preset_revision_id],
+        )?,
+        id,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
