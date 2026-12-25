@@ -11,8 +11,8 @@
   "app": {
     "windows": [{ "label": "main", "title": "Asset Studio", "width": 1280, "height": 800, "minWidth": 960, "minHeight": 600 }],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' http://thumb.localhost http://preview.localhost http://model.localhost blob: data:; media-src http://sound.localhost; connect-src ipc: http://ipc.localhost http://model.localhost blob: data:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
-      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' http://thumb.localhost http://preview.localhost http://model.localhost blob: data:; media-src http://sound.localhost; connect-src ipc: http://ipc.localhost http://model.localhost blob: data: ws://localhost:1420"
+      "csp": "default-src 'self'; img-src 'self' http://thumb.localhost http://preview.localhost http://model.localhost blob:; media-src http://sound.localhost; connect-src ipc: http://ipc.localhost http://model.localhost blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' http://thumb.localhost http://preview.localhost http://model.localhost blob:; media-src http://sound.localhost; connect-src ipc: http://ipc.localhost http://model.localhost blob: ws://localhost:1420"
     }
   },
   "bundle": {

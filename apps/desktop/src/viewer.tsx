@@ -36,11 +36,19 @@ import type { Place } from "./logic";
 /** 모델과 함께 쓰는 파일을 읽어 1이 1m이고 Y축이 위인 모양으로 만든다. */
 async function load(id: string, format: string, manager: LoadingManager) {
   const base = modelUrl(id);
-  manager.setURLModifier((url) =>
-    url.startsWith(base)
-      ? modelUrl(id, url.slice(base.length), format === "gltf")
-      : url,
-  );
+  const inside: string[] = [];
+  manager.setURLModifier((url) => {
+    if (url.startsWith(base))
+      return modelUrl(id, url.slice(base.length), format === "gltf");
+    // 앱은 `data:` 주소를 막아 두었다. glTF에 글로 든 내용은 앱 안의 주소로 바꾼다.
+    const [head = "", body] = url.split(";base64,", 2);
+    if (!head.startsWith("data:") || !body) return url;
+    const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+    inside.push(
+      URL.createObjectURL(new Blob([bytes], { type: head.slice(5) })),
+    );
+    return inside.at(-1) ?? url;
+  });
   manager.addHandler(/\.tga$/i, new TGALoader(manager));
   if (format === "fbx") {
     const model = await new FBXLoader(manager).loadAsync(base);
@@ -49,7 +57,11 @@ async function load(id: string, format: string, manager: LoadingManager) {
     return model;
   }
   if (format !== "obj")
-    return (await new GLTFLoader(manager).loadAsync(base)).scene;
+    try {
+      return (await new GLTFLoader(manager).loadAsync(base)).scene;
+    } finally {
+      inside.forEach(URL.revokeObjectURL);
+    }
   const text = (await new FileLoader(manager).loadAsync(base)) as string;
   const loader = new OBJLoader(manager);
   const name = /^\s*mtllib\s+(.+)$/m.exec(text)?.[1]?.trim();
