@@ -56,7 +56,23 @@ pub fn library_create(app: AppHandle, s: S, token: Option<String>) -> Result<Lib
     Ok(library_info(&app, &s))
 }
 
+/// 화면 검사(`scripts/smoke_ui.mjs`)는 파일 창을 누를 수 없다. 개발 빌드에서만 환경 변수가 가리키는
+/// 파일에 적힌 경로를 사용자가 고른 것으로 본다. 배포 빌드에는 들어가지 않는다.
+#[cfg(debug_assertions)]
+fn picked_by_test() -> Option<Vec<std::path::PathBuf>> {
+    let list = std::fs::read_to_string(std::env::var_os("STUDIO_TEST_PICK")?).ok()?;
+    Some(list.lines().map(Into::into).collect())
+}
+
+#[cfg(not(debug_assertions))]
+fn picked_by_test() -> Option<Vec<std::path::PathBuf>> {
+    None
+}
+
 fn pick_folder(app: &AppHandle, s: &App, title: &str) -> Result<Option<Picked>> {
+    if let Some(paths) = picked_by_test() {
+        return Ok(Some(s.remember(paths)));
+    }
     let Some(folder) = dialog(app).set_title(title).blocking_pick_folder() else {
         return Ok(None);
     };
@@ -92,6 +108,9 @@ pub fn project_update(s: S, id: String, change: ProjectChange) -> Result<Project
 
 #[tauri::command(async)]
 pub fn pick_files(app: AppHandle, s: S) -> Result<Option<Picked>> {
+    if let Some(paths) = picked_by_test() {
+        return Ok(Some(s.remember(paths)));
+    }
     let Some(files) = dialog(&app).set_title("파일 선택").blocking_pick_files() else {
         return Ok(None);
     };

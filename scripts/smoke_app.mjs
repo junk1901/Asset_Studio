@@ -3,60 +3,10 @@
 // 먼저 실행: npm --prefix apps/desktop run build
 //           cargo build -p asset-studio --features tauri/custom-protocol
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { check, sleep, withApp } from "./app_driver.mjs";
 
-const exe = process.argv[2] ?? "target/debug/asset-studio.exe";
-const port = 9333;
-const temp = mkdtempSync(join(tmpdir(), "asset-studio-smoke-"));
-const library = join(temp, "예제 라이브러리");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let failed = 0;
-function check(name, ok, detail = "") {
-  console.log(`${ok ? "통과" : "실패"}  ${name}${ok ? "" : `: ${JSON.stringify(detail)}`}`);
-  if (!ok) failed++;
-}
-
-execFileSync(
-  "cargo",
-  ["test", "-q", "-p", "studio-workflow", "make_demo_library", "--", "--ignored"],
-  { env: { ...process.env, STUDIO_DEMO_DIR: library }, stdio: ["ignore", "ignore", "inherit"] },
-);
-
-const app = spawn(exe, ["--library", library], {
-  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
-});
-const exited = new Promise((r) => app.on("exit", r));
-
-try {
-  let page;
-  for (let i = 0; i < 100 && !page; i++) {
-    await sleep(200);
-    const list = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json(), () => []);
-    page = list.find((t) => t.type === "page" && t.url.includes("tauri.localhost"));
-  }
-  if (!page) throw new Error("앱 화면이 뜨지 않았습니다");
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((r, x) => Object.assign(socket, { onopen: r, onerror: x }));
-  const waiting = new Map();
-  socket.onmessage = (m) => {
-    const message = JSON.parse(m.data);
-    waiting.get(message.id)?.(message);
-  };
-  let next = 0;
-  const run = async (code) => {
-    const id = ++next;
-    const reply = new Promise((r) => waiting.set(id, r));
-    const expression = `(async () => { ${code} })()`;
-    const params = { expression, awaitPromise: true, returnByValue: true };
-    socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params }));
-    const { result, error } = await reply;
-    if (error || result.exceptionDetails) throw new Error(JSON.stringify(error ?? result.result));
-    return result.result.value;
-  };
+await withApp(9333, async ({ app, exe, exited, library, run }) => {
   await run(`
-    for (let i = 0; !document.querySelector("h1") && i < 50; i++) await new Promise(r => setTimeout(r, 100));
     window.cmd = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
     window.tryCmd = (name, args) => cmd(name, args).then(v => ({ ok: v }), e => ({ error: e.code ?? String(e) }));
     window.load = (url) => new Promise(r => {
@@ -70,7 +20,8 @@ try {
   const info = await run(`return cmd("library_status")`);
   check("예제 라이브러리를 연다", info.root === library && info.problem === null, info);
 
-  const page1 = await run(`return cmd("asset_list", { filter: { project_id: null, category: null, rights: null, state: null }, after: null })`);
+  const projects = await run(`return (await cmd("project_list")).filter((p) => p.name === "시험")`);
+  const page1 = await run(`return cmd("asset_list", { filter: { project_id: "${projects[0].id}", category: null, rights: null, state: null }, after: null })`);
   check("에셋 목록을 읽는다", page1.total === 4 && page1.rows.length === 4, page1);
   const [made] = page1.rows;
   check("한글 이름이 그대로 온다", made.name === "예제 2" && made.revision_count === 2, made);
@@ -83,7 +34,6 @@ try {
   check("모르는 이미지 주소는 거부한다", (await image(`${made.id}/128`)) === null);
   check("경로를 넣은 주소는 거부한다", (await image("..%2f..%2fcatalog.db/full")) === null);
 
-  const projects = await run(`return (await cmd("project_list")).filter((p) => p.name === "시험")`);
   const preview = await run(`
     const recipe = await cmd("pipeline_recipe", { presetRevisionId: "${projects[0].preset_revision_id}" });
     const p = await cmd("pipeline_preview", { revisionId: "${original}", recipe });
@@ -112,8 +62,6 @@ try {
   }
   const remote = await run(`return fetch("https://example.com").then(() => "열림", () => "막힘")`);
   check("외부 주소에 접속할 수 없다", remote === "막힘");
-  socket.close();
-
   const second = spawn(exe, ["--library", library]);
   const code = await Promise.race([new Promise((r) => second.on("exit", r)), sleep(10000).then(() => "살아 있음")]);
   check("두 번째 실행은 바로 끝난다", code === 0, code);
@@ -123,11 +71,4 @@ try {
   execFileSync("taskkill", ["/PID", String(app.pid)], { stdio: "ignore" });
   const closed = await Promise.race([exited, sleep(10000).then(() => "살아 있음")]);
   check("창을 닫으면 정상 종료한다", closed === 0, closed);
-} catch (e) {
-  check("실행", false, String(e));
-} finally {
-  if (app.exitCode === null) app.kill();
-  await sleep(500);
-  rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
-}
-process.exit(failed ? 1 : 0);
+});
