@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use studio_core::{
@@ -15,6 +15,20 @@ use studio_processing::{
 use studio_storage::{Library, Source, asset};
 
 use crate::Item;
+
+/// 경로가 길면 Windows 파일 창은 `그림20~1.png` 같은 짧은 이름을 준다. 원래 이름으로 바꾼다.
+pub fn long_path(path: PathBuf) -> PathBuf {
+    if !path.to_string_lossy().contains('~') {
+        return path;
+    }
+    let Ok(full) = fs::canonicalize(&path) else {
+        return path;
+    };
+    match full.to_string_lossy().strip_prefix(r"\\?\") {
+        Some(plain) if !plain.starts_with("UNC") => plain.into(),
+        _ => path,
+    }
+}
 
 /// 파일 하나를 가져온다. 파일이 잘못된 경우는 보고서의 `error`로, 라이브러리 문제와 취소는
 /// `Err`로 돌려준다. 앞의 경우에는 나머지 파일을 계속 처리할 수 있다.
@@ -136,7 +150,6 @@ fn probe_file(path: &Path, name: &str, limits: &Limits) -> Result<Probe> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use studio_core::{SourceInfo, SourceOrigin};
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::project;
@@ -191,6 +204,23 @@ mod tests {
             Rgba([x as u8, y as u8, 3, 255])
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn tc_m24_05_short_names_become_real_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("a long picture name.png");
+        fs::write(&real, b"x").unwrap();
+        let short = dir.path().join("ALONGP~1.PNG");
+        if !short.exists() {
+            return; // 짧은 이름을 만들지 않는 드라이브
+        }
+        let found = long_path(short);
+        assert_eq!(found.file_name(), real.file_name());
+        assert!(!found.to_string_lossy().starts_with(r"\\?\"));
+
+        let plain = dir.path().join("없는~파일.png");
+        assert_eq!(long_path(plain.clone()), plain, "없는 파일은 그대로 둔다");
     }
 
     #[test]

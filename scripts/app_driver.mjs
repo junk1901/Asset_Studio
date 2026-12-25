@@ -3,6 +3,9 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
+
+const shots = process.env.STUDIO_SHOTS;
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
@@ -11,17 +14,45 @@ export function check(name, ok, detail = "") {
   if (!ok) failed++;
 }
 
-/** `body`에 앱을 다루는 함수들을 넘긴다. 끝나면 앱과 임시 폴더를 정리하고 결과 코드로 끝낸다. */
-export async function withApp(port, body) {
-  const exe = process.argv[2] ?? "target/debug/asset-studio.exe";
+/** 가운데에 반투명한 원이 있는 정사각형 PNG. */
+export function png(size) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(size, 0);
+  head.writeUInt32BE(size, 4);
+  head.set([8, 6], 8);
+  const rows = Buffer.alloc((size * 4 + 1) * size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const far = Math.hypot(x - size / 2, y - size / 2) / (size / 2);
+      rows.set([200, x, y, far < 0.7 ? 255 : far < 0.9 ? 150 : 0], y * (size * 4 + 1) + 1 + x * 4);
+    }
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([signature, chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/**
+ * `body`에 앱을 다루는 함수들을 넘긴다. 끝나면 앱과 임시 폴더를 정리하고 결과 코드로 끝낸다.
+ * `libraryIn(temp)`이 라이브러리 폴더를 정하면 예제를 만들지 않고 빈 라이브러리로 시작한다.
+ */
+export async function withApp(port, body, { exe = "target/debug/asset-studio.exe", libraryIn } = {}) {
+  exe = process.argv[2] ?? exe;
   const temp = mkdtempSync(join(tmpdir(), "asset-studio-smoke-"));
-  const library = join(temp, "예제 라이브러리");
+  const library = libraryIn ? libraryIn(temp) : join(temp, "예제 라이브러리");
   const pickFile = join(temp, "pick.txt");
-  execFileSync(
-    "cargo",
-    ["test", "-q", "-p", "studio-workflow", "make_demo_library", "--", "--ignored"],
-    { env: { ...process.env, STUDIO_DEMO_DIR: library }, stdio: ["ignore", "ignore", "inherit"] },
-  );
+  if (!libraryIn)
+    execFileSync(
+      "cargo",
+      ["test", "-q", "-p", "studio-workflow", "make_demo_library", "--", "--ignored"],
+      { env: { ...process.env, STUDIO_DEMO_DIR: library }, stdio: ["ignore", "ignore", "inherit"] },
+    );
   const app = spawn(exe, ["--library", library], {
     env: {
       ...process.env,
@@ -74,8 +105,44 @@ export async function withApp(port, body) {
       if (i === 100) throw new Error("첫 화면이 그려지지 않았습니다");
       await sleep(100);
     }
+    await run(`
+      const all = (css, root = document) => [...root.querySelectorAll(css)];
+      window.cmd = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
+      window.wait = async (what, f) => {
+        for (let i = 0; i < 80; i++) {
+          const v = await f();
+          if (v) return v;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        throw new Error("기다리다 멈춤: " + what + "\\n" + document.body.innerText.slice(0, 1500));
+      };
+      window.scope = () => document.querySelector("dialog[open]") ?? document.body;
+      window.button = (text) => all("button", scope()).find((b) => (b.innerText.trim() || b.ariaLabel) === text && !b.disabled);
+      window.press = async (text) => (await wait("버튼 " + text, () => button(text))).click();
+      window.see = (text) => wait("글 " + text, () => scope().textContent.includes(text));
+      window.heading = (text) => wait("제목 " + text, () => all("h1").some((h) => h.textContent === text));
+      window.control = (name) => wait("입력 " + name, () => all("input,select,textarea", scope()).find((el) =>
+        el.ariaLabel === name || el.labels?.[0]?.textContent.startsWith(name)));
+      window.fill = async (name, value) => {
+        const el = await control(name);
+        if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === value))
+          value = [...el.options].find((o) => o.text === value || o.text.endsWith(": " + value)).value;
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
+        el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+        el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      };
+      window.tick = async (name) => (await control(name)).click();
+      window.tile = (name) => wait("에셋 " + name, () => all('[role="option"]').find((t) => t.innerText.includes(name)));
+      window.openTile = async (name) => (await tile(name)).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      window.all = all;`);
+    const shot = async (name) => {
+      if (!shots) return;
+      await sleep(400);
+      const { data } = await send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+    };
     const pick = (...paths) => writeFileSync(pickFile, paths.join("\n"));
-    await body({ app, exe, exited, library, temp, send, run, pick, problems });
+    await body({ app, exe, exited, library, temp, send, run, shot, pick, problems });
     socket.close();
   } catch (e) {
     check("실행", false, String(e));

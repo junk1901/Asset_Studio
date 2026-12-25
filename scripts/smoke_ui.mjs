@@ -5,72 +5,9 @@
 // STUDIO_SHOTS에 폴더를 주면 화면 사진을 남긴다.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { crc32, deflateSync } from "node:zlib";
-import { check, sleep, withApp } from "./app_driver.mjs";
+import { check, png, withApp } from "./app_driver.mjs";
 
-/** 가운데에 반투명한 원이 있는 정사각형 PNG. */
-function png(size) {
-  const chunk = (type, data) => {
-    const body = Buffer.concat([Buffer.from(type), data]);
-    const out = Buffer.alloc(body.length + 8);
-    out.writeUInt32BE(data.length, 0);
-    body.copy(out, 4);
-    out.writeUInt32BE(crc32(body), body.length + 4);
-    return out;
-  };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(size, 0);
-  head.writeUInt32BE(size, 4);
-  head.set([8, 6], 8);
-  const rows = Buffer.alloc((size * 4 + 1) * size);
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      const far = Math.hypot(x - size / 2, y - size / 2) / (size / 2);
-      rows.set([200, x, y, far < 0.7 ? 255 : far < 0.9 ? 150 : 0], y * (size * 4 + 1) + 1 + x * 4);
-    }
-  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  return Buffer.concat([signature, chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
-}
-
-const shots = process.env.STUDIO_SHOTS;
-
-await withApp(9334, async ({ temp, send, run, pick, problems }) => {
-  await run(`
-    const all = (css, root = document) => [...root.querySelectorAll(css)];
-    window.cmd = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
-    window.wait = async (what, f) => {
-      for (let i = 0; i < 80; i++) {
-        const v = await f();
-        if (v) return v;
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      throw new Error("기다리다 멈춤: " + what + "\\n" + document.body.innerText.slice(0, 1500));
-    };
-    window.scope = () => document.querySelector("dialog[open]") ?? document.body;
-    window.button = (text) => all("button", scope()).find((b) => (b.innerText.trim() || b.ariaLabel) === text && !b.disabled);
-    window.press = async (text) => (await wait("버튼 " + text, () => button(text))).click();
-    window.see = (text) => wait("글 " + text, () => scope().textContent.includes(text));
-    window.heading = (text) => wait("제목 " + text, () => all("h1").some((h) => h.textContent === text));
-    window.control = (name) => wait("입력 " + name, () => all("input,select,textarea", scope()).find((el) =>
-      el.ariaLabel === name || el.labels?.[0]?.textContent.startsWith(name)));
-    window.fill = async (name, value) => {
-      const el = await control(name);
-      if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === value))
-        value = [...el.options].find((o) => o.text === value || o.text.endsWith(": " + value)).value;
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
-      el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
-      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-    };
-    window.tick = async (name) => (await control(name)).click();
-    window.tile = (name) => wait("에셋 " + name, () => all('[role="option"]').find((t) => t.innerText.includes(name)));
-    window.openTile = async (name) => (await tile(name)).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    window.all = all;`);
-  const shot = async (name) => {
-    if (!shots) return;
-    await sleep(400);
-    const { data } = await send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
-  };
+await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const key = async (name, code) => {
     for (const type of ["keyDown", "keyUp"])
       await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code });

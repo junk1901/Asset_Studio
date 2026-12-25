@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use studio_core::{AppError, ErrorCode, Result};
 
 use crate::migrate::{MIGRATIONS, migrate, version};
@@ -61,7 +61,13 @@ impl Library {
             TryLockError::Error(e) => e.into(),
         })?;
 
-        let mut db = Connection::open(root.join(CATALOG))?;
+        // SQLite는 260자를 넘는 경로를 스스로 다루지 못한다. `\\?\` 형식의 경로와 긴 경로용 VFS를 쓴다.
+        let full = fs::canonicalize(root)?;
+        let mut db = Connection::open_with_flags_and_vfs(
+            full.join(CATALOG),
+            OpenFlags::default(),
+            "win32-longpath",
+        )?;
         // 더 새로운 버전이면 파일을 전혀 바꾸지 않고 끝내야 하므로 가장 먼저 확인한다.
         if version(&db)? > MIGRATIONS.len() {
             return Err(ErrorCode::LibraryTooNew.into());
@@ -74,7 +80,7 @@ impl Library {
         db.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
         )?;
-        migrate(&mut db, root, MIGRATIONS)?;
+        migrate(&mut db, &full, MIGRATIONS)?;
         let lib = Self {
             root: root.to_owned(),
             db: Mutex::new(db),
@@ -117,6 +123,20 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tc_m24_05_works_in_a_300_character_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut root = dir.path().to_owned();
+        while root.to_string_lossy().chars().count() < 300 {
+            root.push("한글 폴더 이름이 아주 깁니다");
+        }
+        drop(Library::create(&root).unwrap());
+        let lib = Library::open(&root).unwrap();
+        lib.write(|tx| crate::project::create(tx, "시험", ""))
+            .unwrap();
+        assert_eq!(lib.root(), root);
+    }
 
     #[test]
     fn tc_m01_03_second_open_is_locked() {
