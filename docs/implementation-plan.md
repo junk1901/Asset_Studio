@@ -1,13 +1,13 @@
 # 구현 계획
 
 - 기준일: 2026-12-25 · 상태: **1단계 승인됨(2026-12-25).** 이후 단계는 시작 전에 다시 승인받는다.
-- 요구사항 133개, 작업 71개. 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
+- 요구사항 134개, 작업 72개(보류한 API 연동 포함). 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
 
 ## 1. 순서를 정한 기준
 
 1. 매일 쓰는 흐름(가져오기 → 변환 → 승인 → 내보내기)을 먼저 끝까지 잇는다.
 2. **3D→2D 렌더링을 3D 생성보다 먼저** 만든다. 무료이고 결과를 예측할 수 있으며 외부에서 만든 GLB만으로 가치가 있다.
-3. 유료 API는 보호 장치(견적·승인·중복 방지)를 만든 뒤에 연결한다.
+3. 3D 생성 서비스는 웹 구독으로 쓴다. 앱은 올릴 자료를 준비하고 결과를 받아 등록한다. 유료 API 연결은 보류한다([ADR-0013](adr/0013-subscription-web-services.md)).
 4. 품질이 불확실한 방식은 벤치마크 결과로 기본값을 정한다.
 
 핸드오프의 0~6단계 번호는 유지하고 3단계만 3A·3B·3C로 나눴다.
@@ -122,15 +122,16 @@ npm run typecheck && npm run lint && npm test && npm run build
 | T3B-04 | 깊이 추정·노멀 유도 | T2-08, 모델 다운로드 승인 | adapters::onnx::depth, processing::maps | M | REQ-M05-09 |
 | T3B-05 | 턴테이블 처리 | T3B-03, FFmpeg 설치 승인 | adapters::ffmpeg, processing::turntable | L | REQ-M02-09, REQ-M20-05 |
 | T3B-06 | 공급자 규격 선언·뷰 자동 선택 | T3B-03 | adapters::provider::spec | M | REQ-M18-03 |
-| T3B-07 | 유료 호출 보호(견적·승인·키·중복 방지) | T3B-06 | adapters::provider::guard | M | REQ-M18-04, REQ-M18-05, REQ-M18-06, REQ-M22-04 |
-| T3B-08 | Tripo V3 어댑터 | T3B-07 | adapters::provider::tripo | M | REQ-M18-07 |
-| T3B-09 | Meshy v2 어댑터 | T3B-07 | adapters::provider::meshy | M | REQ-M18-08 |
-| T3B-11 | 제작 방식 벤치마크 실행 | T3B-08, T3A-04, 비용 승인 | docs/benchmarks/ 결과 | M | REQ-M20-07 |
-| T3B-12 | 파이프라인 A–D 템플릿 | T3B-05, T3B-08 | templates/A–D.json | S | REQ-M17-07 |
+| T3B-07 | (보류, ADR-0013) 유료 호출 보호(견적·승인·키·중복 방지) | T3B-06 | adapters::provider::guard | M | REQ-M18-04, REQ-M18-05, REQ-M18-06 |
+| T3B-08 | (보류, ADR-0013) Tripo V3 어댑터 | T3B-07 | adapters::provider::tripo | M | REQ-M18-07 |
+| T3B-09 | (보류, ADR-0013) Meshy v2 어댑터 | T3B-07 | adapters::provider::meshy | M | REQ-M18-08 |
+| T3B-11 | 제작 방식 벤치마크 실행 | T3B-13, T3A-04, 비용 승인 | docs/benchmarks/ 결과 | M | REQ-M20-07 |
+| T3B-12 | 파이프라인 A–D 템플릿 | T3B-05, T3B-13 | templates/A–D.json | S | REQ-M17-07 |
+| T3B-13 | 구독 서비스 자료 묶음과 결과 받기 | T3B-06 | workflow::handoff, adapters::service::spec | S | REQ-M18-10, REQ-M22-04 |
 
 T3B-10은 비워 둔 번호다. Rodin 어댑터가 필요하다고 벤치마크에서 확인되면 이 번호로 추가한다.
 
-**종료 조건**: AC-21, AC-25~AC-29, AC-35, AC-37(A·B·D), AC-38 통과. 기본 제작 방식 결정.
+**종료 조건**: AC-25, AC-26, AC-28, AC-29, AC-35, AC-37(A·B·D), AC-38 통과. 기본 제작 방식 결정.
 
 ### 3C단계 — 베이스 메시·재질·리그
 
@@ -238,6 +239,6 @@ T5-01~T5-05는 서로 독립적이다. 실제로 진행 중인 게임에 필요�
 | D-08 | bpy 스크립트를 GPL 호환 조건으로 분리 배포 | T3A-03 전 | 승인 |
 | D-09 | FFmpeg 설치 | T3B-05 전 | 사용자가 고른 빌드 |
 | D-10 | 깊이 모델 다운로드(27~99MB) | T3B-04 전 | Depth Anything V2 Small |
-| D-11 | 첫 공급자와 벤치마크 예산 | T3B-11 전 | Tripo, 시험 실행 $1.60부터 |
+| D-11 | 구독할 서비스와 요금제 | T3B-06 전 | Tripo. 상업 이용 조건과 받을 수 있는 파일 형식을 먼저 확인 |
 | D-12 | 신체 베이스 생성기 | T3C-02 전 | MPFB2 |
 | D-13 | 대상 게임 엔진과 버전 | T5-06 전 | 실제 프로젝트에 맞춤 |

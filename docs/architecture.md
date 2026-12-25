@@ -225,7 +225,9 @@ pub trait ToolAdapter: Send + Sync {
 | Aseprite | `aseprite -b --data --sheet` | 사용자 설치본만 사용 |
 | ONNX Runtime | DLL을 실행 중에 로드 | MIT, 배포 가능 |
 
-### 7.2 유료 공급자
+### 7.2 유료 공급자 (보류)
+
+3D 생성 서비스는 웹 구독으로 쓰기로 해서 1차 구현에는 넣지 않는다([ADR-0013](adr/0013-subscription-web-services.md)). 규격 선언만 자료 묶음을 만들 때 쓴다. 아래는 API를 연결하게 될 때의 설계다.
 
 ```rust
 pub trait GenProvider: Send + Sync {
