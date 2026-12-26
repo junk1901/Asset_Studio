@@ -10,6 +10,7 @@ mod migrate;
 pub mod paid;
 pub mod preset;
 pub mod project;
+pub mod reference;
 pub mod revision;
 pub mod tag;
 

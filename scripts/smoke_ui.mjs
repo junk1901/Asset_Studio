@@ -485,11 +485,11 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   pick(blender);
   await run(`await press("설정"); await press("Blender 고르기"); await see(${JSON.stringify(blender)}); await see("버전 5.2.6 LTS")`);
   await shot("settings-blender");
-  await run(`await press("모든 에셋"); await openTile("robot fbx"); await heading("robot fbx"); await openSide("자세한 설정"); await press("맞춘 GLB 만들기"); await see("2번 결과"); await openSide("정보와 출처"); await see("GLB, ")`);
+  await run(`await press("모든 에셋"); await openTile("robot fbx"); await heading("robot fbx"); await openSide("자세한 설정"); await press("맞춘 GLB 만들기"); await wait("새 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("2번 결과"))); await openSide("정보와 출처"); await see("GLB, ")`);
   const rebuilt = await run(`${drawn} return { size: view().dataset.size, apart: apart(first, look()) }`);
   check("FBX를 Blender로 바꾼 GLB가 같은 모양으로 보인다", rebuilt.size === "1.000 1.700 1.000" && rebuilt.apart < 0.01, rebuilt);
   await run(`await press("모든 에셋"); await openTile("robot glb"); await heading("robot glb"); await openSide("자세한 설정"); await press("맞춘 GLB 만들기"); await see("이미 표준 좌표에 맞습니다")`);
-  await run(`await fill("파일의 1이 뜻하는 길이", "키를 정해서 맞추기"); await fill("키(m)", "0"); await see("키는 0보다 커야 합니다."); if (button("맞춘 GLB 만들기")) throw new Error("키가 0인데 누를 수 있다"); await fill("키(m)", "0.85"); await see("맞춘 뒤: 가로 50cm, 높이 85cm, 깊이 50cm"); await press("맞춘 GLB 만들기"); await see("2번 결과")`);
+  await run(`await fill("파일의 1이 뜻하는 길이", "키를 정해서 맞추기"); await fill("키(m)", "0"); await see("키는 0보다 커야 합니다."); if (button("맞춘 GLB 만들기")) throw new Error("키가 0인데 누를 수 있다"); await fill("키(m)", "0.85"); await see("맞춘 뒤: 가로 50cm, 높이 85cm, 깊이 50cm"); await press("맞춘 GLB 만들기"); await wait("새 결과가 열림", () => all('[aria-pressed="true"]').some((b) => b.innerText.includes("2번 결과")))`);
   await run(`all("h2").find((h) => h.textContent === "표준 좌표로 맞추기").scrollIntoView()`);
   await shot("model-normalize");
   const small = await run(`${drawn} return view().dataset.size`);
@@ -540,6 +540,20 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   // 처음 화면과 목록이 작은 그림을 그릴 때도 같은 그림을 찾는다. 그 모델의 요청만 뺀다.
   const known = problems[lost];
   await run(`await press("처음으로"); await press("규격 바꾸기"); await fill("규격", "작은 캐릭터 (1판)"); await press("이 규격 쓰기"); await see("작은 캐릭터: 64 × 64")`);
+
+  // 방향별 묶음 (REQ-M21-04). 묶음은 도트로 줄이기 전의 그림을 가리킨다.
+  await run(`await press("모든 에셋"); await press("만들기"); await press("방향별 묶음"); await see("아직 묶음이 없습니다"); await press("그림 고르러 가기"); await mark("예제 1"); await mark("예제 2"); await press("방향별로 묶기"); await see("그림마다 방향을 고르세요")`);
+  await shot("set-new");
+  await run(`await fill("묶음 이름", "소녀"); await fill("예제 1", "앞"); await fill("예제 2", "앞"); await see("'앞'을 고른 그림이 둘입니다")`);
+  check("한 방향에 그림이 둘이면 묶지 않고 이유를 알린다", await run(`return !button("묶음 만들기")`));
+  await run(`await fill("예제 2", "왼쪽"); await press("묶음 만들기"); await heading("방향별 묶음"); await see('"소녀"에 그림 2개를 묶었습니다'); await see("뒤 없음")`);
+  check("같은 캐릭터의 그림을 방향별로 묶는다", await run(`return document.querySelector('nav [aria-current="step"]').ariaLabel === "만들기"`));
+  await shot("sets");
+  await run(`await press("그림 고르러 가기"); await mark("예제 0"); await press("방향별로 묶기"); await fill("어디에 넣을까요?", "소녀"); await wait("있던 그림", () => all("select", scope()).length === 4); await fill("예제 0", "뒤"); await press("묶음 저장"); await see("그림 3개를 묶었습니다"); await wait("뒤", () => !document.body.innerText.includes("뒤 없음"))`);
+  const views = await run(`const id = (await cmd("project_list")).find((p) => p.name === "시험").id; const [set] = await cmd("reference_list", { projectId: id }); return Promise.all(set.views.map(async (v) => [v.azimuth_deg, v.name, (await cmd("asset_get", { id: v.asset_id })).row.base_id === v.revision_id]))`);
+  check("있는 묶음에 다른 방향을 더한다", views.join() === "0,예제 1,true,90,예제 2,true,180,예제 0,true", views);
+  await run(`await press("지우기"); await see("아직 묶음이 없습니다"); await press("되돌리기"); await see("오른쪽 없음"); await press("고치기"); await fill("예제 0", "넣지 않기"); await press("묶음 저장"); await see("뒤 없음")`);
+  check("묶음을 지우고 되살리고, 그림을 뺀다", true);
 
   // Windows가 밝은 화면이어도 어둡게 보인다 (판단 147).
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });

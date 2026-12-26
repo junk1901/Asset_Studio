@@ -12,6 +12,7 @@ import { modelUrl } from "./ipc";
 import {
   approvalProblem,
   audioText,
+  azimuthOf,
   baseOf,
   cellGuess,
   directions,
@@ -24,6 +25,7 @@ import {
   fitted,
   fitZoom,
   gridSize,
+  guessSide,
   heightOf,
   hints,
   isSoundRow,
@@ -38,8 +40,11 @@ import {
   mostUseful,
   moveFocus,
   onlyMade,
+  type Placed,
   parseRows,
   parseTags,
+  placeAll,
+  placeNote,
   quickFit,
   READY,
   readyPresets,
@@ -48,6 +53,7 @@ import {
   rowStatus,
   sequenceNotes,
   serviceTerms,
+  sideAt,
   stepAt,
   suggestDot,
   tagNames,
@@ -157,6 +163,7 @@ describe("순서 안내", () => {
   test("화면과 에셋의 상태로 지금 순서를 안다", () => {
     expect(stepAt("import", null)).toBe("import");
     expect(stepAt("generate", null)).toBe("make");
+    expect(stepAt("sets", null)).toBe("make");
     expect(stepAt("export", null)).toBe("export");
     expect(stepAt("asset", "draft")).toBe("make");
     expect(stepAt("asset", "in_review")).toBe("check");
@@ -168,6 +175,42 @@ describe("순서 안내", () => {
     for (const at of ["home", "jobs", "settings", "library", "asset"])
       expect(stepAt(at, null)).toBeNull();
     expect(stepAt("library", "rejected")).toBeNull();
+  });
+  test("방향을 이름에서 짐작한다", () => {
+    const guess: [string, string | null][] = [
+      ["girl_front", "S"],
+      ["소녀 뒷모습", "N"],
+      ["Left", "W"],
+      ["앞 오른쪽", "SE"],
+      ["back-left 2", "NW"],
+      ["background", null],
+      ["옆모습", null],
+    ];
+    for (const [name, side] of guess) expect(guessSide(name)).toBe(side);
+  });
+  test("방위각은 대상의 앞에서 대상의 왼쪽으로 돈다", () => {
+    expect(["S", "W", "N", "E", "SW"].map((d) => azimuthOf(d as "S"))).toEqual([
+      0, 90, 180, 270, 45,
+    ]);
+    expect([0, 90, 315].map(sideAt)).toEqual(["S", "W", "SE"]);
+  });
+  test("묶음에 그림을 더하고 같은 에셋은 새 그림으로 바꾼다", () => {
+    const view = { ...row, asset_id: "a", azimuth_deg: 90, revision_id: "old" };
+    const more = { ...row, id: "b", name: "투수 앞", base_id: "b1" };
+    const placed = placeAll(
+      [{ ...view, width: 1, height: 1 }],
+      [{ ...row, base_id: "new" }, more],
+    );
+    expect(placed.map((p) => [p.asset_id, p.revision_id, p.side])).toEqual([
+      ["a", "new", "W"],
+      ["b", "b1", "S"],
+    ]);
+    expect(placeNote(placed)).toBeNull();
+    const [first, second] = placed as [Placed, Placed];
+    expect(placeNote([first, { ...second, side: "" }])).toContain("고르세요");
+    expect(placeNote([first, { ...second, side: "W" }])).toContain("왼쪽");
+    const none = [first, second].map((p) => ({ ...p, side: "-" as const }));
+    expect(placeNote(none)).not.toBeNull();
   });
   test("무엇인가로 만들 수 있는 원본만 권한다", () => {
     const file = { ...row, width: null, height: null };

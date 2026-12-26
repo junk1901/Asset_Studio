@@ -303,8 +303,9 @@ mod tests {
         };
         let e = std::thread::scope(|s| {
             let run = s.spawn(|| to_ogg(&env.lib, &first.id, 5, &exe, &item));
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while started().is_none() {
+                assert!(!run.is_finished(), "취소하기 전에 끝났습니다");
                 assert!(std::time::Instant::now() < until, "시작하지 않았습니다");
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }

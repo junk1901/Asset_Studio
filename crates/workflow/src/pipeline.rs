@@ -457,6 +457,41 @@ mod tests {
     }
 
     #[test]
+    fn tc_m21_04_a_reference_keeps_its_original_and_older_versions() {
+        use studio_core::ReferencePlace;
+        use studio_storage::reference;
+        let env = Env::new();
+        let recipe = Recipe {
+            preset_revision_id: Some(env.use_preset().id),
+            ..Recipe::from_preset("", &StylePreset::default())
+        };
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (asset, original) = env.import("앞.png", &Env::picture(1), mine);
+        let front = |id: Option<&str>, revision: &str| {
+            let place = ReferencePlace {
+                azimuth_deg: 0.0,
+                revision_id: revision.into(),
+            };
+            env.lib
+                .write(|tx| reference::save(tx, id, &env.project, "소녀", &[place]))
+                .unwrap()
+        };
+        let set = front(None, &original);
+        let made: Vec<_> = (0..2).map(|_| env.convert(&original, &recipe)).collect();
+        for id in &made {
+            let now = front(Some(&set.id), id);
+            assert_eq!(
+                (&now.views[0].revision_id, &now.views[0].asset_id),
+                (id, &asset)
+            );
+            let line = env.lib.read(|c| revision::lineage(c, id)).unwrap();
+            assert!(line.contains(&original), "원본까지 이어진다");
+        }
+        let kept = env.lib.read(|c| revision::list(c, &asset)).unwrap();
+        assert_eq!(kept.len(), 3, "다시 만들어도 앞의 것이 남는다");
+    }
+
+    #[test]
     fn tc_m04_02_result_remembers_its_preset_revision() {
         let env = Env::new();
         let v1 = env.use_preset();

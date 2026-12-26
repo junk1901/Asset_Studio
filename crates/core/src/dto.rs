@@ -94,6 +94,44 @@ pub struct Comparison {
     pub diff_id: String,
 }
 
+/// 묶음의 한 자리에 놓을 그림.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ReferencePlace {
+    /// 카메라의 방위각. 0은 앞, 90은 대상의 왼쪽, 180은 뒤, 270은 오른쪽이다.
+    pub azimuth_deg: f64,
+    pub revision_id: String,
+}
+
+/// 묶음에 놓인 그림 하나.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReferenceView {
+    pub azimuth_deg: f64,
+    pub revision_id: String,
+    pub asset_id: String,
+    /// 에셋의 이름.
+    pub name: String,
+    pub format: String,
+    #[ts(type = "number")]
+    pub size: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// 같은 대상을 여러 방향에서 본 그림의 묶음.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReferenceSet {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub created_at: i64,
+    /// 방위각 순서다. 지운 그림은 빠진다.
+    pub views: Vec<ReferenceView>,
+}
+
 /// 저장된 프리셋 리비전. `spec`은 바뀌지 않는다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
