@@ -34,6 +34,7 @@ export const CATEGORY: Record<Category, string> = {
   character: "캐릭터",
   prop: "소품",
   building: "건물",
+  background: "배경",
   tile: "타일",
   ui: "UI",
   vfx: "효과",
@@ -464,6 +465,106 @@ export function withOutline(
   );
 }
 
+type Area = { width: number; height: number };
+type Whole = Area & { dot: number };
+
+/** 캐릭터처럼 한 칸에 맞추지 않고, 원본 크기를 지키는 것이 보통인 분류. */
+export const keepsSize = (category: Category) =>
+  ["building", "background", "tile", "ui"].includes(category);
+
+/** 원본과 거의 같으면서 `dot`으로 나누어떨어지는 크기. */
+export function wholeSize({ width, height }: Area, dot: number): Whole {
+  const snap = (n: number) => Math.max(1, Math.round(n / dot)) * dot;
+  return { width: snap(width), height: snap(height), dot };
+}
+
+/** 긴 변이 도트 256개쯤 되는 굵기. 옛날 게임 화면과 비슷하다. */
+export const suggestDot = ({ width, height }: Area, preset: number) =>
+  preset > 1 ? preset : Math.max(2, Math.round(Math.max(width, height) / 256));
+
+/** 둘레를 자르지 않고 그림 전체를 `to` 크기의 도트로 바꾸는 레시피로 고친다. */
+export function withWhole(recipe: Recipe, to: Whole): Recipe {
+  const outline = recipe.nodes.find((n) => n.type === "outline");
+  let next = withOutline(recipe, null);
+  for (const key of ["snap", "trim", "pad", "dots"])
+    next = withStep(next, key, null);
+  const size = { width: to.width / to.dot, height: to.height / to.dot };
+  next = scaled(next, (p) => ({
+    ...p,
+    ...size,
+    fit: "stretch",
+    align: "center",
+  }));
+  if (to.dot > 1)
+    next = withStep(next, "dots", {
+      type: "pixel_resize",
+      params: {
+        method: "nearest",
+        width: to.width,
+        height: to.height,
+        fit: "stretch",
+        align: "center",
+      },
+    });
+  return outline?.type === "outline" ? withOutline(next, outline.params) : next;
+}
+
+/** `withWhole`로 만든 레시피면 그 크기. Rust의 `whole_dot`과 같은 규칙이다. */
+export function wholeOf(recipe: Recipe): Whole | null {
+  if (recipe.nodes.some((n) => ["crop_trim", "model_render"].includes(n.type)))
+    return null;
+  const small = { width: 0, height: 0 };
+  let big: Area | null = null;
+  for (const n of recipe.nodes) {
+    if (n.type === "pixel_resize" && n.key === "dots") big = n.params;
+    else if (n.type === "pixel_resize") Object.assign(small, sizeOf(n.params));
+    else if (n.type === "pad") {
+      small.width += n.params.left + n.params.right;
+      small.height += n.params.top + n.params.bottom;
+    }
+  }
+  if (!small.width) return null;
+  const { width, height } = big ?? small;
+  return { width, height, dot: Math.round(width / small.width) };
+}
+const sizeOf = ({ width, height }: Area): Area => ({ width, height });
+
+/** 너비와 높이를 모두 나누는 도트 크기. 16보다 굵은 것은 쓸 일이 없다. */
+export const dotSizes = ({ width, height }: Area) =>
+  Array.from({ length: 16 }, (_, i) => i + 1).filter(
+    (n) => n === 1 || (width * height > 0 && !(width % n) && !(height % n)),
+  );
+
+/**
+ * 규격의 크기를 바꾸고 기준점과 3D의 크기를 같은 비율로 맞춘다. 숫자를 지우고 다시 쓰는 동안에는 크기가
+ * 0이나 한 자리가 되므로, 바로 앞의 값이 아니라 고치기 전의 규격 `from`에서 비율을 구한다.
+ */
+export function resized(
+  spec: StylePreset,
+  from: StylePreset,
+  side: "width" | "height",
+  value: number,
+): StylePreset {
+  const canvas = { ...spec.canvas, [side]: value };
+  const at = side === "width" ? "x" : "y";
+  const before = from.canvas[side];
+  const moved = before
+    ? Math.round((from.anchor[at] / before) * value)
+    : spec.anchor[at];
+  const scale = side === "height" && before ? value / before : null;
+  const pixels_per_meter =
+    scale === null
+      ? spec.camera.pixels_per_meter
+      : Math.max(1, Math.round(from.camera.pixels_per_meter * scale));
+  return {
+    ...spec,
+    canvas,
+    anchor: { ...spec.anchor, [at]: moved },
+    camera: { ...spec.camera, pixels_per_meter },
+    pixel_size: dotSizes(canvas).findLast((n) => n <= from.pixel_size) ?? 1,
+  };
+}
+
 /** 변환을 시작할 리비전. 원본이거나, 프레임으로 나눈 시트거나, SVG를 그리거나 배경을 지운 그림이다. */
 export function baseOf(revisions: Revision[], from: Revision): Revision {
   const type = from.recipe?.nodes[0]?.type;
@@ -532,7 +633,8 @@ const DIRECTIONS = "S SSE SE ESE E ENE NE NNE N NNW NW WNW W WSW SW SSW".split(
 export const directions = (count: 4 | 8 | 16): Direction[] =>
   DIRECTIONS.filter((_, i) => i % (16 / count) === 0);
 
-/** 정사각형 캐릭터 규격. 키 1.7m인 캐릭터가 다 들어가고 발밑이 아래에서 1/10쯤에 놓인다. */
+/** 정사각형 캐릭터 규격. 키 1.7m인 캐릭터가 다 들어가고 발밑이 아래에서 1/10쯤에 놓인다. 비스듬히 위에서 보면
+ * 키는 짧아지고 앞으로 내민 발은 더 아래로 내려오므로 발밑을 조금 올린다. */
 const character = (
   side: number,
   elevation_deg: number,
@@ -553,7 +655,7 @@ const character = (
   anchor: {
     kind: "ground_center",
     x: side / 2,
-    y: Math.round((side * 116) / 128),
+    y: Math.round((side * (elevation_deg > 0 ? 108 : 116)) / 128),
   },
   animation: { fps: 12, name_pattern: "{asset}_{action}_{dir}_{frame:02}" },
   max_triangles: null,

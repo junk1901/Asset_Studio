@@ -358,7 +358,8 @@ function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
     <section
       ref={whole}
       aria-label="움직이는 모습"
-      className={`flex flex-col gap-2 bg-ground ${full ? "p-4" : ""}`}
+      className={`flex flex-col gap-2 bg-ground ${full ? "fixed inset-0 z-50 m-0! p-4" : ""}`}
+      onKeyDown={(e) => e.key === "Escape" && setFull(false)}
     >
       <div
         ref={pane}
@@ -415,11 +416,12 @@ function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              full
-                ? document.exitFullscreen()
-                : whole.current?.requestFullscreen()
-            }
+            onClick={() => {
+              // WebView2가 전체 화면을 거절할 때가 있다. 그때는 창 안을 채운다.
+              setFull(!full);
+              if (!full) whole.current?.requestFullscreen().catch(() => {});
+              else if (document.fullscreenElement) document.exitFullscreen();
+            }}
           >
             {full ? "작게 보기" : "화면 가득 보기"}
           </button>

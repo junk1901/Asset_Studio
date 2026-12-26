@@ -3,6 +3,7 @@ import { Fragment, lazy, Suspense, useState } from "react";
 import type { Route, Screen } from "./app";
 import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
+import type { Category } from "./bindings/Category";
 import type { Decision } from "./bindings/Decision";
 import type { Finding } from "./bindings/Finding";
 import type { Fit } from "./bindings/Fit";
@@ -26,6 +27,7 @@ import {
   isModel,
   isPalette,
   isSound,
+  keepsSize,
   missingText,
   modelFacts,
   money,
@@ -37,9 +39,13 @@ import {
   rowStatus,
   SEVERITY,
   STATE,
+  suggestDot,
+  wholeOf,
+  wholeSize,
   withOutline,
   withSnap,
   withStep,
+  withWhole,
 } from "./logic";
 import { NormalizePanel, RenderPanel } from "./model";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
@@ -218,6 +224,7 @@ function Detail(
     setMarked(null);
     setRight(id);
   };
+  const whole = !preview && right.recipe ? wholeOf(right.recipe) : null;
   const found = preview?.findings ?? findings.data ?? [];
   const marks = placesOf(found.find((f) => f.rule_id === marked));
 
@@ -231,7 +238,7 @@ function Detail(
             right={rightShown}
             diff={preview ? undefined : diff.data}
             anchor={fits ? spec.anchor : null}
-            dot={fits ? spec.pixel_size : 1}
+            dot={whole?.dot ?? (fits ? spec.pixel_size : 1)}
             spot={spot}
           />
         ) : sound ? (
@@ -269,6 +276,7 @@ function Detail(
           <Settings
             key={right.id}
             project={project}
+            category={detail.row.category}
             base={base}
             from={right.id === base.id ? null : right.recipe}
             onPreview={(p) => {
@@ -562,7 +570,7 @@ function Findings(props: {
           {props.busy
             ? "검사하고 있습니다."
             : props.original
-              ? "원본은 승인할 때 프로젝트 규격으로 검사합니다."
+              ? "원본은 그대로 쓸 때만 검사합니다."
               : "문제가 없습니다."}
         </p>
       )}
@@ -634,10 +642,19 @@ function Decide(props: {
       props.onDecided(`${revision.file_name}: ${text}`);
     });
   const approved = revision.state === "approved";
-  return (
-    <section className="panel space-y-3">
-      <h2>결정</h2>
-      <p>지금 상태: {STATE[revision.state]}</p>
+  // 방금 가져온 그림과 모델은 도트로 바꾸는 것이 먼저다. 승인은 접어 둔다. 소리 원본은 OGG일 때만
+  // 여기에 오고, 바꿀 것이 없다.
+  const raw =
+    revision.origin === "original" &&
+    revision.state === "draft" &&
+    !isSound(revision.format);
+  const body = (
+    <>
+      <p>
+        {raw
+          ? "도트로 바꾸지 않고 이 파일을 그대로 게임에 쓸 때만 승인하세요. 승인한 것만 내보낼 수 있습니다."
+          : `지금 상태: ${STATE[revision.state]}`}
+      </p>
       {!approved &&
         errors.map((f) => (
           <CheckBox
@@ -695,6 +712,19 @@ function Decide(props: {
           </button>
         )}
       </div>
+    </>
+  );
+  if (raw)
+    return (
+      <details className="panel">
+        <summary>원본을 그대로 쓰기</summary>
+        <div className="mt-3 space-y-3">{body}</div>
+      </details>
+    );
+  return (
+    <section className="panel space-y-3">
+      <h2>결정</h2>
+      {body}
     </section>
   );
 }
@@ -717,6 +747,7 @@ const fromHex = (hex: string): [number, number, number] => {
 /** `base`에서 다시 변환한다. 저장하기 전에는 아무것도 남지 않는다. */
 function Settings(props: {
   project: Project;
+  category: Category;
   /** 원본이거나, 프레임으로 나눈 시트. */
   base: Revision;
   from: Recipe | null;
@@ -725,6 +756,7 @@ function Settings(props: {
 }) {
   const { project, base, onSaved } = props;
   const preset = project.preset_revision_id;
+  const spec = usePresets().data?.find((p) => p.id === preset)?.spec;
   const start = useQuery({
     queryKey: ["recipe", preset],
     queryFn: () => ipc.pipelineRecipe(preset ?? ""),
@@ -742,13 +774,21 @@ function Settings(props: {
   const job = useRevisionJob(onSaved);
   // 규격을 바꾼 뒤에는 지난 설정이 아니라 새 규격에서 시작한다.
   const same = props.from?.preset_revision_id === preset ? props.from : null;
-  const recipe = edited ?? same ?? start.data;
+  const size = { width: base.width ?? 1, height: base.height ?? 1 };
+  const whole = (r: Recipe) =>
+    withWhole(r, wholeSize(size, suggestDot(size, spec?.pixel_size ?? 1)));
+  // 프레임으로 나눈 시트는 프레임마다 규격의 칸에 맞춘다.
+  const single = sheet.data === null;
+  const first =
+    start.data &&
+    (single && keepsSize(props.category) ? whole(start.data) : start.data);
+  const recipe = edited ?? same ?? first;
 
   if (!preset)
     return (
       <section className="panel space-y-3">
-        <h2>변환 설정</h2>
-        <p>변환하려면 프로젝트 규격을 먼저 정해야 합니다.</p>
+        <h2>도트로 바꾸기</h2>
+        <p>도트로 바꾸려면 프로젝트 규격을 먼저 정해야 합니다.</p>
         <button
           type="button"
           className="btn btn-go"
@@ -761,7 +801,8 @@ function Settings(props: {
         )}
       </section>
     );
-  if (!recipe) return <ErrorBox error={start.error} />;
+  if (!recipe || !spec || sheet.isPending)
+    return <ErrorBox error={start.error} />;
 
   const alpha = recipe.nodes.find((n) => n.type === "alpha_clean");
   const scale = recipe.nodes.find((n) => n.key === "scale");
@@ -786,155 +827,57 @@ function Settings(props: {
       ),
     });
   const working = busy || job.working;
+  const kept = wholeOf(recipe);
+  const { canvas } = spec;
   return (
     <section className="panel space-y-3">
-      <h2>변환 설정</h2>
+      <h2>도트로 바꾸기</h2>
       <div className="grid grid-cols-3 gap-3">
-        {alpha?.type === "alpha_clean" && (
-          <>
-            <TextField
-              label="투명도 임계값"
-              type="number"
-              value={String(alpha.params.threshold)}
-              onChange={(s) =>
-                change(alpha.key, {
-                  threshold: Math.min(255, Math.max(0, Math.trunc(Number(s)))),
-                })
-              }
-            />
-            <Choice
-              label="투명도"
-              value={alpha.params.mode}
-              options={ALPHA}
-              onChange={(mode) => change(alpha.key, { mode })}
-            />
-          </>
+        {single && (
+          <Choice
+            label="결과 크기"
+            value={kept ? "whole" : "canvas"}
+            options={{
+              canvas: `규격에 맞추기 (${canvas.width} × ${canvas.height})`,
+              whole: `원본 크기 그대로 (${size.width} × ${size.height})`,
+            }}
+            hint={
+              kept
+                ? "배경이나 건물에 맞습니다."
+                : "캐릭터나 소품에 맞습니다. 배경은 원본 크기를 고르세요."
+            }
+            onChange={(to) =>
+              start.data && update(to === "whole" ? whole(recipe) : start.data)
+            }
+          />
+        )}
+        {kept && (
+          <Choice
+            label="도트 크기"
+            value={String(kept.dot)}
+            options={Object.fromEntries(
+              [...new Set([1, 2, 3, 4, 6, 8, 12, 16, kept.dot])]
+                .sort((a, b) => a - b)
+                .map((n) => [
+                  String(n),
+                  n === 1 ? "1픽셀 (이미 도트인 그림)" : `${n}픽셀`,
+                ]),
+            )}
+            hint="클수록 도트가 굵어집니다."
+            onChange={(n) =>
+              update(withWhole(recipe, wholeSize(size, Number(n))))
+            }
+          />
         )}
         {scale?.type === "pixel_resize" && (
-          <>
-            <Choice
-              label="맞춤"
-              value={scale.params.fit}
-              options={FIT}
-              onChange={(fit) => change(scale.key, { fit })}
-            />
-            <Choice
-              label="줄이는 방법"
-              value={scale.params.method}
-              options={SCALE}
-              onChange={(method) => change(scale.key, { method })}
-            />
-          </>
+          <Choice
+            label="줄이는 방법"
+            value={scale.params.method}
+            options={SCALE}
+            onChange={(method) => change(scale.key, { method })}
+          />
         )}
       </div>
-      <CheckBox
-        checked={snap !== undefined}
-        onChange={(on) => {
-          setCell(null);
-          setSnap(on ? { cell: null } : null);
-        }}
-      >
-        가짜 도트의 격자 맞추기 (AI가 크게 그린 도트를 실제 크기로 줄입니다)
-      </CheckBox>
-      {snap?.type === "pixel_snap" && (
-        <TextField
-          label="칸 크기 (비우면 자동)"
-          value={cell ?? String(snap.params.cell ?? "")}
-          onChange={(s) => {
-            setCell(s);
-            // 숫자가 아니면 0을 보내 허용 범위를 안내받는다.
-            setSnap({ cell: s.trim() === "" ? null : Number(s) || 0 });
-          }}
-        />
-      )}
-      {palette?.type === "palette_map" && (
-        <CheckBox
-          checked={palette.params.dither > 0}
-          onChange={(on) => change("palette", { dither: on ? 50 : 0 })}
-        >
-          디더링 (팔레트에 없는 색을 두 색의 무늬로 나타냅니다)
-        </CheckBox>
-      )}
-      {palette?.type === "palette_map" && palette.params.dither > 0 && (
-        <TextField
-          label="디더링 세기 (1~100)"
-          type="number"
-          value={String(palette.params.dither)}
-          onChange={(s) => change("palette", { dither: within(s, 1, 100) })}
-        />
-      )}
-      <CheckBox
-        checked={has("despeckle")}
-        onChange={(on) =>
-          update(
-            withStep(
-              recipe,
-              "despeckle",
-              on ? { type: "despeckle", params: {} } : null,
-            ),
-          )
-        }
-      >
-        혼자 있는 픽셀 없애기 (눈의 빛처럼 한 픽셀짜리 그림도 사라집니다)
-      </CheckBox>
-      <CheckBox
-        checked={outline !== undefined}
-        onChange={(on) =>
-          update(withOutline(recipe, on ? { color: null } : null))
-        }
-      >
-        외곽선 두르기
-      </CheckBox>
-      {outline?.type === "outline" && (
-        <div className="flex flex-wrap items-center gap-3">
-          <CheckBox
-            checked={outline.params.color === null}
-            onChange={(on) =>
-              update(withOutline(recipe, { color: on ? null : [0, 0, 0] }))
-            }
-          >
-            가장 어두운 색으로
-          </CheckBox>
-          {outline.params.color && (
-            <label className="flex items-center gap-2">
-              외곽선 색
-              <input
-                type="color"
-                value={toHex(outline.params.color)}
-                onChange={(e) =>
-                  update(
-                    withOutline(recipe, { color: fromHex(e.target.value) }),
-                  )
-                }
-              />
-            </label>
-          )}
-        </div>
-      )}
-      {sheet.data && (
-        <CheckBox
-          checked={stabilize !== undefined}
-          onChange={(on) =>
-            update(
-              withStep(
-                recipe,
-                "stabilize",
-                on ? { type: "stabilize", params: { tolerance: 4 } } : null,
-              ),
-            )
-          }
-        >
-          프레임 사이의 깜빡임 줄이기
-        </CheckBox>
-      )}
-      {stabilize?.type === "stabilize" && (
-        <TextField
-          label="깜빡임으로 볼 색 차이 (1~20)"
-          type="number"
-          value={String(stabilize.params.tolerance)}
-          onChange={(s) => change("stabilize", { tolerance: within(s, 1, 20) })}
-        />
-      )}
       <ErrorBox error={error ?? job.error} />
       <div className="flex items-center gap-2">
         <button
@@ -957,14 +900,167 @@ function Settings(props: {
             job.start(() => ipc.pipelineRun(project.id, [base.id], recipe))
           }
         >
-          새 결과로 저장
+          도트로 바꾸기
         </button>
         <span className="text-soft">
           {base.recipe
             ? `항상 ${base.recipe.nodes[0]?.type === "svg_raster" ? "SVG를 그린 그림" : "프레임으로 나눈 시트"}에서 다시 변환합니다.`
-            : "항상 원본에서 다시 변환합니다."}
+            : "원본은 그대로 두고 새 결과를 만듭니다."}
         </span>
       </div>
+      <details>
+        <summary>자세한 설정</summary>
+        <div className="mt-3 space-y-3">
+          <div className="grid grid-cols-3 gap-3">
+            {alpha?.type === "alpha_clean" && (
+              <>
+                <TextField
+                  label="투명도 임계값"
+                  type="number"
+                  value={String(alpha.params.threshold)}
+                  onChange={(s) =>
+                    change(alpha.key, {
+                      threshold: Math.min(
+                        255,
+                        Math.max(0, Math.trunc(Number(s))),
+                      ),
+                    })
+                  }
+                />
+                <Choice
+                  label="투명도"
+                  value={alpha.params.mode}
+                  options={ALPHA}
+                  onChange={(mode) => change(alpha.key, { mode })}
+                />
+              </>
+            )}
+            {scale?.type === "pixel_resize" && !kept && (
+              <Choice
+                label="맞춤"
+                value={scale.params.fit}
+                options={FIT}
+                onChange={(fit) => change(scale.key, { fit })}
+              />
+            )}
+          </div>
+          {!kept && (
+            <>
+              <CheckBox
+                checked={snap !== undefined}
+                onChange={(on) => {
+                  setCell(null);
+                  setSnap(on ? { cell: null } : null);
+                }}
+              >
+                가짜 도트의 격자 맞추기 (AI가 크게 그린 도트를 실제 크기로
+                줄입니다)
+              </CheckBox>
+              {snap?.type === "pixel_snap" && (
+                <TextField
+                  label="칸 크기 (비우면 자동)"
+                  value={cell ?? String(snap.params.cell ?? "")}
+                  onChange={(s) => {
+                    setCell(s);
+                    // 숫자가 아니면 0을 보내 허용 범위를 안내받는다.
+                    setSnap({ cell: s.trim() === "" ? null : Number(s) || 0 });
+                  }}
+                />
+              )}
+            </>
+          )}
+          {palette?.type === "palette_map" && (
+            <CheckBox
+              checked={palette.params.dither > 0}
+              onChange={(on) => change("palette", { dither: on ? 50 : 0 })}
+            >
+              디더링 (팔레트에 없는 색을 두 색의 무늬로 나타냅니다)
+            </CheckBox>
+          )}
+          {palette?.type === "palette_map" && palette.params.dither > 0 && (
+            <TextField
+              label="디더링 세기 (1~100)"
+              type="number"
+              value={String(palette.params.dither)}
+              onChange={(s) => change("palette", { dither: within(s, 1, 100) })}
+            />
+          )}
+          <CheckBox
+            checked={has("despeckle")}
+            onChange={(on) =>
+              update(
+                withStep(
+                  recipe,
+                  "despeckle",
+                  on ? { type: "despeckle", params: {} } : null,
+                ),
+              )
+            }
+          >
+            혼자 있는 픽셀 없애기 (눈의 빛처럼 한 픽셀짜리 그림도 사라집니다)
+          </CheckBox>
+          <CheckBox
+            checked={outline !== undefined}
+            onChange={(on) =>
+              update(withOutline(recipe, on ? { color: null } : null))
+            }
+          >
+            외곽선 두르기
+          </CheckBox>
+          {outline?.type === "outline" && (
+            <div className="flex flex-wrap items-center gap-3">
+              <CheckBox
+                checked={outline.params.color === null}
+                onChange={(on) =>
+                  update(withOutline(recipe, { color: on ? null : [0, 0, 0] }))
+                }
+              >
+                가장 어두운 색으로
+              </CheckBox>
+              {outline.params.color && (
+                <label className="flex items-center gap-2">
+                  외곽선 색
+                  <input
+                    type="color"
+                    value={toHex(outline.params.color)}
+                    onChange={(e) =>
+                      update(
+                        withOutline(recipe, { color: fromHex(e.target.value) }),
+                      )
+                    }
+                  />
+                </label>
+              )}
+            </div>
+          )}
+          {sheet.data && (
+            <CheckBox
+              checked={stabilize !== undefined}
+              onChange={(on) =>
+                update(
+                  withStep(
+                    recipe,
+                    "stabilize",
+                    on ? { type: "stabilize", params: { tolerance: 4 } } : null,
+                  ),
+                )
+              }
+            >
+              프레임 사이의 깜빡임 줄이기
+            </CheckBox>
+          )}
+          {stabilize?.type === "stabilize" && (
+            <TextField
+              label="깜빡임으로 볼 색 차이 (1~20)"
+              type="number"
+              value={String(stabilize.params.tolerance)}
+              onChange={(s) =>
+                change("stabilize", { tolerance: within(s, 1, 20) })
+              }
+            />
+          )}
+        </div>
+      </details>
     </section>
   );
 }

@@ -15,6 +15,7 @@ import {
   baseOf,
   cellGuess,
   directions,
+  dotSizes,
   drawable,
   enlarge,
   errorAt,
@@ -36,14 +37,19 @@ import {
   parseTags,
   READY,
   readyPresets,
+  resized,
   retryLabel,
   rowStatus,
   sequenceNotes,
   serviceTerms,
+  suggestDot,
   timeAgo,
+  wholeOf,
+  wholeSize,
   withOutline,
   withSnap,
   withStep,
+  withWhole,
 } from "./logic";
 
 const row: AssetRow = {
@@ -244,34 +250,35 @@ test("오류에 맞는 다음 행동을 문장으로 알려 준다", () => {
   );
 });
 
+const recipe: Recipe = {
+  schema_version: 1,
+  preset_revision_id: "p",
+  tools: [],
+  nodes: [
+    {
+      key: "alpha",
+      type: "alpha_clean",
+      params: { threshold: 128, mode: "binary" },
+      version: 1,
+      inputs: { image: "$input" },
+    },
+    {
+      key: "scale",
+      type: "pixel_resize",
+      params: {
+        method: "nearest",
+        width: 64,
+        height: 64,
+        fit: "contain",
+        align: "bottom",
+      },
+      version: 1,
+      inputs: { image: "alpha.image" },
+    },
+  ],
+};
+
 test("격자 맞추기를 켜고 끄면 처리 순서가 이어진다", () => {
-  const recipe: Recipe = {
-    schema_version: 1,
-    preset_revision_id: "p",
-    tools: [],
-    nodes: [
-      {
-        key: "alpha",
-        type: "alpha_clean",
-        params: { threshold: 128, mode: "binary" },
-        version: 1,
-        inputs: { image: "$input" },
-      },
-      {
-        key: "scale",
-        type: "pixel_resize",
-        params: {
-          method: "nearest",
-          width: 64,
-          height: 64,
-          fit: "contain",
-          align: "bottom",
-        },
-        version: 1,
-        inputs: { image: "alpha.image" },
-      },
-    ],
-  };
   const on = withSnap(recipe, { cell: null });
   expect(on.nodes.map((n) => [n.key, n.inputs.image])).toEqual([
     ["alpha", "$input"],
@@ -590,7 +597,9 @@ describe("쉽게 쓰기", () => {
     for (const { spec } of READY) {
       const { canvas, anchor, camera } = spec;
       expect(anchor).toMatchObject({ x: canvas.width / 2 });
-      expect(anchor.y / canvas.height).toBeCloseTo(0.906, 2);
+      // 비스듬히 위에서 보면 앞으로 내민 발이 발 자리보다 아래에 그려진다.
+      const under = camera.elevation_deg > 0 ? 0.156 : 0.094;
+      expect(1 - anchor.y / canvas.height).toBeCloseTo(under, 2);
       expect(camera.pixels_per_meter).toBe(canvas.height / 2);
     }
   });
@@ -600,5 +609,81 @@ describe("쉽게 쓰기", () => {
     expect(readyPresets(["캐릭터 128"]).map((r) => r.name)).not.toContain(
       "캐릭터 128",
     );
+  });
+});
+
+describe("원본 크기 그대로 도트로 바꾸기", () => {
+  const town = { width: 384, height: 256 };
+
+  test("줄였다가 같은 크기로 키우고, 자르거나 둘레를 비우지 않는다", () => {
+    const trimmed = withStep(recipe, "trim", { type: "crop_trim", params: {} });
+    const made = withWhole(trimmed, wholeSize(town, 4));
+    expect(made.nodes.map((n) => [n.key, n.inputs.image])).toEqual([
+      ["alpha", "$input"],
+      ["scale", "alpha.image"],
+      ["dots", "scale.image"],
+    ]);
+    expect(made.nodes[1]?.params).toMatchObject({
+      width: 96,
+      height: 64,
+      fit: "stretch",
+    });
+    expect(made.nodes[2]?.params).toMatchObject(town);
+    expect(wholeOf(made)).toEqual({ ...town, dot: 4 });
+    expect(wholeOf(trimmed)).toBeNull();
+  });
+
+  test("도트 크기를 바꾸거나 외곽선을 둘러도 크기가 그대로다", () => {
+    const lined = withOutline(withWhole(recipe, wholeSize(town, 2)), {
+      color: null,
+    });
+    expect(wholeOf(lined)).toEqual({ ...town, dot: 2 });
+    const thick = withWhole(lined, wholeSize(town, 8));
+    expect(wholeOf(thick)).toEqual({ ...town, dot: 8 });
+    expect(thick.nodes.map((n) => n.key)).toContain("outline");
+    expect(wholeOf(withWhole(thick, wholeSize(town, 1)))?.dot).toBe(1);
+  });
+
+  test("나누어떨어지지 않으면 가장 가까운 크기로 맞춘다", () => {
+    expect(wholeSize({ width: 101, height: 3 }, 8)).toEqual({
+      width: 104,
+      height: 8,
+      dot: 8,
+    });
+  });
+
+  test("큰 그림일수록 굵은 도트를 권한다", () => {
+    expect(suggestDot(town, 1)).toBe(2);
+    expect(suggestDot({ width: 1920, height: 1080 }, 1)).toBe(8);
+    expect(suggestDot(town, 4)).toBe(4);
+  });
+});
+
+describe("규격의 크기 바꾸기", () => {
+  const start = READY[0].spec;
+
+  test("지웠다가 다시 써도 기준점이 같은 비율의 자리에 있다", () => {
+    let now = start;
+    for (const typed of [12, 1, 0, 3, 38, 384])
+      now = resized(now, start, "width", typed);
+    expect(now.canvas).toEqual({ width: 384, height: 128 });
+    expect(now.anchor).toMatchObject({ x: 192, y: 108 });
+    expect(now.camera).toEqual(start.camera);
+  });
+
+  test("높이를 바꾸면 3D도 같은 비율로 작아져 잘리지 않는다", () => {
+    let now = start;
+    for (const typed of [12, 1, 0, 9, 96])
+      now = resized(now, start, "height", typed);
+    expect(now.camera.pixels_per_meter).toBe(48);
+    expect(now.anchor.y).toBe(81);
+  });
+
+  test("도트 크기는 너비와 높이를 모두 나누는 수만 고른다", () => {
+    expect(dotSizes({ width: 384, height: 256 })).toEqual([1, 2, 4, 8, 16]);
+    expect(dotSizes({ width: 0, height: 256 })).toEqual([1]);
+    const thick = { ...start, pixel_size: 4 };
+    expect(resized(thick, thick, "width", 130).pixel_size).toBe(2);
+    expect(resized(thick, thick, "width", 256).pixel_size).toBe(4);
   });
 });

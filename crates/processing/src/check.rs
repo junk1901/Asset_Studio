@@ -34,7 +34,7 @@ pub fn check_image(
         found.push(finding(
             "size.canvas",
             Severity::Error,
-            "이미지 크기가 프리셋과 다릅니다",
+            "그림 크기가 프로젝트 규격과 다릅니다",
             json!({ "expected": want, "actual": actual }),
         ));
     }

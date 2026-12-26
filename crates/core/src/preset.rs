@@ -150,23 +150,23 @@ impl StylePreset {
         } = self.canvas;
         check(
             self.schema_version == 1,
-            "schema_version",
+            "형식 버전",
             "1만 읽을 수 있습니다",
         )?;
         check(
             (1..=8192).contains(&w) && (1..=8192).contains(&h),
-            "canvas",
+            "너비와 높이",
             "한 변은 1~8192입니다",
         )?;
         let p = self.pixel_size;
         check(
             p > 0 && w.is_multiple_of(p) && h.is_multiple_of(p),
-            "pixel_size",
+            "도트 크기",
             "캔버스 크기를 나누어떨어지게 해야 합니다",
         )?;
         check(
             self.max_triangles != Some(0),
-            "max_triangles",
+            "3D 삼각형 상한",
             "1 이상이어야 합니다",
         )?;
         let c = &self.camera;
@@ -174,7 +174,7 @@ impl StylePreset {
             (-90.0..=90.0).contains(&c.elevation_deg)
                 && c.pixels_per_meter.is_finite()
                 && c.pixels_per_meter > 0.0,
-            "camera",
+            "3D 카메라",
             "각도는 -90~90, 미터당 픽셀은 0보다 커야 합니다",
         )?;
         let unique = self
@@ -184,22 +184,22 @@ impl StylePreset {
             .all(|(i, d)| !self.directions[..i].contains(d));
         check(
             !self.directions.is_empty() && unique,
-            "directions",
+            "3D 방향",
             "하나 이상이고 겹치지 않아야 합니다",
         )?;
         check(
             self.anchor.x <= w && self.anchor.y <= h,
-            "anchor",
+            "기준점",
             "캔버스 안에 있어야 합니다",
         )?;
         check(
             (1..=120).contains(&self.animation.fps),
-            "animation",
+            "초당 프레임 수",
             "초당 1~120프레임입니다",
         )?;
         check(
             pattern_is_valid(&self.animation.name_pattern),
-            "name_pattern",
+            "프레임 이름",
             "{asset}이 있어야 하고 {action}, {dir}, {frame}, {frame:02}만 더 쓸 수 있습니다",
         )
     }
@@ -271,19 +271,19 @@ mod tests {
     fn rejects_out_of_range_values() {
         type Case = (&'static str, fn(&mut StylePreset));
         let cases: [Case; 11] = [
-            ("schema_version", |p| p.schema_version = 2),
-            ("canvas", |p| p.canvas.width = 0),
-            ("canvas", |p| p.canvas.height = 40_000),
-            ("pixel_size", |p| p.pixel_size = 0),
-            ("pixel_size", |p| p.pixel_size = 3),
-            ("camera", |p| p.camera.pixels_per_meter = f64::NAN),
-            ("directions", |p| p.directions.clear()),
-            ("directions", |p| {
+            ("형식 버전", |p| p.schema_version = 2),
+            ("너비와 높이", |p| p.canvas.width = 0),
+            ("너비와 높이", |p| p.canvas.height = 40_000),
+            ("도트 크기", |p| p.pixel_size = 0),
+            ("도트 크기", |p| p.pixel_size = 3),
+            ("3D 카메라", |p| p.camera.pixels_per_meter = f64::NAN),
+            ("3D 방향", |p| p.directions.clear()),
+            ("3D 방향", |p| {
                 p.directions = vec![Direction::S, Direction::S]
             }),
-            ("anchor", |p| p.anchor.y = 129),
-            ("animation", |p| p.animation.fps = 0),
-            ("name_pattern", |p| {
+            ("기준점", |p| p.anchor.y = 129),
+            ("초당 프레임 수", |p| p.animation.fps = 0),
+            ("프레임 이름", |p| {
                 p.animation.name_pattern = "{asset}_{who}".into()
             }),
         ];

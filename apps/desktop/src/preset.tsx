@@ -6,7 +6,7 @@ import type { ScaleMethod } from "./bindings/ScaleMethod";
 import type { StylePreset } from "./bindings/StylePreset";
 import { NO_FILTER, useAction, useAssets, usePresets } from "./data";
 import { ipc } from "./ipc";
-import { directions, READY, readyPresets } from "./logic";
+import { directions, dotSizes, READY, readyPresets, resized } from "./logic";
 import { Choice, Dialog, ErrorBox, TextField } from "./ui";
 
 const ANCHOR: Record<AnchorKind, string> = {
@@ -55,8 +55,14 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
   const presets = usePresets();
   const current = useProjectPreset(project);
   const [choice, setPicked] = useState(project.preset_revision_id);
-  const [name, setName] = useState("");
+  const [typed, setName] = useState<string | null>(null);
   const [spec, setSpec] = useState<StylePreset>(current?.spec ?? READY[0].spec);
+  /** 크기를 바꿀 때 비율의 기준이 되는 규격. 크기가 아닌 것을 고치면 새로 잡는다. */
+  const [from, setFrom] = useState(spec);
+  const edit = (next: StylePreset) => {
+    setSpec(next);
+    if (next.canvas.width && next.canvas.height) setFrom(next);
+  };
   const { busy, error, run } = useAction();
   const palettes = useAssets({
     ...NO_FILTER,
@@ -70,6 +76,12 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
   const want = choice ?? READY[0].name;
   const picked = saved.find((p) => p.name === want)?.id ?? want;
   const made = ready.find((r) => r.name === picked);
+  const free = (n: number): string => {
+    const own = n > 1 ? `내 규격 ${n}` : "내 규격";
+    return saved.some((p) => p.name === own) ? free(n + 1) : own;
+  };
+  const name = typed ?? free(1);
+  const size = `${spec.canvas.width} × ${spec.canvas.height}`;
 
   const save = () =>
     run(async () => {
@@ -80,20 +92,8 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
       await ipc.projectUpdate(project.id, { preset });
       onClose();
     });
-  /** 캔버스를 바꾸면 기준점도 같은 비율의 자리로 옮긴다. */
-  const resize = (side: "width" | "height", value: number) => {
-    const { canvas, anchor } = spec;
-    const scale = (at: number, from: number, to: number) =>
-      from ? Math.round((at / from) * to) : 0;
-    setSpec({
-      ...spec,
-      canvas: { ...canvas, [side]: value },
-      anchor:
-        side === "width"
-          ? { ...anchor, x: scale(anchor.x, canvas.width, value) }
-          : { ...anchor, y: scale(anchor.y, canvas.height, value) },
-    });
-  };
+  const resize = (side: "width" | "height", value: number) =>
+    setSpec(resized(spec, from, side, value));
   const number = (
     label: string,
     value: number,
@@ -120,7 +120,8 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
       <div className="space-y-4">
         <p>
           만들 그림의 크기와 보는 방향입니다. 잘 모르면 골라 둔 것을 그대로
-          쓰세요. 나중에 바꿔도 이미 만든 결과는 바뀌지 않습니다.
+          쓰세요. 배경처럼 큰 그림은 도트로 바꿀 때 원본 크기를 고를 수
+          있습니다. 나중에 바꿔도 이미 만든 결과는 바뀌지 않습니다.
         </p>
         <Choice
           label="프리셋"
@@ -140,120 +141,141 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
             <div className="grid grid-cols-3 gap-3">
               {number("너비", spec.canvas.width, (n) => resize("width", n))}
               {number("높이", spec.canvas.height, (n) => resize("height", n))}
-              {number("도트 크기", spec.pixel_size, (pixel_size) =>
-                setSpec({ ...spec, pixel_size }),
-              )}
-            </div>
-            <Choice
-              label="팔레트"
-              value={spec.palette_revision_id ?? ""}
-              options={Object.fromEntries([
-                ["", "쓰지 않음"],
-                ...(palettes.data?.rows ?? []).map((r) => [
-                  r.revision_id,
-                  r.name,
-                ]),
-              ])}
-              onChange={(id) =>
-                setSpec({ ...spec, palette_revision_id: id || null })
-              }
-              hint=".hex나 .gpl 파일을 가져오면 여기에 나옵니다."
-            />
-            <div className="grid grid-cols-3 gap-3">
               <Choice
-                label="기준점"
-                value={spec.anchor.kind}
-                options={ANCHOR}
-                onChange={(kind) =>
-                  setSpec({ ...spec, anchor: { ...spec.anchor, kind } })
-                }
+                label="도트 크기"
+                value={String(spec.pixel_size)}
+                options={Object.fromEntries(
+                  dotSizes(spec.canvas).map((n) => [String(n), `${n}픽셀`]),
+                )}
+                onChange={(n) => edit({ ...spec, pixel_size: Number(n) })}
               />
-              {number("가로 위치", spec.anchor.x, (x) =>
-                setSpec({ ...spec, anchor: { ...spec.anchor, x } }),
-              )}
-              {number("세로 위치", spec.anchor.y, (y) =>
-                setSpec({ ...spec, anchor: { ...spec.anchor, y } }),
-              )}
             </div>
-            <Choice
-              label="줄이는 방법"
-              value={spec.scale.method}
-              options={SCALE}
-              onChange={(method) => setSpec({ ...spec, scale: { method } })}
-            />
-            <div className="grid grid-cols-2 gap-3">
-              <Choice
-                label="투명도"
-                value={spec.alpha.mode}
-                options={ALPHA}
-                onChange={(mode) =>
-                  setSpec({ ...spec, alpha: { ...spec.alpha, mode } })
-                }
-              />
-              {number("투명도 임계값", spec.alpha.threshold, (n) =>
-                setSpec({
-                  ...spec,
-                  alpha: { ...spec.alpha, threshold: Math.min(n, 255) },
-                }),
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <Choice
-                label="3D 카메라 각도"
-                value={angle}
-                options={{ ...ANGLE, [angle]: ANGLE[angle] ?? `${angle}도` }}
-                onChange={(v) =>
-                  setSpec({
-                    ...spec,
-                    camera: { ...spec.camera, elevation_deg: Number(v) },
-                  })
-                }
-              />
-              <Choice
-                label="3D 방향 수"
-                value={turns}
-                options={{
-                  [turns]: `${turns}방향`,
-                  "4": "4방향",
-                  "8": "8방향",
-                  "16": "16방향",
-                }}
-                onChange={(v) =>
-                  setSpec({
-                    ...spec,
-                    directions: directions(Number(v) as 4 | 8 | 16),
-                  })
-                }
-              />
-              {number(
-                "1m의 픽셀 수",
-                spec.camera.pixels_per_meter,
-                (pixels_per_meter) =>
-                  setSpec({
-                    ...spec,
-                    camera: { ...spec.camera, pixels_per_meter },
-                  }),
-              )}
-            </div>
-            <TextField
-              label="3D 삼각형 상한"
-              type="number"
-              value={String(spec.max_triangles ?? 0)}
-              onChange={(s) =>
-                setSpec({
-                  ...spec,
-                  max_triangles: Math.max(0, Math.trunc(Number(s))) || null,
-                })
-              }
-              hint="모델 하나의 삼각형 수입니다. 0이면 검사하지 않습니다."
-            />
+            <p className="text-soft">
+              그림 한 장이 {size}픽셀입니다. 도트 크기가 클수록 도트가
+              굵어집니다. 3D 캐릭터의 크기는 높이에 맞춰 함께 바뀝니다.
+            </p>
+            <details>
+              <summary>자세한 설정 (팔레트, 기준점, 3D)</summary>
+              <div className="mt-4 space-y-4">
+                <Choice
+                  label="팔레트"
+                  value={spec.palette_revision_id ?? ""}
+                  options={Object.fromEntries([
+                    ["", "쓰지 않음"],
+                    ...(palettes.data?.rows ?? []).map((r) => [
+                      r.revision_id,
+                      r.name,
+                    ]),
+                  ])}
+                  onChange={(id) =>
+                    edit({ ...spec, palette_revision_id: id || null })
+                  }
+                  hint=".hex나 .gpl 파일을 가져오면 여기에 나옵니다."
+                />
+                <div className="grid grid-cols-3 gap-3">
+                  <Choice
+                    label="기준점"
+                    value={spec.anchor.kind}
+                    options={ANCHOR}
+                    onChange={(kind) =>
+                      edit({ ...spec, anchor: { ...spec.anchor, kind } })
+                    }
+                  />
+                  {number("가로 위치", spec.anchor.x, (x) =>
+                    edit({ ...spec, anchor: { ...spec.anchor, x } }),
+                  )}
+                  {number("세로 위치", spec.anchor.y, (y) =>
+                    edit({ ...spec, anchor: { ...spec.anchor, y } }),
+                  )}
+                </div>
+                <Choice
+                  label="줄이는 방법"
+                  value={spec.scale.method}
+                  options={SCALE}
+                  onChange={(method) => edit({ ...spec, scale: { method } })}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <Choice
+                    label="투명도"
+                    value={spec.alpha.mode}
+                    options={ALPHA}
+                    onChange={(mode) =>
+                      edit({ ...spec, alpha: { ...spec.alpha, mode } })
+                    }
+                  />
+                  {number("투명도 임계값", spec.alpha.threshold, (n) =>
+                    edit({
+                      ...spec,
+                      alpha: { ...spec.alpha, threshold: Math.min(n, 255) },
+                    }),
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <Choice
+                    label="3D 카메라 각도"
+                    value={angle}
+                    options={{
+                      ...ANGLE,
+                      [angle]: ANGLE[angle] ?? `${angle}도`,
+                    }}
+                    onChange={(v) =>
+                      edit({
+                        ...spec,
+                        camera: { ...spec.camera, elevation_deg: Number(v) },
+                      })
+                    }
+                  />
+                  <Choice
+                    label="3D 방향 수"
+                    value={turns}
+                    options={{
+                      [turns]: `${turns}방향`,
+                      "4": "4방향",
+                      "8": "8방향",
+                      "16": "16방향",
+                    }}
+                    onChange={(v) =>
+                      edit({
+                        ...spec,
+                        directions: directions(Number(v) as 4 | 8 | 16),
+                      })
+                    }
+                  />
+                  {number(
+                    "1m의 픽셀 수",
+                    spec.camera.pixels_per_meter,
+                    (pixels_per_meter) =>
+                      edit({
+                        ...spec,
+                        camera: { ...spec.camera, pixels_per_meter },
+                      }),
+                  )}
+                </div>
+                <TextField
+                  label="3D 삼각형 상한"
+                  type="number"
+                  value={String(spec.max_triangles ?? 0)}
+                  onChange={(s) =>
+                    edit({
+                      ...spec,
+                      max_triangles: Math.max(0, Math.trunc(Number(s))) || null,
+                    })
+                  }
+                  hint="모델 하나의 삼각형 수입니다. 0이면 검사하지 않습니다."
+                />
+              </div>
+            </details>
           </>
         )}
         <ErrorBox error={error ?? presets.error ?? palettes.error} />
         <button
           type="button"
           className="btn btn-go"
-          disabled={busy || (picked === "new" && !name.trim())}
+          disabled={
+            busy ||
+            (picked === "new" &&
+              !(name.trim() && spec.canvas.width && spec.canvas.height))
+          }
           onClick={save}
         >
           이 규격 쓰기

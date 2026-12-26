@@ -131,6 +131,7 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
         el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
         el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
       };
+      window.unfold = async (text) => { const s = await wait("접힌 칸 " + text, () => all("summary", scope()).find((s) => s.textContent === text)); if (!s.parentElement.open) s.click(); };
       window.tick = async (name) => (await control(name)).click();
       window.tile = (name) => wait("에셋 " + name, () => all('[role="option"]').find((t) => t.innerText.includes(name)));
       window.openTile = async (name) => (await tile(name)).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));

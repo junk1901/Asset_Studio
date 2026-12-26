@@ -362,6 +362,24 @@ impl Recipe {
         Ok(())
     }
 
+    /// 규격의 칸에 맞추지 않고 그림 전체를 도트로 바꾸는 레시피면 도트 하나의 크기. 칸에 맞출 때는
+    /// 항상 둘레를 잘라 내므로 그 단계가 없는 것으로 안다.
+    pub fn whole_dot(&self) -> Option<u32> {
+        let (mut dots, mut width) = (None, 0);
+        for n in &self.nodes {
+            match &n.op {
+                Op::CropTrim(_) | Op::ModelRender(_) => return None,
+                Op::PixelResize(p) => {
+                    dots = Some(width);
+                    width = p.width;
+                }
+                Op::Pad(p) => width += p.left + p.right,
+                _ => {}
+            }
+        }
+        dots.map(|small: u32| width.checked_div(small).unwrap_or(1).max(1))
+    }
+
     /// 이 레시피가 쓰는 팔레트 리비전.
     pub fn palettes(&self) -> impl Iterator<Item = &str> {
         self.nodes.iter().filter_map(|n| match &n.op {
@@ -418,6 +436,38 @@ mod tests {
             })
             .collect();
         assert_eq!(sizes, [(32, 29), (128, 128)]);
+    }
+
+    #[test]
+    fn a_whole_picture_knows_how_big_its_dots_are() {
+        let resize = |width, height| {
+            Op::PixelResize(PixelResize {
+                method: ScaleMethod::Nearest,
+                width,
+                height,
+                fit: Fit::Stretch,
+                align: VerticalAlign::Center,
+            })
+        };
+        let room = Pad {
+            left: 1,
+            top: 1,
+            right: 1,
+            bottom: 1,
+        };
+        let whole = |ops| Recipe::chain("p", ops).whole_dot();
+        assert_eq!(whole(vec![("scale", resize(384, 256))]), Some(1));
+        assert_eq!(
+            whole(vec![
+                ("scale", resize(94, 62)),
+                ("room", Op::Pad(room)),
+                ("dots", resize(384, 256)),
+            ]),
+            Some(4)
+        );
+        let fitted = Recipe::from_preset("p", &StylePreset::default());
+        assert_eq!(fitted.whole_dot(), None, "규격의 칸에 맞춘 그림");
+        assert_eq!(whole(vec![("alpha", clean(&StylePreset::default()))]), None);
     }
 
     #[test]

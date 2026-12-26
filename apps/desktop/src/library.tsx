@@ -20,6 +20,7 @@ import {
   CATEGORY,
   isImage,
   isSoundRow,
+  keepsSize,
   moveFocus,
   RIGHTS,
   rowStatus,
@@ -88,7 +89,14 @@ export function LibraryScreen(
         recipe,
       );
       clear();
-      notify(`${images.length}개를 변환합니다. 끝나면 검토 대기가 됩니다.`);
+      const large = images.some((r) => keepsSize(r.category));
+      notify(
+        `${images.length}개를 변환합니다. 끝나면 검토 대기가 됩니다.${
+          large
+            ? " 모두 규격 크기로 줄입니다. 배경이나 건물의 크기를 지키려면 하나씩 열어서 바꾸세요."
+            : ""
+        }`,
+      );
     });
   };
 
