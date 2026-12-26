@@ -5,7 +5,9 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -231,6 +233,10 @@ function Detail(
   const [flat, setFlat] = useState(false);
   const right = revisions.find((r) => r.id === rightId) ?? revisions[0];
   const ask = asked ?? (right ? firstAsk(right, props.review) : "make");
+  const showPreview = useCallback((next: PreviewInfo | null) => {
+    setSpot(null);
+    setPreview(next);
+  }, []);
   const { onAsk } = props;
   useEffect(() => onAsk(ask), [onAsk, ask]);
   const left = revisions.find(
@@ -547,10 +553,7 @@ function Detail(
           base={base}
           from={right.id === base.id ? null : right.recipe}
           previewing={preview !== null}
-          onPreview={(p) => {
-            setSpot(null);
-            setPreview(p);
-          }}
+          onPreview={showPreview}
           onSaved={pick}
           more={more}
           back={back}
@@ -1192,7 +1195,7 @@ function Settings(props: {
   /** 자세한 설정에 함께 두는 칸. */
   children: ReactNode;
 }) {
-  const { project, base, onSaved } = props;
+  const { project, base, onSaved, onPreview } = props;
   const preset = project.preset_revision_id;
   const spec = usePresets().data?.find((p) => p.id === preset)?.spec;
   const start = useQuery({
@@ -1216,9 +1219,18 @@ function Settings(props: {
     const mine = ++turn.current;
     run(async () => {
       const made = await ipc.pipelinePreview(base.id, r);
-      if (mine === turn.current) props.onPreview(made);
+      if (mine === turn.current) onPreview(made);
     });
   };
+  // 저장하지 않은 미리보기를 보면서 저장된 그림을 승인하지 않게, 이 칸을 떠나면 늦게 오는 것까지 버린다.
+  // 승인 칸이 한 순간도 미리보기와 함께 보이지 않게, 화면을 그리기 전에 버린다.
+  useLayoutEffect(
+    () => () => {
+      turn.current++;
+      onPreview(null);
+    },
+    [onPreview],
+  );
   // 규격을 바꾼 뒤에는 지난 설정이 아니라 새 규격에서 시작한다.
   const same = props.from?.preset_revision_id === preset ? props.from : null;
   const size = { width: base.width ?? 1, height: base.height ?? 1 };
@@ -1360,9 +1372,7 @@ function Settings(props: {
             className="btn mt-6 max-w-32 min-w-28! px-2"
             aria-pressed={props.previewing}
             disabled={job.working}
-            onClick={() =>
-              props.previewing ? props.onPreview(null) : look(recipe)
-            }
+            onClick={() => (props.previewing ? onPreview(null) : look(recipe))}
           >
             {props.previewing ? "미리보기 끄기" : "미리보기"}
           </button>

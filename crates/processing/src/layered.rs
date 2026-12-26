@@ -747,4 +747,15 @@ pub(crate) mod tests {
         assert!(unpack_row(&[0xFE, 5], &mut row).is_err());
         assert!(unpack_row(&[0x81, 5], &mut row).is_err(), "줄보다 길다");
     }
+
+    #[test]
+    fn tc_m02_08_ase_is_read_whatever_its_size_is() {
+        // 첫 바이트는 파일 크기다. `<`이거나 빈칸 다음의 `<`이면 SVG처럼 보인다.
+        for size in [&b"<"[..], b" <", b"\n\t<"] {
+            let mut bytes = sample_ase();
+            bytes[..size.len()].copy_from_slice(size);
+            let p = probe(&bytes, "walk.aseprite", &Limits::default());
+            assert_eq!((p.error, p.width), (None, Some(4)), "{size:?}");
+        }
+    }
 }

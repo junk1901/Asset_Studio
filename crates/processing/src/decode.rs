@@ -88,12 +88,13 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
         return Err(ErrorCode::FileEmpty.into());
     }
     guard(ErrorCode::DecoderPanic, || {
-        if svg::looks_like(bytes) {
+        // ASE는 파일 크기로 시작해 첫 글자가 `<`일 수 있다. SVG보다 먼저 본다.
+        if layered::is_ase(bytes) {
+            layered::ase(bytes, limits)
+        } else if svg::looks_like(bytes) {
             svg::svg(bytes, limits)
         } else if bytes.starts_with(b"8BPS") {
             layered::psd(bytes, limits)
-        } else if layered::is_ase(bytes) {
-            layered::ase(bytes, limits)
         } else {
             decode_inner(bytes, limits)
         }

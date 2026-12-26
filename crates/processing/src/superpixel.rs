@@ -135,14 +135,19 @@ pub fn resize_superpixel(im: &RgbaImage, w: u32, h: u32, palette: &[Color]) -> R
     let mut out = RgbaImage::new(w as u32, h as u32);
     if palette.is_empty() {
         let mut sums = vec![([0u64; 3], 0u64); w * h];
-        for (p, (_, at)) in im.pixels().zip(&pixels) {
-            if let Some((sum, count)) = sums.get_mut(*at as usize) {
+        // 이웃한 칸이 픽셀을 모두 가져가 빈 칸은 제자리에 있던 픽셀로 칠한다.
+        let mut own = sums.clone();
+        for (i, (p, (_, at))) in im.pixels().zip(&pixels).enumerate() {
+            let (x, y) = home(i);
+            let shown = (p.0[3] > 0).then(|| &mut own[y * w + x]);
+            for (sum, count) in sums.get_mut(*at as usize).into_iter().chain(shown) {
                 *sum = from_fn(|c| sum[c] + u64::from(p.0[c]));
                 *count += 1;
             }
         }
-        for (p, (sum, count)) in out.pixels_mut().zip(sums) {
-            if count > 0 {
+        for (i, p) in out.pixels_mut().enumerate() {
+            let (sum, count) = if sums[i].1 > 0 { sums[i] } else { own[i] };
+            if cells[i].visible && count > 0 {
                 let [r, g, b] = sum.map(|v| ((v + count / 2) / count) as u8);
                 *p = Rgba([r, g, b, 255]);
             }
@@ -312,6 +317,25 @@ mod tests {
         }
         let empty = resize_superpixel(&RgbaImage::new(64, 64), 8, 8, &FACE).unwrap();
         assert!(empty.pixels().all(|p| p.0 == [0; 4]));
+    }
+
+    #[test]
+    fn tc_m06_08_an_opaque_picture_gets_no_holes() {
+        // 이웃한 칸이 픽셀을 모두 가져가 비는 칸이 생기는 그림.
+        let im = RgbaImage::from_fn(128, 128, |x, y| {
+            let noise = (x * 37 + y * 91 + x * y * 13) % 60;
+            let v = if (x / 11 + y / 7) % 2 == 0 { 40 } else { 190 };
+            solid([(v + noise) as u8, (v + noise / 2) as u8, 90])
+        });
+        for palette in [&FACE[..], &[]] {
+            let out = resize_superpixel(&im, 48, 48, palette).unwrap();
+            let holes = out.pixels().filter(|p| p.0[3] != 255).count();
+            assert_eq!(holes, 0, "팔레트 {}색", palette.len());
+        }
+        // 빈 칸은 제자리에 있던 픽셀의 평균색이다.
+        let im = RgbaImage::from_fn(5, 1, |x, _| solid([if x < 3 { 255 } else { 0 }; 3]));
+        let out = resize_superpixel(&im, 3, 1, &[]).unwrap();
+        assert_eq!(*out.get_pixel(1, 0), solid([128; 3]));
     }
 
     #[test]
