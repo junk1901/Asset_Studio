@@ -372,8 +372,8 @@ pub struct AssetRow {
 #[ts(export)]
 pub struct AssetPage {
     pub rows: Vec<AssetRow>,
-    /// 조건에 맞는 전체 개수.
-    pub total: u32,
+    /// 조건에 맞는 전체 개수. 첫 쪽에서만 센다.
+    pub total: Option<u32>,
     /// 다음 쪽을 읽을 때 넘길 값. 마지막 쪽이면 없다.
     pub next: Option<String>,
 }

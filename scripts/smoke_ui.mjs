@@ -38,7 +38,8 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   };
 
   // 홈
-  await run(`await fill("프로젝트", "시험"); await see("마음에 드는지 봐 주세요, 2개")`);
+  // 인터넷이 끊겨도 앱 안의 목록은 나온다 (판단 157).
+  await run(`window.dispatchEvent(new Event("offline")); await fill("프로젝트", "시험"); await see("마음에 드는지 봐 주세요, 2개"); window.dispatchEvent(new Event("online"))`);
   check("처음 화면에 확인할 개수가 보인다", true);
   await shot("home");
 
@@ -510,7 +511,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   // 참고 그림은 크게 그려 값과 뜻을 함께 보이고, 도트로 바꾸는 칸은 없다 (REQ-M10-06).
   await run(`await press("깊이"); await see("참고 그림은 멈춘 자세만 그립니다.");`);
   await shot("model-look");
-  await run(`await press("참고 그림 만들기"); await heading("marker 깊이 4방향"); await see("앞뒤로 1.00m 떨어져"); await see("AI가 짐작한 것이 아닙니다"); await see("왼쪽")`);
+  await run(`await press("참고 그림 만들기"); await heading("marker 깊이 4방향"); await see("왼쪽"); await openSide("정보와 출처"); await see("앞뒤로 1.00m 떨어져"); await see("AI가 짐작한 것이 아닙니다")`);
   await shot("model-depth");
   check("TC-M10-06 참고 그림은 무엇을 잰 것인지 적고 도트로 바꾸지 않는다", await run(`await press("시트 전체 보기"); await see("1024 × 4096"); return !button("도트 그림 만들기") && !button("고치기")`));
   // FBX도 한 번 눌러 시트까지 만든다. 맞춘 GLB는 원래 에셋에 남는다 (REQ-M10-05).
@@ -558,6 +559,29 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("내보내기"); await see("게임으로 내보내기")`);
   steps.push(await step());
   check("위쪽 순서가 지금 하는 일을 짚는다", steps.join() === "확인하기,만들기,만들기,내보내기", steps);
+  // 에셋을 넘겨도 오른쪽 단추가 제자리에 있다 (판단 155). 자세한 설정이 저절로 열리는 원본만 다르다.
+  const places = await run(`await press("모든 에셋"); await openTile("robot glb"); await heading("robot glb"); await openSide("정보와 출처"); await press("정보와 출처"); await press("모든 에셋"); await wait("첫 에셋", () => all('[role="option"]')[0]).then((t) => t.click());
+    const found = { "다음": new Set(), "밝은 바탕": new Set(), "큰 단추": new Set() };
+    const at = (b) => { const r = b.getBoundingClientRect(); return Math.round(r.left) + "," + Math.round(r.top); };
+    let seen = 0;
+    const tall = [];
+    for (;;) {
+      await wait("에셋 " + seen, () => document.querySelector(".dock") && document.body.innerText.includes((seen + 1) + " / "));
+      await new Promise((r) => setTimeout(r, 250));
+      if (!document.querySelector(".side")) {
+        for (const name of ["다음", "밝은 바탕"]) { const b = all("button").find((b) => (b.ariaLabel || b.innerText.trim()) === name); if (b) found[name].add(at(b)); }
+        const go = document.querySelector(".dock .btn-go"); if (go) found["큰 단추"].add(at(go));
+        const dock = document.querySelector(".dock"); if (dock.offsetHeight !== 148) tall.push(document.querySelector("h1").innerText + " " + dock.offsetHeight + ": " + dock.innerText.slice(0, 200));
+      }
+      seen++;
+      if (!button("다음")) break;
+      await press("다음");
+    }
+    return { seen, tall, ...Object.fromEntries(Object.entries(found).map(([k, v]) => [k, [...v]])) }`);
+  check("에셋을 넘겨도 오른쪽 단추가 움직이지 않는다", places.seen > 10 && [places["다음"], places["밝은 바탕"], places["큰 단추"]].every((p) => p.length === 1), places);
+  await run(`await press("모든 에셋"); await openTile("robot glb"); await heading("robot glb"); await openSide("정보와 출처"); await press("다음"); await wait("다음 에셋", () => document.querySelector("h1").innerText !== "robot glb")`);
+  check("열어 둔 정보와 출처가 다음 에셋에서도 열려 있다", await run(`return !!(await wait("정보", () => document.querySelector(".side"))).innerText.includes("정보와 출처")`));
+  await run(`await press("정보와 출처")`);
   // 바탕을 밝게 하면 어두운 그림이 드러난다. 다른 에셋을 열어도 그대로다.
   await run(`await press("모든 에셋"); await openTile("예제 2"); await heading("예제 2"); await press("밝은 바탕"); await press("모든 에셋"); await openTile("robot"); await see("무엇을 만들까요?"); await wait("모양", () => document.querySelector("[data-size]")?.dataset.size)`);
   check("고른 바탕이 다른 에셋에서도 그대로다", (await run(`return getComputedStyle(document.querySelector(".stage")).backgroundColor`)) === "rgb(228, 228, 231)");

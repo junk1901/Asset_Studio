@@ -408,7 +408,6 @@ export function Player(props: {
               onChange={props.onPart}
             />
           )}
-          <StageChips />
           {!full && props.children}
           <button
             type="button"
@@ -422,6 +421,7 @@ export function Player(props: {
           >
             {full ? "작게 보기" : "화면 가득 보기"}
           </button>
+          <StageChips />
         </div>
       </div>
       <div

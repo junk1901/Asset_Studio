@@ -306,11 +306,14 @@ export function CardBody({ row, wide }: { row: AssetRow; wide?: boolean }) {
 
 const STAGE = { dark: "어두운", mid: "중간", light: "밝은" };
 const stageNow = () => document.documentElement.dataset.stage ?? "dark";
-/** 그림을 보는 곳의 바탕을 바꾼다. 검은 신발은 어두운 바탕에서 안 보인다. */
+/**
+ * 그림을 보는 곳의 바탕을 바꾼다. 검은 신발은 어두운 바탕에서 안 보인다.
+ * 에셋을 넘겨도 자리가 같도록 어느 뷰어에서나 맨 오른쪽에 둔다.
+ */
 export function StageChips() {
   const [now, setNow] = useState(stageNow);
   return (
-    <span className="float flex gap-3 rounded-full py-2">
+    <span className="float ml-3 flex gap-3 rounded-full py-2">
       {Object.entries(STAGE).map(([key, name]) => (
         <button
           key={key}
@@ -347,7 +350,7 @@ export function Dock(props: {
       <div className="max-h-[38vh] min-w-0 space-y-2 overflow-y-auto p-0.5">
         {props.children}
       </div>
-      <div className="flex w-56 flex-col gap-1.5 [&>.btn-big]:w-full">
+      <div className="flex w-56 flex-col gap-1.5 self-start pt-3 [&>.btn-big]:w-full">
         {props.actions}
       </div>
     </section>

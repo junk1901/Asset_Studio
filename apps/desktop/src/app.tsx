@@ -142,6 +142,7 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
   const [selected, setSelected] = useState<Map<string, AssetRow>>(new Map());
   /** 내보낼 폴더. 화면을 옮겨도 앱을 끌 때까지 기억한다. */
   const [ask, setAsk] = useState<Ask>("make");
+  const [info, setInfo] = useState(false);
   const [folder, setFolder] = useState<Picked | null>(null);
   const place = useRef({ scroll: 0, focus: 0 });
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
@@ -301,6 +302,8 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
             key={asset}
             {...screen}
             onAsk={setAsk}
+            info={info}
+            setInfo={setInfo}
             route={route}
             unselect={(id) =>
               setSelected(

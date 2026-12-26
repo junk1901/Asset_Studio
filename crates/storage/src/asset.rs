@@ -283,9 +283,15 @@ pub fn list(
         words,
         f.deleted
     ];
-    let total = db.query_row(&format!("SELECT count(*) FROM ({matching})"), filter, |r| {
-        r.get(0)
-    })?;
+    // 전체를 훑는 일이라 쪽마다 되풀이하지 않는다. 1만 건의 끝으로 갈 때 가장 오래 걸리던 일이다.
+    let total = match after {
+        Some(_) => None,
+        None => Some(
+            db.query_row(&format!("SELECT count(*) FROM ({matching})"), filter, |r| {
+                r.get(0)
+            })?,
+        ),
+    };
     // 시간순 ID라 ID만으로 순서와 위치가 정해진다. 하나 더 읽어 다음 쪽이 있는지 본다.
     let mut q = db.prepare(&format!(
         "{matching} AND (?7 IS NULL OR a.id < ?7) ORDER BY a.id DESC LIMIT ?8"
@@ -416,8 +422,9 @@ pub(crate) mod tests {
         };
         let (mut seen, mut after) = (vec![], None);
         loop {
+            let first = after.is_none();
             let page = lib.read(|c| list(c, &all, after.as_deref(), 10)).unwrap();
-            assert_eq!(page.total, 25);
+            assert_eq!(page.total, first.then_some(25), "개수는 첫 쪽에서만 센다");
             seen.extend(page.rows.into_iter().map(|r| r.id));
             after = page.next;
             if after.is_none() {
@@ -429,7 +436,7 @@ pub(crate) mod tests {
             "최신이 먼저이고 빠지거나 겹치지 않는다"
         );
 
-        let total = |f: AssetFilter| lib.read(|c| list(c, &f, None, 1)).unwrap().total;
+        let total = |f: AssetFilter| lib.read(|c| list(c, &f, None, 1)).unwrap().total.unwrap();
         assert_eq!(
             total(AssetFilter {
                 category: Some(Category::Tile),
@@ -474,7 +481,7 @@ pub(crate) mod tests {
                 ..Default::default()
             };
             let page = lib.read(|c| list(c, &f, None, 10)).unwrap();
-            assert_eq!(page.total as usize, page.rows.len());
+            assert_eq!(page.total, Some(page.rows.len() as u32));
             page.rows.into_iter().map(|r| r.id).collect::<Vec<_>>()
         };
         set(&ids[..2], true).unwrap();

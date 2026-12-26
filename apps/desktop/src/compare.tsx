@@ -173,8 +173,8 @@ export function Compare(props: {
             격자
           </CheckBox>
         </span>
-        <StageChips />
         {props.children}
+        <StageChips />
       </div>
       <div ref={area} className="flex min-h-0 flex-1 divide-x divide-line">
         {two && pane(0, left.label, picture(left, false))}

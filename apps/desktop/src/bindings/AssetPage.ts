@@ -3,9 +3,9 @@ import type { AssetRow } from "./AssetRow";
 
 export type AssetPage = { rows: Array<AssetRow>, 
 /**
- * 조건에 맞는 전체 개수.
+ * 조건에 맞는 전체 개수. 첫 쪽에서만 센다.
  */
-total: number, 
+total: number | null, 
 /**
  * 다음 쪽을 읽을 때 넘길 값. 마지막 쪽이면 없다.
  */

@@ -112,7 +112,7 @@ mod tests {
             ..Default::default()
         };
         let page = lib.read(|c| asset::list(c, &f, None, 100)).unwrap();
-        assert_eq!(page.total as usize, page.rows.len());
+        assert_eq!(page.total, Some(page.rows.len() as u32));
         page.rows.into_iter().map(|r| r.name).collect()
     }
 

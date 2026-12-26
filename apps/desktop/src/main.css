@@ -158,9 +158,10 @@
       }
     }
   }
+  /* 묻는 것이 달라도 높이가 같아야 에셋을 넘길 때 단추가 움직이지 않는다. */
   .dock {
     grid-area: dock;
-    @apply grid min-h-30 items-center gap-6 border-t border-line bg-panel px-5 py-3;
+    @apply grid min-h-37 items-center gap-6 border-t border-line bg-panel px-5 py-3;
     grid-template-columns: 14rem minmax(0, 1fr) auto;
   }
 

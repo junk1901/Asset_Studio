@@ -14,9 +14,14 @@ declare module "@tanstack/react-query" {
 }
 
 // 데이터는 이 앱만 바꾼다. 시간이 지났다고 다시 읽지 않고, 바꾼 뒤에 `refresh`를 부른다.
+// 답은 모두 이 PC 안에서 온다. 기본값대로 두면 인터넷이 끊긴 동안 목록이 말없이 멈춘다.
 export const client = new QueryClient({
   defaultOptions: {
-    queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+    queries: {
+      networkMode: "always",
+      retry: false,
+      staleTime: Number.POSITIVE_INFINITY,
+    },
   },
 });
 export const refresh = () => client.invalidateQueries();
