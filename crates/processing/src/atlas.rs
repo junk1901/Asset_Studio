@@ -1,6 +1,6 @@
 //! 여러 프레임을 시트 한 장으로 묶고 다시 나눈다.
 
-use image::{Rgba, RgbaImage, imageops};
+use image::{DynamicImage, ImageBuffer, ImageFormat, ImageReader, Rgba, RgbaImage, imageops};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{MapAccess, SeqAccess, Visitor},
@@ -9,7 +9,10 @@ use studio_core::{
     AppError, ErrorCode, Rect, Result, SheetFrame, SheetMeta, SheetPack, SheetSplit, SheetTag,
 };
 
-use crate::pixel::{check_size, crop, trim};
+use crate::{
+    decode::{Limits, budget},
+    pixel::{check_size, crop, trim},
+};
 
 fn invalid(detail: impl ToString) -> AppError {
     AppError::new(ErrorCode::InvalidInput).with_detail(detail)
@@ -181,6 +184,35 @@ fn draw(
     };
     meta.validate(image.width(), image.height())?;
     Ok((image, meta))
+}
+
+/// 프레임의 원본 PNG를 16비트 그대로 `meta`의 자리에 놓아 PNG로 만든다. 자르지 않은 시트에만 쓴다.
+pub fn exact(pictures: &[&[u8]], meta: &SheetMeta) -> Result<Vec<u8>> {
+    let edge = |f: fn(&Rect) -> u32| meta.frames.iter().map(|s| f(&s.rect)).max().unwrap_or(0);
+    let (w, h) = (edge(|r| r.x + r.w), edge(|r| r.y + r.h));
+    check_size(w, h)?;
+    let mut sheet = Exact::new(w, h);
+    for (png, frame) in pictures.iter().zip(&meta.frames) {
+        let one = values(png)?;
+        if one.dimensions() != (frame.rect.w, frame.rect.h) {
+            return Err(invalid("프레임의 크기가 다릅니다"));
+        }
+        imageops::replace(&mut sheet, &one, frame.rect.x.into(), frame.rect.y.into());
+    }
+    let mut out = std::io::Cursor::new(vec![]);
+    let sheet = DynamicImage::ImageRgba16(sheet);
+    sheet.write_to(&mut out, ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+/// 한 색이 16비트인 그림.
+pub type Exact = ImageBuffer<Rgba<u16>, Vec<u16>>;
+
+/// 16비트로 읽는다.
+pub fn values(png: &[u8]) -> Result<Exact> {
+    let mut reader = ImageReader::with_format(std::io::Cursor::new(png), ImageFormat::Png);
+    reader.limits(budget(&Limits::default()));
+    Ok(reader.decode()?.into_rgba16())
 }
 
 /// 시트에서 원래 프레임을 되살린다. 잘라 낸 여백도 복원한다.

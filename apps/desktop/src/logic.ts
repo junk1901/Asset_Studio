@@ -21,6 +21,7 @@ import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
 import type { PixelResize } from "./bindings/PixelResize";
 import type { Recipe } from "./bindings/Recipe";
+import type { RenderLook } from "./bindings/RenderLook";
 import type { Revision } from "./bindings/Revision";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
@@ -233,6 +234,28 @@ export function quickFit(
   // 뼈가 있는 캐릭터는 만든 사람이 두 발 사이를 원점으로 잡아 둔 경우가 많다.
   const center = m.bones === 0;
   return { fit: { scale: to.scale, up: "y", turn: 0, center, blender: null } };
+}
+
+export const LOOKS: Record<RenderLook, string> = {
+  color: "게임에 쓸 도트 그림 (기본)",
+  clay: "참고 그림: 회색 점토",
+  depth: "참고 그림: 깊이",
+  normal: "참고 그림: 표면 방향",
+};
+
+/** 모델에서 잰 참고 그림이면 그 뜻. 다른 그림이면 null이다. */
+export function measuredText(recipe: Recipe | null): string | null {
+  const node = recipe?.nodes[0];
+  if (node?.type !== "model_render") return null;
+  const { look, depth_m } = node.params;
+  if (look === "color") return null;
+  const what = {
+    clay: "모델을 회색 점토처럼 그렸습니다. 색 없이 모양과 명암만 봅니다.",
+    depth: `밝을수록 카메라에 가깝습니다.${depth_m ? ` 가장 밝은 곳과 가장 어두운 곳은 앞뒤로 ${(depth_m[1] - depth_m[0]).toFixed(2)}m 떨어져 있습니다.` : ""}`,
+    normal:
+      "색이 그 면이 보는 쪽입니다. 빨강이 셀수록 오른쪽, 초록이 셀수록 위, 파랑이 셀수록 앞을 봅니다.",
+  }[look];
+  return `${what} 실제 모델에서 잰 것이고, AI가 짐작한 것이 아닙니다.`;
 }
 
 export const clipText = (c: Clip) =>

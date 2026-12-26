@@ -4,8 +4,9 @@ use std::{fs, path::Path};
 
 use studio_adapters::tool;
 use studio_core::{
-    AppError, Direction, ErrorCode, JobOutput, MediaKind, Recipe, Result, SheetAseprite, SheetMeta,
-    SheetPack, SheetSplit, SheetTag, SheetUnfold, SvgRaster, ToolKind, new_id, recipe::Op,
+    AppError, Category, Direction, ErrorCode, JobOutput, MediaKind, Recipe, Result, SheetAseprite,
+    SheetMeta, SheetPack, SheetSplit, SheetTag, SheetUnfold, SvgRaster, ToolKind, new_id,
+    recipe::Op,
 };
 use studio_processing::{
     Limits, RgbaImage, anim,
@@ -42,6 +43,8 @@ pub fn load(lib: &Library, revision_id: &str) -> Result<(Vec<Frame>, Option<Shee
 /// 저장할 그림과, 시트라면 프레임 정보.
 pub(crate) struct Made<'a> {
     pub image: &'a RgbaImage,
+    /// 8비트로 담을 수 없는 그림의 PNG. 있으면 `image` 대신 저장한다.
+    pub exact: Option<Vec<u8>>,
     pub sheet: Option<&'a SheetMeta>,
     /// 배경을 지웠다면 그때 쓴 마스크.
     pub mask: Option<&'a RgbaImage>,
@@ -66,7 +69,10 @@ pub(crate) fn save(
     record: impl FnOnce(&Transaction<'_>, &Saved<'_>) -> Result<String>,
 ) -> Result<String> {
     let image = made.image;
-    let png = encode_png(image)?;
+    let png = match &made.exact {
+        Some(png) => png.clone(),
+        None => encode_png(image)?,
+    };
     let json = made.sheet.map(serde_json::to_vec).transpose()?;
     let mask = made.mask.map(encode_png).transpose()?;
     let mut sources = vec![Source::Bytes(&png)];
@@ -86,7 +92,8 @@ pub(crate) fn save(
         width: Some(image.width()),
         height: Some(image.height()),
         meta: serde_json::json!({
-            "schema_version": 1, "source_color": "Rgba8", "icc_profile": false,
+            "schema_version": 1, "icc_profile": false,
+            "source_color": if made.exact.is_some() { "Rgba16" } else { "Rgba8" },
             "has_transparency": image.pixels().any(|p| p.0[3] < 255)
         }),
     };
@@ -211,17 +218,27 @@ pub fn pack(
     let ids: Vec<_> = inputs.iter().map(|i| i.revision_id.as_str()).collect();
     let made = Made {
         image: &image,
+        exact: None,
         sheet: Some(&meta),
         mask: None,
         file_name: &format!("{name}.png"),
     };
-    save_as_asset(lib, project_id, (&ids, &recipe), &made, &findings, item)
+    save_as_asset(
+        lib,
+        project_id,
+        None,
+        (&ids, &recipe),
+        &made,
+        &findings,
+        item,
+    )
 }
 
-/// 새 에셋으로 저장한다. 분류는 첫 재료를 따른다.
+/// 새 에셋으로 저장한다. 분류를 주지 않으면 첫 재료를 따른다.
 pub(crate) fn save_as_asset(
     lib: &Library,
     project_id: &str,
+    category: Option<Category>,
     (ids, recipe): (&[&str], &Recipe),
     made: &Made<'_>,
     findings: &[studio_core::Finding],
@@ -229,7 +246,10 @@ pub(crate) fn save_as_asset(
 ) -> Result<String> {
     save(lib, made, findings, item, |tx, saved| {
         let first = revision::get(tx, ids[0])?;
-        let category = asset::label(tx, &first.asset_id)?.1;
+        let category = match category {
+            Some(c) => c,
+            None => asset::label(tx, &first.asset_id)?.1,
+        };
         asset::insert_derived(tx, project_id, category, saved.file_name, |asset_id| {
             let new = revision::NewDerived {
                 asset_id,
@@ -398,6 +418,7 @@ pub(crate) fn attach_masked(
     let recipe = Recipe::single("sheet", op, preset);
     let made = Made {
         image,
+        exact: None,
         sheet: meta,
         mask,
         file_name: &format!("{}.png", stem(&parent.file_name)),

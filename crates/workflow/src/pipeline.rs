@@ -203,6 +203,7 @@ pub fn run(lib: &Library, revision_id: &str, recipe: &Recipe, item: &Item) -> Re
         .map_or(parent.file_name.as_str(), |(stem, _)| stem);
     let made = sheet::Made {
         image: &shown.image,
+        exact: None,
         sheet: shown.sheet.as_ref(),
         mask: None,
         file_name: &format!("{stem}.png"),

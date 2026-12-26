@@ -504,6 +504,12 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   pick(join(models, "marker.glb"));
   await run(`await press("가져오기"); await press("파일 고르기"); await see("marker"); await press("1개 가져오기"); await heading("marker"); await see("파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.")`);
   check("동작이 없는 모델에서는 동작을 고를 수 없다", await run(`return !document.querySelector('[aria-label="동작"]')`));
+  // 참고 그림은 크게 그려 값과 뜻을 함께 보이고, 도트로 바꾸는 칸은 없다 (REQ-M10-06).
+  await run(`await fill("무엇을 그릴까요", "참고 그림: 깊이"); await see("참고 그림은 멈춘 자세만 그립니다."); all("h2").find((h) => h.textContent === "방향별 그림 만들기").scrollIntoView()`);
+  await shot("model-look");
+  await run(`await press("참고 그림 만들기"); await heading("marker 깊이 4방향"); await see("앞뒤로 1.00m 떨어져"); await see("AI가 짐작한 것이 아닙니다"); await see("depth_W")`);
+  await shot("model-depth");
+  check("TC-M10-06 참고 그림은 무엇을 잰 것인지 적고 도트로 바꾸지 않는다", await run(`return document.body.textContent.includes("1024 × 4096") && !all("button").some((b) => b.textContent === "도트로 바꾸기")`));
   // FBX도 한 번 눌러 시트까지 만든다. 맞춘 GLB는 원래 에셋에 남는다 (REQ-M10-05).
   await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await press("원본"); await see("그리기 전에 GLB로 맞추고"); await fill("동작", "walk 1.2초"); await fill("모델의 높이(m)", "0"); await see("높이는 0보다 커야 합니다."); if (button("방향별 그림 만들기")) throw new Error("높이가 0인데 누를 수 있다"); await fill("모델의 높이(m)", "0.85")`);
   await run(`all("h2").find((h) => h.textContent === "방향별 그림 만들기").scrollIntoView()`);

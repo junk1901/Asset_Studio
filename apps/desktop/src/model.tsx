@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Project } from "./bindings/Project";
+import type { RenderLook } from "./bindings/RenderLook";
 import type { Revision } from "./bindings/Revision";
 import { useProgress, useRevisionJob } from "./data";
 import { ipc } from "./ipc";
@@ -11,6 +12,7 @@ import {
   type Fitting,
   fitted,
   heightOf,
+  LOOKS,
   quickFit,
   sizeText,
 } from "./logic";
@@ -147,6 +149,8 @@ export function RenderPanel(props: {
   const { project, revision, model, onMade } = props;
   const [choosing, setChoosing] = useState(false);
   const [looped, setLooped] = useState(true);
+  const [look, setLook] = useState<RenderLook>("color");
+  const game = look === "color";
   // 고치지 않았으면 null이다.
   const [height, setHeight] = useState<string | null>(null);
   const preset = useProjectPreset(project);
@@ -157,20 +161,27 @@ export function RenderPanel(props: {
   const glb = revision.format === "glb";
   const { clips } = model;
   const how = quickFit(model, revision.format, height);
-  const motion = props.clip === null ? undefined : clips[props.clip];
+  const motion = props.clip === null || !game ? undefined : clips[props.clip];
   const clip =
     props.clip === null || !motion ? null : { clip: props.clip, looped };
   return (
     <section className="panel space-y-3">
       <h2>방향별 그림 만들기</h2>
       <p>
-        모델을 돌려 가며 그려 도트로 줄이고, 한 줄에 한 방향씩 놓은 시트를 새
-        에셋으로 만듭니다.
+        {game
+          ? "모델을 돌려 가며 그려 도트로 줄이고, 한 줄에 한 방향씩 놓은 시트를 새 에셋으로 만듭니다."
+          : "사람이 보고 그리거나 다른 도구에 넣을 큰 그림을 새 에셋으로 만듭니다. 도트로 줄이지 않습니다."}
         {!glb && " 그리기 전에 GLB로 맞추고, 맞춘 모델도 이 에셋에 남깁니다."}
       </p>
+      <Choice
+        label="무엇을 그릴까요"
+        value={look}
+        options={LOOKS}
+        onChange={setLook}
+      />
       <p>
         {preset
-          ? `${cameraText(preset.spec)}, 한 장 ${preset.spec.canvas.width} × ${preset.spec.canvas.height}`
+          ? `${cameraText(preset.spec)}${game ? `, 한 장 ${preset.spec.canvas.width} × ${preset.spec.canvas.height}` : ". 규격과 같은 자리를 크게 그립니다."}`
           : "그리려면 프로젝트 규격을 먼저 정해야 합니다."}
       </p>
       {ready === false && (
@@ -181,9 +192,11 @@ export function RenderPanel(props: {
       <p>
         {motion
           ? `지금 보이는 동작(${clipText(motion)})을 그립니다.${preset ? ` 초당 ${preset.spec.animation.fps}장으로 나누어 한 줄에 차례로 놓습니다.` : ""}`
-          : clips.length
-            ? "멈춘 자세를 그립니다. 다른 동작은 위의 3D 화면에서 고릅니다."
-            : "파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다."}
+          : !game
+            ? "참고 그림은 멈춘 자세만 그립니다."
+            : clips.length
+              ? "멈춘 자세를 그립니다. 다른 동작은 위의 3D 화면에서 고릅니다."
+              : "파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다."}
       </p>
       {clip && (
         <CheckBox checked={looped} onChange={setLooped}>
@@ -221,10 +234,20 @@ export function RenderPanel(props: {
           disabled={working || !ready || !preset || !how}
           onClick={() =>
             how &&
-            start(() => ipc.modelRender(project.id, revision.id, clip, how.fit))
+            start(() =>
+              ipc.modelRender(project.id, revision.id, {
+                clip,
+                fit: how.fit,
+                look,
+              }),
+            )
           }
         >
-          {working ? "그리는 중" : "방향별 그림 만들기"}
+          {working
+            ? "그리는 중"
+            : game
+              ? "방향별 그림 만들기"
+              : "참고 그림 만들기"}
         </button>
         <button type="button" className="btn" onClick={() => setChoosing(true)}>
           {preset ? "규격 바꾸기" : "규격 정하기"}
@@ -249,7 +272,7 @@ function Drawing({ jobId }: { jobId: string | null }) {
           ? "그릴 준비를 하고 있습니다. 10초 넘게 걸릴 수 있습니다."
           : done < total
             ? `${total}장 중 ${done}장을 그렸습니다.`
-            : "다 그렸습니다. 도트로 줄이고 있습니다."}
+            : "다 그렸습니다. 마무리하고 있습니다."}
       </p>
       <Progress done={done} total={total} label="그리는 중" />
     </div>

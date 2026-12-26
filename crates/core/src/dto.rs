@@ -7,8 +7,8 @@ use ts_rs::TS;
 
 use crate::{
     AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
-    NodeState, PortType, Recipe, RevisionOrigin, RevisionState, Rights, RightsState, Service,
-    Severity, SourceOrigin, StylePreset, SupportGrade, ToolKind,
+    ModelNormalize, NodeState, PortType, Recipe, RenderLook, RevisionOrigin, RevisionState, Rights,
+    RightsState, Service, Severity, SourceOrigin, StylePreset, SupportGrade, ToolKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -235,6 +235,16 @@ pub struct Clip {
 pub struct ClipChoice {
     pub clip: u32,
     pub looped: bool,
+}
+
+/// 모델을 그리는 방법. `clip`이 없으면 멈춘 기본 자세를 그린다. `fit`이 있으면 먼저 모델을 그렇게 맞춘다.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct RenderChoice {
+    pub clip: Option<ClipChoice>,
+    pub fit: Option<ModelNormalize>,
+    pub look: RenderLook,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
