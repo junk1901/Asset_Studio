@@ -86,6 +86,7 @@ pub fn probe(kind: ToolKind, exe: &Path) -> Result<String> {
             dir: &std::env::temp_dir(),
             limit: Duration::from_secs(10),
             cancel: &Cancel::default(),
+            tick: &|| {},
         })
     };
     let (name, flag, start) = match kind {

@@ -23,7 +23,7 @@ use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, job, paid, preset, project, revision};
 
 use crate::{
-    Item,
+    Item, Report,
     bundle::Unit,
     export, generate,
     graph::{self, Graph, PixelNodes},
@@ -756,7 +756,7 @@ impl Shared {
         });
     }
 
-    fn run(&self, id: &str) -> Result<()> {
+    fn run(self: &Arc<Self>, id: &str) -> Result<()> {
         if !self.lib.write(|tx| job::claim(tx, id))? {
             return Ok(()); // 기다리는 동안 취소되었다.
         }
@@ -797,7 +797,8 @@ impl Shared {
             )?
             .state
         } else {
-            run_items(context, &self.services, id, &spec, nodes, &mut tick)?
+            let report = (total == 1).then(|| self.report(id));
+            run_items(context, &self.services, id, &spec, nodes, report, &mut tick)?
         };
         // 앱을 닫는 중이면 기록을 그대로 두고 다음 시작 때 복구한다.
         if state == JobState::Cancelled && self.closing.load(Ordering::Relaxed) {
@@ -806,6 +807,18 @@ impl Shared {
         self.lib.write(|tx| job::finish(tx, id, state))?;
         self.emit(id, state, done, total);
         Ok(())
+    }
+
+    /// 하나뿐인 항목이 어디까지 했는지 알린다. 마지막은 줄이지 않고 꼭 알린다.
+    fn report(self: &Arc<Self>, id: &str) -> Report {
+        let (shared, id) = (self.clone(), id.to_owned());
+        let throttle = Mutex::new(Throttle::default());
+        Arc::new(move |done, total| {
+            let mut throttle = throttle.lock().unwrap_or_else(PoisonError::into_inner);
+            if throttle.allow(Instant::now()) || done == total {
+                shared.emit(&id, JobState::Running, done, total);
+            }
+        })
     }
 
     /// 항목이 아니라 실행기 자체가 실패했다. 라이브러리에 쓸 수 없을 때라 기록도 실패할 수 있다.
@@ -823,6 +836,7 @@ fn run_items(
     job_id: &str,
     spec: &JobSpec,
     nodes: Vec<job::Node>,
+    report: Option<Report>,
     tick: &mut dyn FnMut(),
 ) -> Result<JobState> {
     let left = nodes
@@ -843,6 +857,7 @@ fn run_items(
                     attempt: Some(attempt.clone()),
                     cancel: context.cancel.clone(),
                     turn: Some(turn.clone()),
+                    report: report.clone(),
                 };
                 spec.run(context.lib, services, node.index, &item)
             })

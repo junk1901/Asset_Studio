@@ -110,6 +110,7 @@ export function useRevisionJob(
   }, [saved, asset, onSaved]);
   const failed = item?.state === "failed";
   return {
+    jobId,
     working: busy || (jobId !== null && !saved && !failed),
     error: error ?? (failed ? item.error : null),
     start: (submit: () => Promise<string>) =>

@@ -6,26 +6,9 @@ import type { ScaleMethod } from "./bindings/ScaleMethod";
 import type { StylePreset } from "./bindings/StylePreset";
 import { NO_FILTER, useAction, useAssets, usePresets } from "./data";
 import { ipc } from "./ipc";
-import { directions } from "./logic";
+import { directions, READY, readyPresets } from "./logic";
 import { Choice, Dialog, ErrorBox, TextField } from "./ui";
 
-const START: StylePreset = {
-  schema_version: 1,
-  canvas: { width: 128, height: 128 },
-  pixel_size: 1,
-  palette_revision_id: null,
-  alpha: { threshold: 128, mode: "binary" },
-  scale: { method: "nearest" },
-  camera: {
-    projection: "orthographic",
-    elevation_deg: 35.264,
-    pixels_per_meter: 64,
-  },
-  directions: directions(8),
-  anchor: { kind: "ground_center", x: 64, y: 116 },
-  animation: { fps: 12, name_pattern: "{asset}_{action}_{dir}_{frame:02}" },
-  max_triangles: null,
-};
 const ANCHOR: Record<AnchorKind, string> = {
   ground_center: "발밑 가운데",
   center: "그림 가운데",
@@ -71,9 +54,9 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
   const { project, onClose } = props;
   const presets = usePresets();
   const current = useProjectPreset(project);
-  const [picked, setPicked] = useState(project.preset_revision_id ?? "new");
+  const [choice, setPicked] = useState(project.preset_revision_id);
   const [name, setName] = useState("");
-  const [spec, setSpec] = useState<StylePreset>(current?.spec ?? START);
+  const [spec, setSpec] = useState<StylePreset>(current?.spec ?? READY[0].spec);
   const { busy, error, run } = useAction();
   const palettes = useAssets({
     ...NO_FILTER,
@@ -81,10 +64,19 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
     category: "palette",
   });
 
+  const saved = presets.data ?? [];
+  const ready = readyPresets(saved.map((p) => p.name));
+  // 아직 정하지 않았으면 가장 무난한 것을 골라 둔다. 다른 프로젝트에서 이미 저장했을 수 있다.
+  const want = choice ?? READY[0].name;
+  const picked = saved.find((p) => p.name === want)?.id ?? want;
+  const made = ready.find((r) => r.name === picked);
+
   const save = () =>
     run(async () => {
-      const preset =
-        picked === "new" ? (await ipc.presetSave(name, spec)).id : picked;
+      const fresh = picked === "new" ? { name, spec } : made;
+      const preset = fresh
+        ? (await ipc.presetSave(fresh.name, fresh.spec)).id
+        : picked;
       await ipc.projectUpdate(project.id, { preset });
       onClose();
     });
@@ -116,24 +108,26 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
   );
 
   const options = Object.fromEntries([
-    ...(presets.data ?? []).map((p) => [p.id, `${p.name} (${p.seq}판)`]),
-    ["new", "새로 만들기"],
+    ...ready.map((r) => [r.name, r.name]),
+    ...saved.map((p) => [p.id, `${p.name} (${p.seq}판)`]),
+    ["new", "직접 정하기"],
   ]);
-  const chosen = presets.data?.find((p) => p.id === picked);
+  const chosen = saved.find((p) => p.id === picked);
   const angle = String(spec.camera.elevation_deg);
   const turns = String(spec.directions.length);
   return (
     <Dialog title="프로젝트 규격" onClose={onClose}>
       <div className="space-y-4">
         <p>
-          새로 변환하는 그림부터 적용합니다. 이미 만든 결과는 바뀌지 않습니다.
+          만들 그림의 크기와 보는 방향입니다. 잘 모르면 골라 둔 것을 그대로
+          쓰세요. 나중에 바꿔도 이미 만든 결과는 바뀌지 않습니다.
         </p>
         <Choice
           label="프리셋"
           value={picked}
           options={options}
           onChange={setPicked}
-          hint={chosen && presetText(chosen.spec)}
+          hint={made?.about ?? (chosen && presetText(chosen.spec))}
         />
         {picked === "new" && (
           <>

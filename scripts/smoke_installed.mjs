@@ -44,7 +44,7 @@ await withApp(
     let refused = await choose("파일 고르기", files[0]);
     check("파일 창에서 300자 경로의 파일을 고른다", !refused, refused);
     await shot("installed-import");
-    await run(`await heading("파일 1개"); await fill("얻은 방법", "직접 제작"); await fill("제작자", "시험하는 사람"); await press("1개 가져오기"); await see("변환 가능")`);
+    await run(`await heading("파일 1개"); await fill("얻은 방법", "직접 제작"); await fill("제작자", "시험하는 사람"); await press("1개 가져오기"); await heading("그림 200")`);
     check("300자 경로의 파일을 가져온다", true);
 
     await run(`await press("라이브러리"); (await tile("그림 200")).click(); await press("프리셋으로 변환");

@@ -158,8 +158,15 @@ pub fn render(
     // VRM도 내용은 GLB다. Blender는 이름을 보고 형식을 정한다.
     let model = (format!("{}.glb", stem(&from.file_name)), glb);
     let limits = Limits::default();
+    let count = (spec.directions.len() * spec.times_s().len()) as u32;
+    let tell = |made| {
+        if let Some(report) = &item.report {
+            report(made, count);
+        }
+    };
     let Drawn { views, moved_m } = with_files(lib, &from, model, item, |dir, input, cancel| {
-        blender::render(blender, dir, input, &spec, limits.max_file_bytes, cancel)
+        let max = limits.max_file_bytes;
+        blender::render(blender, dir, input, &spec, max, cancel, &tell)
     })?;
 
     if let Some(clip) = spec.clip.as_mut().filter(|c| c.looped) {
@@ -369,11 +376,17 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{bundle, import::import_file, jobs::JobSpec, review, testing::Env};
-    use std::path::PathBuf;
+    use crate::{
+        bundle,
+        import::import_file,
+        jobs::{JobSpec, Jobs},
+        review,
+        testing::Env,
+    };
+    use std::{path::PathBuf, sync::mpsc, time::Duration};
     use studio_core::{
-        Category, ClipChoice, Decision, DecisionRequest, Direction, ImportOptions, Projection,
-        RevisionState, SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
+        Canvas, Category, ClipChoice, Decision, DecisionRequest, Direction, ImportOptions,
+        JobState, Projection, RevisionState, SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
     };
 
     const KEEP: ModelNormalize = ModelNormalize {
@@ -661,6 +674,54 @@ mod tests {
             p.canvas.width = 512;
         });
         assert_eq!(why(&two, 1).code, ErrorCode::LimitExceeded);
+    }
+
+    #[test]
+    fn the_screen_hears_how_many_pictures_are_drawn() {
+        let env = Env::new();
+        change_preset(&env, |p| {
+            p.canvas = Canvas {
+                width: 32,
+                height: 32,
+            };
+            (p.anchor.x, p.anchor.y) = (16, 29);
+            p.directions.truncate(2);
+        });
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (_, id) = env.import("a.glb", &renamed(&robot("robot.glb"), "slow"), mine);
+        let blender = blender(&env);
+        let tool = ToolInfo {
+            kind: ToolKind::Blender,
+            path: Some(blender.exe.to_string_lossy().into_owned()),
+            version: None,
+            problem: None,
+        };
+        let clip = ClipChoice {
+            clip: 1,
+            looped: false,
+        };
+        let spec = JobSpec::render(
+            &env.lib,
+            &env.project,
+            &id,
+            Some(clip),
+            tool,
+            &blender.script,
+        );
+        let (tx, rx) = mpsc::channel();
+        let jobs = Jobs::start(env.lib.clone(), move |e| drop(tx.send(e))).unwrap();
+        jobs.submit(&spec.unwrap()).unwrap();
+        let mut heard = vec![];
+        loop {
+            let e = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            heard.push((e.done, e.total));
+            if e.state != JobState::Running {
+                break;
+            }
+        }
+        let all = 2 * 15;
+        assert_eq!(heard[..2], [(0, 1), (1, all)], "{heard:?}");
+        assert_eq!(heard[heard.len() - 3..], [(all, all), (1, 1), (1, 1)]);
     }
 
     /// 두 번째 동작의 이름을 바꾼 GLB.

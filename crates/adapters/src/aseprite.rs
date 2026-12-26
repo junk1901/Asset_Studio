@@ -35,6 +35,7 @@ pub fn sheet(exe: &Path, file: &[u8], dir: &Path, max: u64, cancel: &Cancel) -> 
         dir,
         limit: Duration::from_secs(300),
         cancel,
+        tick: &|| {},
     })?;
     let read = |name: &str| {
         let path = dir.join(name);

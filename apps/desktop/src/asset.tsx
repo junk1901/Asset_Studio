@@ -20,6 +20,7 @@ import {
   CATEGORY,
   drawable,
   fileSize,
+  findingSummary,
   isAse,
   isImage,
   isModel,
@@ -34,6 +35,7 @@ import {
   placesOf,
   RIGHTS,
   rowStatus,
+  SEVERITY,
   STATE,
   withOutline,
   withSnap,
@@ -542,8 +544,6 @@ function Strip(props: {
   );
 }
 
-const SEVERITY = { error: "오류", warn: "주의", info: "참고" };
-
 function Findings(props: {
   findings: Finding[];
   busy: boolean;
@@ -566,40 +566,46 @@ function Findings(props: {
               : "문제가 없습니다."}
         </p>
       )}
-      <ul className="space-y-2">
-        {props.findings.map((f) => {
-          const first = f.evidence.first as [number, number] | undefined;
-          const count = f.evidence.count as number | undefined;
-          const places = placesOf(f).length;
-          const on = props.marked === f.rule_id;
-          return (
-            <li key={f.rule_id}>
-              <span className={f.severity === "error" ? "text-bad" : ""}>
-                {SEVERITY[f.severity]}: {f.message}
-              </span>
-              {first && (
-                <button
-                  type="button"
-                  className="link block"
-                  onClick={() => props.onSpot({ x: first[0], y: first[1] })}
-                >
-                  {count?.toLocaleString()}픽셀, 첫 위치 ({first.join(", ")})
-                </button>
-              )}
-              {places > 0 && (
-                <button
-                  type="button"
-                  className="link block"
-                  aria-pressed={on}
-                  onClick={() => props.onMark(on ? null : f.rule_id)}
-                >
-                  {on ? "표시 지우기" : "모양에서 보기"}
-                </button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      {props.findings.length > 0 && (
+        <details open={openErrors(props.findings).length > 0}>
+          <summary>{findingSummary(props.findings)}</summary>
+          <ul className="mt-2 space-y-2">
+            {props.findings.map((f) => {
+              const first = f.evidence.first as [number, number] | undefined;
+              const count = f.evidence.count as number | undefined;
+              const places = placesOf(f).length;
+              const on = props.marked === f.rule_id;
+              return (
+                <li key={f.rule_id}>
+                  <span className={f.severity === "error" ? "text-bad" : ""}>
+                    {SEVERITY[f.severity]}: {f.message}
+                  </span>
+                  {first && (
+                    <button
+                      type="button"
+                      className="link block"
+                      onClick={() => props.onSpot({ x: first[0], y: first[1] })}
+                    >
+                      {count?.toLocaleString()}픽셀, 첫 위치 ({first.join(", ")}
+                      )
+                    </button>
+                  )}
+                  {places > 0 && (
+                    <button
+                      type="button"
+                      className="link block"
+                      aria-pressed={on}
+                      onClick={() => props.onMark(on ? null : f.rule_id)}
+                    >
+                      {on ? "표시 지우기" : "모양에서 보기"}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }

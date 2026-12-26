@@ -195,7 +195,8 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   // 움직이는 그림 (REQ-M12-04)
   pick(join(process.cwd(), "tests/fixtures/anim/blink.gif"));
   // MCP로 만든 파일처럼 서비스 버튼으로 출처를 채워 가져온다 (TC-M18-12).
-  await run(`await press("가져오기"); await press("PixelLab에서 만든 그림"); await fill("모델이나 버전", "create_character (MCP)"); await press("파일 고르기"); await press("1개 가져오기"); await press("라이브러리에서 보기")`);
+  await run(`await press("가져오기"); await press("PixelLab에서 만든 그림"); await fill("모델이나 버전", "create_character (MCP)"); await press("파일 고르기"); await press("1개 가져오기"); await heading("blink"); await press("라이브러리")`);
+  check("파일 하나만 가져오면 바로 열린다", true);
   await run(`await openTile("blink"); await heading("blink"); await see("PixelLab, create_character (MCP)"); await see("https://www.pixellab.ai"); await press("모든 프레임 펼치기"); await see("3개, 한 프레임 128 × 128"); await press("멈춤"); await see("다음 프레임")`);
   const frame = async () => {
     const box = await run(`const c = document.querySelector("canvas[aria-label]"); c.scrollIntoView({ block: "center" }); await new Promise((r) => setTimeout(r, 300)); const { x, y, width, height } = c.getBoundingClientRect(); return { x: x + scrollX, y: y + scrollY, width, height }`);
@@ -222,9 +223,9 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("다듬는 단계를 켜고 저장한다", true);
 
   // ASE, PSD, SVG (REQ-M02-08, REQ-M05-05)
-  const add = async (file, note = "변환 가능") => {
+  const add = async (file, note) => {
     pick(join(process.cwd(), "tests/fixtures/layered", file));
-    await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await see(${JSON.stringify(note)}); await press("라이브러리에서 보기")`);
+    await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); ${note ? `await see("${note}"); await press("라이브러리에서 보기")` : `await heading("${file.split(".")[0]}"); await press("라이브러리")`}`);
   };
   await add("slime.aseprite");
   await run(`await openTile("slime"); await heading("slime"); await press("모든 프레임 펼치기"); await see("4개, 한 프레임 64 × 64"); await see("walk: 3~4번")`);
@@ -311,7 +312,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("설정"); await press("FFmpeg 고르기"); await see("버전 9.1-시험 (GPLv3)")`);
   await shot("settings-ffmpeg");
   pick(join(process.cwd(), "tests/fixtures/audio/tone.wav"));
-  await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await see("변환 가능"); await press("라이브러리에서 보기"); await openTile("tone"); await heading("tone"); await see("0.5초, 모노, 22,050Hz")`);
+  await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await heading("tone"); await see("0.5초, 모노, 22,050Hz")`);
   const plays = `await wait("소리를 읽음", () => document.querySelector("audio")?.readyState >= 1); const a = document.querySelector("audio"); a.muted = true; a.currentTime = 0.2; await a.play(); return [a.src.split("/").pop(), a.duration, a.currentTime]`;
   const [first, length, at] = await run(plays);
   check("소리를 들어 볼 수 있고 자리를 옮긴다", Math.abs(length - 0.5) < 0.1 && at >= 0.2, [length, at]);
@@ -339,7 +340,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
 
   // 3D 모델 (REQ-M07-01)
   pick(...["robot.gltf", "robot.bin", "robot.png"].map((f) => join(process.cwd(), "tests/fixtures/model", f)));
-  await run(`await press("가져오기"); await press("파일 고르기"); await see("robot.gltf 외 2개"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await see("3D 모델"); await openTile("robot"); await heading("robot"); await see("가로 1m, 높이 1.7m, 깊이 1m"); await see("walk 1.2초"); await see("문제가 없습니다.")`);
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("robot.gltf 외 2개"); await press("1개 가져오기"); await heading("robot"); await see("가로 1m, 높이 1.7m, 깊이 1m"); await see("walk 1.2초"); await see("문제가 없습니다.")`);
   await shot("model");
   check("3D 모델의 크기와 애니메이션을 보여 준다", true);
   // 동작이 든 모델은 열면 움직이고, 멈추거나 처음 자세로 되돌릴 수 있다. (TC-M07-12)
@@ -390,13 +391,17 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("TC-M03-06 목록에서 3D 모델을 작은 그림으로 보여 준다", !small3d.includes("GLTF"), small3d);
 
   // 규격
-  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64"); await fill("3D 삼각형 상한", "20"); await fill("3D 카메라 각도", "30도 (2:1 쿼터뷰)"); await fill("3D 방향 수", "4방향"); await fill("1m의 픽셀 수", "24")`);
+  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "옆모습 캐릭터 128"); await see("옆으로 걷고 뛰는 게임에 맞습니다")`);
+  await shot("preset-ready");
+  await run(`await press("이 규격 쓰기"); await see("옆모습 캐릭터 128: 128 × 128")`);
+  check("준비된 규격을 이름만 보고 고른다", true);
+  await run(`await press("규격 바꾸기"); await fill("프리셋", "직접 정하기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64"); await fill("3D 삼각형 상한", "20"); await fill("3D 카메라 각도", "30도 (2:1 쿼터뷰)"); await fill("3D 방향 수", "4방향"); await fill("1m의 픽셀 수", "24")`);
   await shot("preset-dialog");
   await run(`await press("이 규격 쓰기"); await see("작은 캐릭터: 64 × 64")`);
   check("새 규격을 만들어 쓴다", true);
 
   // 규격을 어긴 3D 모델은 예외 사유가 있어야 승인된다. (REQ-M07-02, REQ-M20-06)
-  await run(`await press("라이브러리"); await openTile("robot"); await heading("robot"); await see("오류: 삼각형이 24개로 상한 20개보다 많습니다"); await see("오류를 고치거나 예외로 허용해야 승인할 수 있습니다.")`);
+  await run(`await press("라이브러리"); await openTile("robot"); await heading("robot"); await see("고칠 것이 있음. 오류 1개"); await see("오류: 삼각형이 24개로 상한 20개보다 많습니다"); await see("오류를 고치거나 예외로 허용해야 승인할 수 있습니다.")`);
   await shot("model-check");
   check("규격을 어긴 모델은 승인할 수 없다", await run(`return !button("승인")`));
 
@@ -425,7 +430,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     if (!existsSync(main)) copyFileSync(join(models, name), main);
     for (const f of others) copyFileSync(join(models, f), join(temp, f));
     pick(main, ...others.map((f) => join(temp, f)));
-    await run(`await press("가져오기"); await press("파일 고르기"); await see("${title}"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("${title}"); await heading("${title}")`);
+    await run(`await press("가져오기"); await press("파일 고르기"); await see("${title}"); await press("1개 가져오기"); await heading("${title}")`);
     const same = await run(`${drawn} const now = look(); let brown = 0; for (let i = 0; i < now.length; i += 4) brown += now[i + 3] > 200 && now[i] > now[i + 2] * 1.8; let burnt = 0; for (let i = 0; i < now.length; i += 4) burnt += now[i + 3] === 255 && now[i] + now[i + 1] + now[i + 2] === 765; return { size: view().dataset.size, apart: apart(first, now), brown, burnt }`);
     await shot(`model-${name.split(".")[1]}`);
     check(`${title}도 처음 glTF와 같은 모양으로 보인다`, same.size === "1.000 1.700 1.000" && same.apart < 0.01 && same.brown > 200, same);
@@ -460,23 +465,29 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("고른 동작이 방향마다 한 줄에 놓인 시트가 새 에셋이 된다", await run(`return document.body.textContent.includes("896 × 256")`));
   // 동작이 없는 모델에는 없다고 적는다 (REQ-M09-04).
   pick(join(models, "marker.glb"));
-  await run(`await press("가져오기"); await press("파일 고르기"); await see("marker"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("marker"); await heading("marker"); await see("파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.")`);
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("marker"); await press("1개 가져오기"); await heading("marker"); await see("파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.")`);
   check("동작이 없는 모델에서는 동작을 고를 수 없다", await run(`return !document.querySelector('[aria-label="동작"]')`));
   // FBX는 맞추기 전에는 그릴 수 없다.
   await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await see("방향별 그림 만들기")`);
 
   pick(join(temp, "구멍.fbx"));
-  await run(`await press("가져오기"); await press("파일 고르기"); await see("구멍"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("구멍"); await heading("구멍"); await see("구멍이나 열린 가장자리 1개")`);
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("구멍"); await press("1개 가져오기"); await see("함께 쓰는 파일이 없거나 열리지 않습니다"); await press("열기"); await heading("구멍"); await see("고칠 것이 있음. 오류 1개, 주의 1개"); await see("구멍이나 열린 가장자리 1개")`);
+  const opened = await run(`return all("details").some((d) => d.open && d.textContent.startsWith("고칠 것이 있음"))`);
   const spots = await run(`${drawn} const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += Math.abs(a[i] - b[i]) > 20; return n; };
     const plain = look(); await press("모양에서 보기"); await wait("표시", () => button("표시 지우기")); await new Promise((r) => setTimeout(r, 100)); return differ(plain, look())`);
   await shot("model-spots");
   const cleared = await run(`${drawn} const with_ = look(); await press("표시 지우기"); await wait("지움", () => button("모양에서 보기")); await new Promise((r) => setTimeout(r, 100)); let n = 0; const b = look(); for (let i = 0; i < b.length; i++) n += Math.abs(b[i] - with_[i]) > 20; return n`);
   check("검사에서 찾은 구멍을 모양에서 짚어 준다", spots > 10 && cleared > 10, { spots, cleared });
+  // 삼각형 상한이 없는 규격으로 바꾸면 주의만 남는다.
+  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "옆모습 캐릭터 128 (1판)"); await press("이 규격 쓰기"); await see("옆모습 캐릭터 128: "); await press("라이브러리"); await openTile("구멍"); await heading("구멍"); await see("쓸 수 있음. 주의 1개")`);
+  const folded = await run(`const d = all("details").find((d) => d.textContent.startsWith("쓸 수 있음")); const before = d.open; d.querySelector("summary").click(); return [before, d.open]`);
+  check("검사 결과는 고칠 것이 있을 때만 펼쳐 두고, 아니면 한 줄로 접는다", opened && !folded[0] && folded[1], { opened, folded });
   // 그림을 일부러 함께 넣지 않았다. 그림이 없어도 모양은 보인다.
   const lost = problems.findIndex((p) => p.includes("404") && p.endsWith("/robot.png"));
   check("그림이 빠진 모델도 새까맣지 않게 보인다", lost >= 0 && (await run(`${drawn} const p = look(); let blue = 0; for (let i = 0; i < p.length; i += 4) blue += p[i + 3] > 200 && p[i + 2] > 120; return blue`)) > 1000);
   // 작은 그림을 그릴 때도 같은 그림을 찾는다.
   problems.splice(0, problems.length, ...problems.filter((p) => !p.includes("404") || !p.endsWith("/robot.png")));
+  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "작은 캐릭터 (1판)"); await press("이 규격 쓰기"); await see("작은 캐릭터: 64 × 64")`);
 
   for (const theme of ["light", "dark"]) {
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });

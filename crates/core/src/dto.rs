@@ -176,7 +176,7 @@ pub struct PortValue {
 pub struct JobEvent {
     pub job_id: String,
     pub state: JobState,
-    /// 끝난 항목 수. 실패한 항목도 센다.
+    /// 끝난 항목 수. 실패한 항목도 센다. 항목이 하나면 그 안에서 끝난 몫일 수 있다(그림 96장 가운데 40장).
     pub done: u32,
     pub total: u32,
 }
