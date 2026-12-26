@@ -4,6 +4,7 @@ import type { AppError } from "./bindings/AppError";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { AudioInfo } from "./bindings/AudioInfo";
 import type { Category } from "./bindings/Category";
+import type { Clip } from "./bindings/Clip";
 import type { Direction } from "./bindings/Direction";
 import type { Finding } from "./bindings/Finding";
 import type { ImportOutcome } from "./bindings/ImportOutcome";
@@ -192,6 +193,9 @@ export function fitted([w, h, d]: Size, to: Fitting) {
   return { scale, size: [x, tall, z].map((v) => v * scale) as Size };
 }
 
+export const clipText = (c: Clip) =>
+  `${c.name || "이름 없음"} ${Number((c.duration_ms / 1000).toFixed(1))}초`;
+
 /** 3D 모델의 정보를 이름과 값으로. */
 export function modelFacts(m: ModelInfo): [string, string][] {
   const some = (n: number, unit: string) =>
@@ -212,15 +216,7 @@ export function modelFacts(m: ModelInfo): [string, string][] {
     ["재질", named(m.materials)],
     ["그림", some(m.textures, "장")],
     ["뼈", some(m.bones, "개")],
-    [
-      "애니메이션",
-      named(
-        m.clips.map(
-          (c) =>
-            `${c.name || "이름 없음"} ${Number((c.duration_ms / 1000).toFixed(1))}초`,
-        ),
-      ),
-    ],
+    ["애니메이션", named(m.clips.map(clipText))],
   ];
 }
 

@@ -229,6 +229,14 @@ pub struct Clip {
     pub duration_ms: u32,
 }
 
+/// 그릴 동작. `clip`은 `ModelInfo::clips`의 차례다. `looped`는 `RenderClip`에 적은 뜻과 같다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClipChoice {
+    pub clip: u32,
+    pub looped: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Revision {

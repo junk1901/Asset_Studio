@@ -6,6 +6,7 @@ import type { AssetDetail } from "./bindings/AssetDetail";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetPage } from "./bindings/AssetPage";
 import type { Category } from "./bindings/Category";
+import type { ClipChoice } from "./bindings/ClipChoice";
 import type { Comparison } from "./bindings/Comparison";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
 import type { ExportItemRequest } from "./bindings/ExportItemRequest";
@@ -166,8 +167,11 @@ export const ipc = {
     revisionId: string,
     options: ModelNormalize,
   ) => call<string>("model_normalize", { projectId, revisionId, options }),
-  modelRender: (projectId: string, revisionId: string) =>
-    call<string>("model_render", { projectId, revisionId }),
+  modelRender: (
+    projectId: string,
+    revisionId: string,
+    clip: ClipChoice | null,
+  ) => call<string>("model_render", { projectId, revisionId, clip }),
   soundOgg: (projectId: string, revisionIds: string[], quality: number) =>
     call<string>("sound_ogg", { projectId, revisionIds, quality }),
   svgRaster: (projectId: string, revisionId: string, side: number) =>

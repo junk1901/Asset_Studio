@@ -427,17 +427,19 @@ pub fn model_normalize(
     s.jobs()?.submit(&spec)
 }
 
-/// 모델을 지금 프로젝트 규격의 방향마다 그린다.
+/// 모델을 지금 프로젝트 규격의 방향마다 그린다. `clip`이 있으면 그 동작을 프레임으로 나누어 그린다.
 #[tauri::command(async)]
 pub fn model_render(
     app: AppHandle,
     s: S,
     project_id: String,
     revision_id: String,
+    clip: Option<ClipChoice>,
 ) -> Result<String> {
     let tool = s.settings().tool(ToolKind::Blender);
     let library = s.library()?;
-    let spec = JobSpec::render(&library, &project_id, &revision_id, tool, &script(&app)?)?;
+    let script = script(&app)?;
+    let spec = JobSpec::render(&library, &project_id, &revision_id, clip, tool, &script)?;
     s.jobs()?.submit(&spec)
 }
 

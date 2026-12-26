@@ -369,7 +369,7 @@
 |---|---|
 | 실제 앱 창의 화면 표시와 조작 | 시험용 앱은 창 표시를 눈으로 확인하지 않고 자동 종료함 |
 | NSIS 설치본, 업데이트, 제거 | 0단계에는 Tauri CLI·NSIS 미설치. 설치와 제거는 [1단계](verification/phase1.md)에서 확인 |
-| Blender 렌더링 품질·속도 | 0단계에는 Blender 미설치. 멈춘 모델은 [3단계](verification/phase3.md)에서 확인. 애니메이션은 T3A-05 |
+| Blender 렌더링 품질·속도 | 0단계에는 Blender 미설치. 멈춘 모델과 동작 모두 [3단계](verification/phase3.md)에서 확인 |
 | FFmpeg로 영상에서 프레임 추출 | 3B단계에서 만든다. FFmpeg 자체는 T5-08에서 설치해 소리 변환을 확인 |
 | ONNX 추론 속도와 품질, GPU 가속 | 모델 다운로드는 승인 필요 |
 | 3D 서비스 결과와 좌우 의미 | 유료 호출은 승인 필요 |

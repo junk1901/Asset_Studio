@@ -78,18 +78,20 @@ fn main() {
             if value("kind") == "render_views" {
                 let number = |key: &str| job[key].as_u64().expect("값") as u32;
                 let [w, h, times] = ["width", "height", "supersample"].map(number);
-                let turns = job["azimuths_deg"].as_array().expect("각도").len();
+                let many = |key: &str| job[key].as_array().expect("목록").len();
+                let count = many("azimuths_deg") * many("times_s");
                 fs::create_dir_all(value("output")).expect("폴더");
-                for i in 0..turns - usize::from(has("missing")) {
-                    let png = picture(w * times, h * times, i as u8);
-                    fs::write(format!("{}/{i:02}.png", value("output")), png).expect("그림");
+                for i in 0..count - usize::from(has("missing")) {
+                    let png = picture(w * times, h * times, (i % 20) as u8);
+                    fs::write(format!("{}/{i:04}.png", value("output")), png).expect("그림");
                 }
                 // 1m를 크게 그리라고 하면 위쪽이 그림 밖으로 나간 척한다.
                 let over = job["pixels_per_meter"].as_f64().expect("값") > 100.0;
                 let top = if over { -4.5 } else { 1.0 };
-                let bounds = vec![[1.0, top, f64::from(w) - 1.0, f64::from(h) - 1.0]; turns];
-                let done = serde_json::json!({ "bounds": bounds }).to_string();
-                fs::write("result.json", done).expect("결과");
+                let bounds = vec![[1.0, top, f64::from(w) - 1.0, f64::from(h) - 1.0]; count];
+                let moved = if job["loop_s"].is_null() { 0.0 } else { 1.3 };
+                let done = serde_json::json!({ "bounds": bounds, "moved_m": [0.0, moved] });
+                fs::write("result.json", done.to_string()).expect("결과");
             } else {
                 let glb = include_bytes!("../../../tests/fixtures/model/robot.glb");
                 fs::write(value("output"), glb).expect("GLB");

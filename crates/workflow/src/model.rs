@@ -8,7 +8,7 @@ use std::{
 };
 
 use studio_adapters::{
-    blender::{self, Blender, Made, View},
+    blender::{self, Blender, Drawn, Made, View},
     tool,
 };
 use studio_core::{
@@ -25,6 +25,7 @@ use studio_storage::{Library, Source, asset, preset, project, revision};
 use crate::{
     Item,
     bundle::linked,
+    generate::title,
     pipeline::{self, check_failed},
     scheduler::Amounts,
     sheet::{self, stem, store},
@@ -44,7 +45,7 @@ pub fn need(lib: &Library, revision_id: &str) -> Amounts {
     }
 }
 
-/// 방향마다 그리는 데 더 드는 메모리. 크게 그린 한 장과, 줄인 그림과 시트를 함께 펴 놓는다.
+/// 방향과 프레임마다 그리는 데 더 드는 메모리. 크게 그린 한 장과, 줄인 그림과 시트를 함께 펴 놓는다.
 pub fn picture_need(recipe: &Recipe) -> u64 {
     let Some(Op::ModelRender(r)) = recipe.nodes.first().map(|n| &n.op) else {
         return 0;
@@ -52,7 +53,7 @@ pub fn picture_need(recipe: &Recipe) -> u64 {
     let dots = u64::from(r.width) * u64::from(r.height);
     let big = dots * u64::from(r.supersample).pow(2);
     // Blender는 색을 소수로 다뤄 한 픽셀에 16바이트를 쓴다.
-    big * 32 + dots * 8 * r.directions.len() as u64
+    big * 32 + dots * 8 * (r.directions.len() * r.times_s().len()) as u64
 }
 
 /// 모델을 표준 좌표로 맞춘 GLB를 새 리비전으로 만든다. GLB가 아니면 먼저 Blender로 바꾼다.
@@ -129,8 +130,8 @@ fn through(
     })
 }
 
-/// 모델을 규격의 방향마다 그려, 한 줄에 한 방향씩 놓은 시트를 새 에셋으로 만든다. `recipe`의 첫 처리가
-/// 그리기이고, 나머지는 그린 그림을 도트로 줄이는 처리다.
+/// 모델을 규격의 방향마다 그려, 한 줄에 한 방향씩 놓은 시트를 새 에셋으로 만든다. 동작이면 줄마다 프레임을
+/// 차례로 놓는다. `recipe`의 첫 처리가 그리기이고, 나머지는 그린 그림을 도트로 줄이는 처리다.
 pub fn render(
     lib: &Library,
     project_id: &str,
@@ -150,17 +151,21 @@ pub fn render(
         return Err(bad("그리는 처리로 시작하지 않습니다"));
     };
     spec.blender = Some(tool::probe(ToolKind::Blender, &blender.exe)?);
-    recipe.nodes[0].op = Op::ModelRender(spec.clone());
 
     let from = lib.read(|c| revision::get(c, revision_id))?;
-    let still = mesh::without_clips(&lib.read_blob(&from.hash)?)?;
+    let clip = spec.clip.as_ref().map(|c| c.index);
+    let glb = mesh::only_clip(&lib.read_blob(&from.hash)?, clip)?;
     // VRM도 내용은 GLB다. Blender는 이름을 보고 형식을 정한다.
-    let model = (format!("{}.glb", stem(&from.file_name)), still);
+    let model = (format!("{}.glb", stem(&from.file_name)), glb);
     let limits = Limits::default();
-    let views = with_files(lib, &from, model, item, |dir, input, cancel| {
+    let Drawn { views, moved_m } = with_files(lib, &from, model, item, |dir, input, cancel| {
         blender::render(blender, dir, input, &spec, limits.max_file_bytes, cancel)
     })?;
 
+    if let Some(clip) = spec.clip.as_mut().filter(|c| c.looped) {
+        clip.moved_m = Some(moved_m);
+    }
+    recipe.nodes[0].op = Op::ModelRender(spec.clone());
     let preset_id = recipe.preset_revision_id.as_deref();
     let preset_id = preset_id.ok_or_else(|| bad("규격이 없습니다"))?;
     let preset = lib.read(|c| preset::get(c, preset_id))?.spec;
@@ -172,25 +177,42 @@ pub fn render(
         spec.width * spec.supersample,
         spec.height * spec.supersample,
     );
-    let (mut frames, mut tags) = (vec![], vec![]);
-    for (view, direction) in views.iter().zip(&spec.directions) {
+    // `Armature|walk`처럼 뼈대의 이름이 앞에 붙은 동작이 많다.
+    let action = spec.clip.as_ref().map(|c| {
+        let name = c.name.rsplit('|').next().unwrap_or_default();
+        title(name, "동작")
+    });
+    let times = spec.times_s();
+    let duration_ms = match times.get(1) {
+        Some(step) => (step * 1000.0).round() as u32,
+        None => 1000 / preset.animation.fps,
+    };
+    let still = action.as_deref().unwrap_or("still");
+    let tags: Vec<_> = (0..)
+        .step_by(times.len())
+        .zip(&spec.directions)
+        .map(|(from, direction)| SheetTag {
+            name: format!("{still}_{}", direction.as_str()),
+            from,
+            to: from + times.len() as u32 - 1,
+        })
+        .collect();
+    let mut frames = vec![];
+    for (i, view) in views.iter().enumerate() {
         item.cancel.check()?;
         let image = decode(&view.png, &limits)?.image;
         if image.dimensions() != want {
             return Err(AppError::new(ErrorCode::ToolFailed)
                 .with_detail("Blender가 만든 그림의 크기가 다릅니다"));
         }
-        let name = format!("still_{}", direction.as_str());
-        let at = frames.len() as u32;
+        let tag = &tags[i / times.len()].name;
         frames.push(Frame {
             image: run_recipe(&rest, &image, &palettes, &item.cancel)?,
-            name: name.clone(),
-            duration_ms: 1000 / preset.animation.fps,
-        });
-        tags.push(SheetTag {
-            name,
-            from: at,
-            to: at,
+            name: match times.len() {
+                1 => tag.clone(),
+                n => format!("{tag}_{:02}", i % n),
+            },
+            duration_ms,
         });
     }
     let images: Vec<_> = frames.iter().map(|f| &f.image).collect();
@@ -198,11 +220,12 @@ pub fn render(
     findings.extend(clipped(&spec, &views, preset.pixel_size));
     let layout = sheet::regular(frames.len() as u32, &tags);
     let (image, meta) = atlas::pack(&frames, &tags, &layout)?;
+    let what = action.map(|a| format!("{a} ")).unwrap_or_default();
     let made = sheet::Made {
         image: &image,
         sheet: Some(&meta),
         mask: None,
-        file_name: &format!("{} {}방향.png", stem(&from.file_name), frames.len()),
+        file_name: &format!("{} {what}{}방향.png", stem(&from.file_name), tags.len()),
     };
     let from = (&[revision_id][..], &recipe);
     sheet::save_as_asset(lib, project_id, from, &made, &findings, item)
@@ -349,8 +372,8 @@ mod tests {
     use crate::{bundle, import::import_file, jobs::JobSpec, review, testing::Env};
     use std::path::PathBuf;
     use studio_core::{
-        Category, Decision, DecisionRequest, Direction, ImportOptions, Projection, RevisionState,
-        SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
+        Category, ClipChoice, Decision, DecisionRequest, Direction, ImportOptions, Projection,
+        RevisionState, SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
     };
 
     const KEEP: ModelNormalize = ModelNormalize {
@@ -505,13 +528,18 @@ mod tests {
 
     /// 지금 프로젝트의 규격으로 그린 시트.
     fn draw(env: &Env, id: &str, blender: &Blender) -> Revision {
+        draw_clip(env, id, None, blender)
+    }
+
+    fn draw_clip(env: &Env, id: &str, clip: Option<ClipChoice>, blender: &Blender) -> Revision {
         let tool = ToolInfo {
             kind: ToolKind::Blender,
             path: Some(blender.exe.to_string_lossy().into_owned()),
             version: None,
             problem: None,
         };
-        let spec = JobSpec::render(&env.lib, &env.project, id, tool, &blender.script).unwrap();
+        let spec =
+            JobSpec::render(&env.lib, &env.project, id, clip, tool, &blender.script).unwrap();
         let JobSpec::Render { recipe, .. } = spec else {
             panic!("다른 작업이다");
         };
@@ -570,6 +598,93 @@ mod tests {
     }
 
     #[test]
+    fn a_motion_becomes_a_sheet_with_directions_down_and_frames_across() {
+        let env = Env::new();
+        env.use_preset();
+        let mine = Env::source(SourceOrigin::SelfMade);
+        // 다른 프로그램이 붙인 앞부분은 떼고, 파일 이름에 못 쓰는 글자는 뺀다.
+        let model = renamed(&robot("robot.glb"), "Armature|wa/lk");
+        let (_, model) = env.import("로봇.glb", &model, mine);
+        let walk = |looped| Some(ClipChoice { clip: 1, looped });
+        let made = draw_clip(&env, &model, walk(true), &blender(&env));
+        assert_eq!(made.file_name, "로봇 wa lk 8방향.png");
+        // 1.2초를 규격의 초당 12장으로 나누면 14장이다.
+        assert_eq!((made.width, made.height), (Some(128 * 14), Some(128 * 8)));
+        let (frames, meta) = sheet::load(&env.lib, &made.id).unwrap();
+        let tags = meta.unwrap().tags;
+        assert_eq!(
+            (&*tags[2].name, tags[2].from, tags[2].to),
+            ("wa lk_E", 28, 41)
+        );
+        assert_eq!(frames[29].name, "wa lk_E_01");
+        assert!(frames.iter().all(|f| f.duration_ms == 86));
+
+        // 옮겨 가는 만큼을 되돌린 거리가 남는다.
+        let clip = |r: Revision| match r.recipe.unwrap().nodes.remove(0).op {
+            Op::ModelRender(r) => r.clip.unwrap(),
+            _ => panic!("다른 처리다"),
+        };
+        let kept = clip(made);
+        assert_eq!((kept.index, &*kept.name), (1, "Armature|wa/lk"));
+        assert_eq!((kept.frames, kept.moved_m), (14, Some([0.0, 1.3])));
+
+        // 한 번만 하는 동작은 끝 자세까지 그리고, 옮겨 가도 그대로 둔다.
+        let made = draw_clip(&env, &model, walk(false), &blender(&env));
+        assert_eq!(made.width, Some(128 * 15));
+        assert_eq!(clip(made).moved_m, None);
+        assert!(work_is_empty(&env));
+    }
+
+    #[test]
+    fn tc_m09_04_a_model_without_the_motion_stops_before_drawing() {
+        let env = Env::new();
+        env.use_preset();
+        let mine = || Env::source(SourceOrigin::SelfMade);
+        let (_, none) = env.import("표식.glb", &robot("marker.glb"), mine());
+        let (_, two) = env.import("robot.glb", &robot("robot.glb"), mine());
+        let tool = || ToolInfo {
+            kind: ToolKind::Blender,
+            path: Some("blender.exe".into()),
+            version: None,
+            problem: None,
+        };
+        let why = |id: &str, clip| {
+            let clip = Some(ClipChoice { clip, looped: true });
+            let script = Path::new("run.py");
+            JobSpec::render(&env.lib, &env.project, id, clip, tool(), script).unwrap_err()
+        };
+        assert_eq!(why(&none, 0).code, ErrorCode::NoAnimation);
+        assert_eq!(why(&two, 2).code, ErrorCode::NoAnimation);
+        // 다 그리고 나서 시트에 못 넣는 일이 없게 먼저 막는다.
+        change_preset(&env, |p| {
+            p.animation.fps = 120;
+            p.canvas.width = 512;
+        });
+        assert_eq!(why(&two, 1).code, ErrorCode::LimitExceeded);
+    }
+
+    /// 두 번째 동작의 이름을 바꾼 GLB.
+    fn renamed(glb: &[u8], name: &str) -> Vec<u8> {
+        let len = u32::from_le_bytes(*glb[12..].first_chunk().unwrap()) as usize;
+        let mut json: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+        json["animations"][1]["name"] = name.into();
+        let mut text = json.to_string();
+        text.push_str(&" ".repeat(text.len().next_multiple_of(4) - text.len()));
+        let rest = &glb[20 + len..];
+        let size = |n: usize| (n as u32).to_le_bytes();
+        let whole = size(20 + text.len() + rest.len());
+        let parts = [
+            &glb[..8],
+            &whole,
+            &size(text.len()),
+            b"JSON",
+            text.as_bytes(),
+            rest,
+        ];
+        parts.concat()
+    }
+
+    #[test]
     fn a_model_that_does_not_fit_says_how_much_is_missing() {
         let env = Env::new();
         let mine = Env::source(SourceOrigin::SelfMade);
@@ -609,7 +724,7 @@ mod tests {
         };
         let why = |id: &str, problem| {
             let script = Path::new("run.py");
-            JobSpec::render(&env.lib, &env.project, id, tool(problem), script).unwrap_err()
+            JobSpec::render(&env.lib, &env.project, id, None, tool(problem), script).unwrap_err()
         };
         assert!(why(&glb, None).detail.unwrap().contains("규격을 먼저"));
         env.use_preset();
@@ -712,6 +827,57 @@ mod tests {
         let (_, bent) = env.import("굽은.glb", &bent, mine());
         let [a, b] = [straight, bent].map(|id| draw(&env, &id, &real()).hash);
         assert_eq!(a, b);
+    }
+
+    /// 앞으로 걸어가는 모델을 실제 Blender로 그린다. 실행 방법은 아래 시험과 같다.
+    #[test]
+    #[ignore = "Blender가 깔린 PC에서만 실행한다"]
+    fn tc_m10_04_real_blender_keeps_the_foot_on_the_anchor_in_every_frame() {
+        let env = Env::new();
+        change_preset(&env, |p| {
+            p.palette_revision_id = None;
+            p.camera.elevation_deg = 30.0;
+            p.directions = Direction::ALL[..].iter().step_by(4).copied().collect();
+        });
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (_, model) = env.import("걷개.glb", &robot("walker.glb"), mine);
+        let draw = |looped| {
+            let made = draw_clip(&env, &model, Some(ClipChoice { clip: 0, looped }), &real());
+            let (frames, _) = sheet::load(&env.lib, &made.id).unwrap();
+            (made, frames)
+        };
+        // 발이 차지하는 픽셀. 팔은 이 줄까지 내려오지 않는다.
+        let foot = |f: &Frame| -> Vec<_> {
+            let filled = |(x, y): &(u32, u32)| f.image.get_pixel(*x, *y).0[3] > 0;
+            let all = (104..128).flat_map(|y| (0..128).map(move |x| (x, y)));
+            all.filter(filled).collect()
+        };
+        let (made, frames) = draw(true);
+        assert_eq!((frames.len(), found(&env, &made)), (4 * 12, vec![]));
+        for row in frames.chunks(12) {
+            let first = foot(&row[0]);
+            assert!(first.iter().any(|(x, _)| *x == 64), "{}", row[0].name);
+            for f in row {
+                assert_eq!(foot(f), first, "{}", f.name);
+            }
+            // 팔은 가장 멀리 간 6번째 프레임에서 다르다.
+            assert_ne!(row[6].image, row[0].image);
+        }
+        let Op::ModelRender(r) = &made.recipe.unwrap().nodes[0].op else {
+            panic!("다른 처리다");
+        };
+        let [left, front] = r.clip.as_ref().unwrap().moved_m.unwrap();
+        assert!(
+            left.abs() < 1e-4 && (front - 1.3).abs() < 1e-4,
+            "{left} {front}"
+        );
+
+        // 이어지지 않는 동작은 옮겨 가는 그대로 그린다. 옆에서 보면 끝에서 1.3m 앞에 있다.
+        let (_, frames) = draw(false);
+        assert_eq!(frames.len(), 4 * 13);
+        let left = |f: &Frame| foot(f).iter().map(|(x, _)| *x).min();
+        let (first, last) = (left(&frames[13]), left(&frames[14]));
+        assert!(last > first, "E에서 오른쪽으로 간다: {first:?} {last:?}");
     }
 
     fn real() -> Blender {

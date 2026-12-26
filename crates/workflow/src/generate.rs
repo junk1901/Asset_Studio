@@ -150,7 +150,7 @@ fn register(
     made: &Made,
     item: &Item,
 ) -> Result<String> {
-    let file_name = format!("{}.png", title(&request.prompt));
+    let file_name = format!("{}.png", title(&request.prompt, "생성한 그림"));
     let keep = studio_core::Cancel::default();
     let staged = lib.stage(item.job_id.as_deref(), &[Source::Bytes(&made.image)], &keep)?;
     let found = probe_file(&staged.path(0), &file_name, &Limits::default())?;
@@ -207,8 +207,8 @@ fn register(
     })
 }
 
-/// 설명의 앞부분을 에셋의 이름으로 쓴다.
-pub(crate) fn title(prompt: &str) -> String {
+/// 글의 앞부분을 파일 이름으로 쓴다. 쓸 수 있는 글자가 없으면 `empty`다.
+pub(crate) fn title(prompt: &str, empty: &str) -> String {
     let clean = |c: char| {
         if c.is_control() || r#"\/:*?"<>|."#.contains(c) {
             ' '
@@ -220,7 +220,7 @@ pub(crate) fn title(prompt: &str) -> String {
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     let short: String = words.chars().take(40).collect();
     match short.trim() {
-        "" => "생성한 그림".into(),
+        "" => empty.into(),
         s => s.to_owned(),
     }
 }
@@ -531,8 +531,8 @@ mod tests {
 
     #[test]
     fn names_come_from_the_prompt() {
-        assert_eq!(title("a/b: \"c\"\n d"), "a b c d");
-        assert_eq!(title(" ... "), "생성한 그림");
-        assert_eq!(title(&"가".repeat(100)).chars().count(), 40);
+        assert_eq!(title("a/b: \"c\"\n d", ""), "a b c d");
+        assert_eq!(title(" ... ", "생성한 그림"), "생성한 그림");
+        assert_eq!(title(&"가".repeat(100), "").chars().count(), 40);
     }
 }
