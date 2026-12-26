@@ -179,7 +179,11 @@ const shown = (r: Revision): Shown => ({
   converted: r.origin !== "original",
 });
 const revisionName = (r: Revision) =>
-  r.origin === "original" ? "원본" : `${r.seq}번 결과`;
+  r.origin === "original"
+    ? "원본"
+    : r.recipe?.nodes[0]?.type === "reference_align"
+      ? `${r.seq}번 맞춘 그림`
+      : `${r.seq}번 결과`;
 /** 자세한 설정에서 먼저 할 일이 있는 원본. 펼쳐 두지 않으면 모르고 지나친다. */
 const needsMore = (r: Revision | undefined) =>
   r?.origin === "original" &&
@@ -203,13 +207,15 @@ function Detail(
   const { row, revisions } = detail;
   const original = revisions.at(-1);
   const [leftId, setLeft] = useState(original?.id);
-  const [rightId, setRight] = useState(revisions[0]?.id);
+  const [rightId, setRight] = useState(row.revision_id);
   const [preview, setPreview] = useState<PreviewInfo | null>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
   /** 3D 화면에서 짚어 보는 검사 규칙. */
   const [marked, setMarked] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"source" | "tags" | null>(null);
-  const [moreOpen, setMoreOpen] = useState(needsMore(revisions[0]));
+  const [moreOpen, setMoreOpen] = useState(
+    needsMore(revisions.find((r) => r.id === row.revision_id)),
+  );
   const { info, setInfo } = props;
   const side = moreOpen ? "more" : info ? "info" : null;
   const setSide = (which: "info" | "more" | null) => {

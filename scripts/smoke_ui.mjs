@@ -552,6 +552,12 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("그림 고르러 가기"); await mark("예제 0"); await press("방향별로 묶기"); await fill("어디에 넣을까요?", "소녀"); await wait("있던 그림", () => all("select", scope()).length === 4); await fill("예제 0", "뒤"); await press("묶음 저장"); await see("그림 3개를 묶었습니다"); await wait("뒤", () => !document.body.innerText.includes("뒤 없음"))`);
   const views = await run(`const id = (await cmd("project_list")).find((p) => p.name === "시험").id; const [set] = await cmd("reference_list", { projectId: id }); return Promise.all(set.views.map(async (v) => [v.azimuth_deg, v.name, (await cmd("asset_get", { id: v.asset_id })).row.base_id === v.revision_id]))`);
   check("있는 묶음에 다른 방향을 더한다", views.join() === "0,예제 1,true,90,예제 2,true,180,예제 0,true", views);
+  await shot("sets-three");
+  // 키와 발 위치 맞추기 (REQ-M05-07, REQ-M05-08)
+  await run(`await press("크기와 발 위치 맞추기"); await see("모두 키가 같고 발이 같은 줄에 있습니다")`);
+  await shot("sets-aligned");
+  const aligned = await run(`const id = (await cmd("project_list")).find((p) => p.name === "시험").id; const [set] = await cmd("reference_list", { projectId: id }); return Promise.all(set.views.map(async (v) => [v.width, v.aligned, (await cmd("asset_get", { id: v.asset_id })).row.revision_id !== v.revision_id]))`);
+  check("TC-M05-07 묶은 그림을 맞추고 목록의 그림은 그대로 둔다", aligned.join() === "2048,true,true,2048,true,true,2048,true,true", aligned);
   await run(`await press("지우기"); await see("아직 묶음이 없습니다"); await press("되돌리기"); await see("오른쪽 없음"); await press("고치기"); await fill("예제 0", "넣지 않기"); await press("묶음 저장"); await see("뒤 없음")`);
   check("묶음을 지우고 되살리고, 그림을 뺀다", true);
 

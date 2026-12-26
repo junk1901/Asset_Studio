@@ -5,7 +5,7 @@ import type { AssetRow } from "./bindings/AssetRow";
 import type { Direction } from "./bindings/Direction";
 import type { Project } from "./bindings/Project";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
-import { useAction, useSets } from "./data";
+import { useAction, useRevisionJob, useSets } from "./data";
 import { ipc } from "./ipc";
 import {
   azimuthOf,
@@ -174,6 +174,7 @@ export function SetsScreen({ project, go, notify }: Screen) {
               지우기
             </button>
           </div>
+          <Align set={set} />
           <Views set={set} go={go} />
         </section>
       ))}
@@ -190,6 +191,39 @@ export function SetsScreen({ project, go, notify }: Screen) {
         />
       )}
     </div>
+  );
+}
+
+const nothing = () => {};
+
+/** 그림을 모두 같은 키와 발 위치로 맞춘다. 끝나면 묶음의 그림이 저절로 바뀐다. */
+function Align({ set }: { set: ReferenceSet }) {
+  const { working, error, start } = useRevisionJob(nothing);
+  if (!set.views.length) return null;
+  const done = set.views.every((v) => v.aligned);
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          className={`btn ${done ? "" : "btn-go"}`}
+          disabled={working}
+          onClick={() => start(() => ipc.referenceAlign(set.id))}
+        >
+          {working
+            ? "맞추는 중"
+            : done
+              ? "다시 맞추기"
+              : "크기와 발 위치 맞추기"}
+        </button>
+        <p className="flex-1 text-soft">
+          {done
+            ? "모두 키가 같고 발이 같은 줄에 있습니다. 배경이 덜 지워졌으면 그림을 눌러 배경을 지우고 다시 맞추세요."
+            : "키를 같게 하고 발을 같은 줄에 놓습니다. 흰색 같은 단색 배경도 지웁니다. 원본은 그대로 남습니다."}
+        </p>
+      </div>
+      <ErrorBox error={error} />
+    </>
   );
 }
 

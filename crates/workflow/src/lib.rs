@@ -10,6 +10,7 @@ pub mod license;
 pub mod matte;
 pub mod model;
 pub mod pipeline;
+pub mod reference;
 pub mod review;
 pub mod scheduler;
 pub mod serve;

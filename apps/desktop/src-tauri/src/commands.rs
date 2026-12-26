@@ -297,6 +297,13 @@ pub fn reference_delete(s: S, id: String, deleted: bool) -> Result<()> {
         .write(|tx| reference::set_deleted(tx, &id, deleted))
 }
 
+/// 묶음의 그림을 같은 키와 발 위치로 맞춘다.
+#[tauri::command(async)]
+pub fn reference_align(s: S, id: String) -> Result<String> {
+    let spec = JobSpec::align(&*s.library()?, &id)?;
+    s.jobs()?.submit(&spec)
+}
+
 #[tauri::command(async)]
 pub fn tag_list(s: S) -> Result<Vec<String>> {
     s.library()?.read(tag::list)

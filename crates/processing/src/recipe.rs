@@ -151,6 +151,7 @@ pub fn run_op(
         | Op::SheetAseprite(_)
         | Op::SvgRaster(_)
         | Op::BackgroundRemove(_)
+        | Op::ReferenceAlign(_)
         | Op::OggEncode(_)
         | Op::ModelNormalize(_)
         | Op::ModelRender(_) => {

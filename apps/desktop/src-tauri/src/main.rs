@@ -123,6 +123,7 @@ fn main() {
             commands::reference_list,
             commands::reference_save,
             commands::reference_delete,
+            commands::reference_align,
             commands::tag_list,
             commands::tag_change,
             commands::source_set,

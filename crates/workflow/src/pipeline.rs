@@ -132,6 +132,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::SheetAseprite(_)
             | Op::SvgRaster(_)
             | Op::BackgroundRemove(_)
+            | Op::ReferenceAlign(_)
             | Op::OggEncode(_)
             | Op::ModelNormalize(_)
             | Op::ModelRender(_) => size,

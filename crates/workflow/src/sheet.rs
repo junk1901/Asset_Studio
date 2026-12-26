@@ -60,6 +60,24 @@ pub(crate) struct Saved<'a> {
     pub file_name: &'a str,
 }
 
+/// 앱이 만든 그림의 정보.
+pub(crate) fn media(image: &RgbaImage, sheet: bool, exact: bool) -> asset::MediaMeta {
+    asset::MediaMeta {
+        kind: if sheet {
+            MediaKind::Sheet
+        } else {
+            MediaKind::Image
+        },
+        width: Some(image.width()),
+        height: Some(image.height()),
+        meta: serde_json::json!({
+            "schema_version": 1, "icc_profile": false,
+            "source_color": if exact { "Rgba16" } else { "Rgba8" },
+            "has_transparency": image.pixels().any(|p| p.0[3] < 255)
+        }),
+    }
+}
+
 /// 그림을 파일 저장소에 넣고, `record`가 만든 리비전에 검사 결과와 작업의 성공을 함께 기록한다.
 pub(crate) fn save(
     lib: &Library,
@@ -83,24 +101,10 @@ pub(crate) fn save(
             formats.push(format);
         }
     }
-    let media = asset::MediaMeta {
-        kind: if json.is_some() {
-            MediaKind::Sheet
-        } else {
-            MediaKind::Image
-        },
-        width: Some(image.width()),
-        height: Some(image.height()),
-        meta: serde_json::json!({
-            "schema_version": 1, "icc_profile": false,
-            "source_color": if made.exact.is_some() { "Rgba16" } else { "Rgba8" },
-            "has_transparency": image.pixels().any(|p| p.0[3] < 255)
-        }),
-    };
     store(
         lib,
         (&sources, &formats),
-        &media,
+        &media(image, json.is_some(), made.exact.is_some()),
         findings,
         item,
         |tx, files, node_run_id| {

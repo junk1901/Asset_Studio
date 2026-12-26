@@ -223,6 +223,7 @@ pub fn in_project(db: &Connection, id: &str, project_id: &str) -> Result<bool> {
     )?)
 }
 
+/// 묶음에 쓰려고 키를 맞춘 그림은 게임에 쓸 결과가 아니라 최신으로 치지 않는다.
 const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.created_at,
        r.seq, r.id, r.state, b.format, b.size, m.width, m.height,
        (SELECT id FROM revision o WHERE o.asset_id = a.id AND o.deleted_at IS NULL
@@ -234,7 +235,8 @@ const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.cr
      FROM asset a
      JOIN revision r ON r.asset_id = a.id
        AND r.seq = (SELECT max(seq) FROM revision x
-                    WHERE x.asset_id = a.id AND x.deleted_at IS NULL)
+                    WHERE x.asset_id = a.id AND x.deleted_at IS NULL
+                      AND COALESCE(x.recipe_json ->> '$.nodes[0].type', '') <> 'reference_align')
      JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
      JOIN blob b ON b.hash = f.blob_hash
      LEFT JOIN media_meta m ON m.blob_hash = b.hash";
