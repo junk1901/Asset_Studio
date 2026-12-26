@@ -79,12 +79,19 @@ fn apart(p: Rgba<u8>, back: [u8; 3]) -> u8 {
 
 /// JPEG의 얼룩은 넘기고 옅은 색의 옷은 남기는 정도.
 const SAME: u8 = 24;
+/// 배경이 고를 때 쓰는 정도. 밝은 배경에 선 캐릭터의 옅은 살색까지 지우지 않는다. 24로 지우면 팔다리가 사라진다.
+const SAME_FLAT: u8 = 8;
+/// 테두리의 99%가 배경색에서 이만큼 안에 있으면 고른 배경이다. 압축한 영상도 2를 넘지 않는다.
+const FLAT: u8 = 3;
 
 /// 단색 배경을 지운 뒤 남아도 되는 티끌의 수. 옅은 무늬가 있던 배경은 수백 개가 남는다.
 const DUST: usize = 20;
+/// 고른 배경에는 압축 얼룩이 잘게 많이 남으므로 티끌의 수가 아니라 넓이로 가린다. 얼룩은 1%를 넘지 않고 무늬는 2%를
+/// 넘는다.
+const DUST_FLAT: f64 = 0.015;
 
-/// 테두리가 한 가지 색이면 테두리에서 이어진 그 색을 지운다. 아니면 없다.
-fn cut_flat(im: &RgbaImage) -> Option<RgbaImage> {
+/// 테두리가 한 가지 색이면 테두리에서 이어진 그 색을 지운다. 아니면 없다. 고른 배경이었는지도 함께 준다.
+fn cut_flat(im: &RgbaImage) -> Option<(RgbaImage, bool)> {
     let (w, h) = im.dimensions();
     let pixel = |i: usize| *im.get_pixel(i as u32 % w, i as u32 / w);
     let edge: Vec<usize> = (0..w * h)
@@ -98,8 +105,14 @@ fn cut_flat(im: &RgbaImage) -> Option<RgbaImage> {
         let mut all: Vec<u8> = edge.iter().map(|&i| pixel(i).0[c]).collect();
         *all.select_nth_unstable(edge.len() / 2).1
     });
-    let same = |i: usize| apart(pixel(i), back) <= SAME;
-    if edge.iter().filter(|&&i| same(i)).count() * 10 < edge.len() * 8 {
+    let within = |far: u8| {
+        let near = edge.iter().filter(|&&i| apart(pixel(i), back) <= far);
+        near.count() as f64 / edge.len() as f64
+    };
+    let flat = within(FLAT) >= 0.99;
+    let limit = if flat { SAME_FLAT } else { SAME };
+    let same = |i: usize| apart(pixel(i), back) <= limit;
+    if within(SAME) < 0.8 {
         return None;
     }
     let mut empty = vec![false; (w * h) as usize];
@@ -129,7 +142,7 @@ fn cut_flat(im: &RgbaImage) -> Option<RgbaImage> {
             p.0[3] = (a * 255.0).round() as u8;
         }
     }
-    Some(out)
+    Some((out, flat))
 }
 
 /// 그림에서 대상을 찾는다. 투명한 곳이 없으면 단색 배경을 지운다.
@@ -139,8 +152,8 @@ pub fn find(im: RgbaImage) -> Result<Subject> {
     let clear = im.pixels().filter(|p| p.0[3] < 128).count();
     let cut = clear * 100 < (w * h) as usize;
     let left_over = "배경이 남아 있어 모양을 알 수 없습니다. 배경을 먼저 지워 주세요";
-    let image = if !cut {
-        im
+    let (image, flat) = if !cut {
+        (im, false)
     } else if let Some(made) = cut_flat(&im) {
         made
     } else {
@@ -152,7 +165,7 @@ pub fn find(im: RgbaImage) -> Result<Subject> {
     // 티끌은 그림에 남겨 두지만 키를 잴 때는 보지 않는다.
     let mut seen = vec![false; mask.len()];
     let mut body = vec![false; mask.len()];
-    let mut dust = 0;
+    let (mut dust, mut dust_area) = (0, 0);
     for i in 0..mask.len() {
         let part = spread((w, h), i, &mut seen, &solid);
         if part.len() * 1000 >= total {
@@ -161,9 +174,14 @@ pub fn find(im: RgbaImage) -> Result<Subject> {
             }
         } else if !part.is_empty() {
             dust += 1;
+            dust_area += part.len();
         }
     }
-    if cut && dust > DUST {
+    let dirty = match flat {
+        true => dust_area as f64 > total as f64 * DUST_FLAT,
+        false => dust > DUST,
+    };
+    if cut && dirty {
         return bad(left_over);
     }
     let spots = || {
@@ -374,6 +392,27 @@ mod tests {
         let dusty = find(im).unwrap();
         assert_eq!((dusty.top, dusty.bottom), (clean.top, clean.bottom));
         assert_eq!(dusty.image.get_pixel(140, 2).0, [1, 2, 3, 255]);
+    }
+
+    /// 밝은 배경에 선 캐릭터의 옅은 살색은 배경과 16밖에 다르지 않다. 배경이 고르면 살색을 남긴다.
+    #[test]
+    fn pale_legs_stay_on_a_flat_background() {
+        let mut im = RgbaImage::from_fn(300, 400, |x, y| {
+            let person = x.abs_diff(150) < 40 && (40..360).contains(&y);
+            Rgba(match (person, y < 200) {
+                (true, true) => [90, 60, 50, 255],
+                (true, false) => [247, 225, 218, 255],
+                _ => [231, 231, 231, 255],
+            })
+        });
+        // 압축하면 윤곽 둘레에 옅은 얼룩이 남는다.
+        for i in 0..50 {
+            im.put_pixel(200 + i % 2 * 3, 60 + i * 4, Rgba([219, 219, 219, 255]));
+        }
+        let s = find(im).unwrap();
+        assert_eq!((s.top, s.bottom), (40, 359));
+        assert_eq!(s.image.get_pixel(150, 300).0, [247, 225, 218, 255]);
+        assert_eq!(s.image.get_pixel(20, 300).0[3], 0);
     }
 
     #[test]

@@ -30,8 +30,11 @@ import type { Service } from "./bindings/Service";
 import type { SheetRow } from "./bindings/SheetRow";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
 import type { StylePreset } from "./bindings/StylePreset";
+import type { TurnFrame } from "./bindings/TurnFrame";
+import type { TurnVerdict } from "./bindings/TurnVerdict";
 import type { UpAxis } from "./bindings/UpAxis";
 import type { UserAction } from "./bindings/UserAction";
+import type { VideoInfo } from "./bindings/VideoInfo";
 
 export const CATEGORY: Record<Category, string> = {
   character: "캐릭터",
@@ -142,6 +145,9 @@ export const isSound = (format: string) =>
 /** 목록의 형식은 최신 결과의 것이다. 결과가 둘 이상인 OGG는 앱이 바꾼 것이다. */
 export const isSoundRow = (r: AssetRow) =>
   isSound(r.format) || (r.format === "ogg" && r.revision_count > 1);
+
+/** 그림을 꺼낼 수 있는 영상. Rust의 `turntable::readable`과 같아야 한다. */
+export const isVideo = (format: string) => ["mp4", "webm"].includes(format);
 
 /** 정보를 읽는 3D 형식. Rust의 `mesh::readable`과 같아야 한다. */
 export const isModel = (format: string) =>
@@ -298,15 +304,18 @@ export function modelFacts(m: ModelInfo): [string, string][] {
   ];
 }
 
+function lengthText(ms: number): string {
+  const tenths = Math.round(ms / 100);
+  return tenths < 600
+    ? `${tenths / 10}초`
+    : `${Math.floor(tenths / 600)}분 ${Math.floor((tenths % 600) / 10)}초`;
+}
+export const videoText = (v: VideoInfo) =>
+  `${lengthText(v.duration_ms)}, ${v.width} × ${v.height}`;
 export function audioText(a: AudioInfo): string {
-  const tenths = Math.round(a.duration_ms / 100);
-  const length =
-    tenths < 600
-      ? `${tenths / 10}초`
-      : `${Math.floor(tenths / 600)}분 ${Math.floor((tenths % 600) / 10)}초`;
   const channels =
     { 1: "모노", 2: "스테레오" }[a.channels] ?? `${a.channels}채널`;
-  return `${length}, ${channels}, ${a.sample_rate.toLocaleString()}Hz`;
+  return `${lengthText(a.duration_ms)}, ${channels}, ${a.sample_rate.toLocaleString()}Hz`;
 }
 
 /** 위쪽 순서 메뉴의 네 단계. */
@@ -321,10 +330,11 @@ export function stepAt(at: string, state: RevisionState | null): Step | null {
 }
 
 type Kind = Pick<AssetRow, "format" | "width" | "revision_count">;
-export function kindOf(r: Kind): "2D" | "3D" | "소리" | "색" | "파일" {
+export function kindOf(r: Kind): "2D" | "3D" | "영상" | "소리" | "색" | "파일" {
   if (isImage(r)) return "2D";
   if (isModel(r.format)) return "3D";
   if (isPalette(r.format)) return "색";
+  if (isVideo(r.format)) return "영상";
   return isSound(r.format) || r.format === "ogg" ? "소리" : "파일";
 }
 /** 그림이나 OGG로 만들 수 있는 원본인가. */
@@ -355,6 +365,7 @@ export function tagNames(tags: string[]): string[] {
 
 export function rowStatus(r: AssetRow): string {
   if (isPalette(r.format)) return "팔레트";
+  if (isVideo(r.format)) return "영상";
   const model = isModel(r.format);
   if (model && r.state === "draft") return "3D 모델";
   if (!model && !isImage(r) && !isSoundRow(r)) return "보관만";
@@ -794,6 +805,81 @@ export function setNotes(findings: Finding[]) {
     else notes.push({ sides, message: f.message });
   }
   return notes;
+}
+
+/** 이보다 어긋난 그림은 그 방향으로 치지 않는다. */
+const NEAR = 15;
+/**
+ * 빙 돌려 찍은 영상에서 `front`번째 그림을 앞으로 놓았을 때, 영상이 도는 쪽으로 `want`도에 가장 가까운 쓸 만한
+ * 그림. `span`은 영상이 도는 각도다. 가까운 것이 없으면 null이다.
+ */
+export function frameAt(
+  frames: TurnFrame[],
+  front: number,
+  span: number,
+  want: number,
+): number | null {
+  const start = frames[front]?.azimuth_deg ?? 0;
+  let best: number | null = null;
+  let least = NEAR;
+  frames.forEach((f, i) => {
+    if (f.verdict !== "good") return;
+    const turned = ((f.azimuth_deg - start) * span) / 360 - want;
+    const off = Math.abs(((((turned + 180) % 360) + 360) % 360) - 180);
+    if (off < least) [best, least] = [i, off];
+  });
+  return best;
+}
+/** 앞모습을 고르기 좋게 고르게 뽑은 그림. */
+export function frontChoices(frames: TurnFrame[], count: number): number[] {
+  const all = Array.from({ length: count }, (_, i) =>
+    frameAt(frames, 0, 360, (i * 360) / count),
+  );
+  return [...new Set(all.filter((i) => i !== null))].sort((a, b) => a - b);
+}
+/** 앞모습에서 90도 돈 그림. `ahead`면 영상이 도는 쪽이다. */
+export function sideFrame(frames: TurnFrame[], front: number, span: number) {
+  for (const ahead of [true, false]) {
+    const frame = frameAt(frames, front, span, ahead ? 90 : 270);
+    if (frame !== null) return { frame, ahead };
+  }
+  return null;
+}
+/** 방향마다 놓을 그림. `toLeft`면 영상이 도는 쪽이 대상의 왼쪽이다. */
+export function turnViews(
+  frames: TurnFrame[],
+  front: number,
+  span: number,
+  toLeft: boolean,
+  count: 4 | 8,
+): { side: Direction; frame: number | null }[] {
+  return directions(count).map((side) => {
+    const at = azimuthOf(side);
+    const want = toLeft ? at : (360 - at) % 360;
+    return { side, frame: frameAt(frames, front, span, want) };
+  });
+}
+/** `from`에서 앞이나 뒤로 가장 가까운 쓸 만한 그림. 끝에서는 처음으로 돌아간다. */
+export function nextFrame(frames: TurnFrame[], from: number, by: 1 | -1) {
+  const n = frames.length;
+  for (let i = 1; i < n; i++) {
+    const at = (from + by * i + n * i) % n;
+    if (frames[at]?.verdict === "good") return at;
+  }
+  return from;
+}
+/** 영상에서 몇 장을 보고 무엇을 뺐는지. */
+export function turnSummary(frames: TurnFrame[]): string {
+  const many = (verdict: TurnVerdict) =>
+    frames.filter((f) => f.verdict === verdict).length;
+  const out = [
+    ["흐린 그림", many("blurred")],
+    ["모양이나 밝기가 튀는 그림", many("distorted")],
+    ["똑같은 그림", many("duplicate")],
+  ].filter(([, n]) => n);
+  const seen = `그림 ${frames.length}장을 살펴보았습니다.`;
+  if (!out.length) return seen;
+  return `${seen} ${out.map(([what, n]) => `${what} ${n}장`).join(", ")}은 뺐습니다.`;
 }
 
 /** 묶음에 놓을 그림. `side`가 비면 아직 고르지 않은 것이고 `-`면 넣지 않는다. */

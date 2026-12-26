@@ -50,6 +50,8 @@ import type { SheetSplit } from "./bindings/SheetSplit";
 import type { SourceInfo } from "./bindings/SourceInfo";
 import type { StylePreset } from "./bindings/StylePreset";
 import type { ToolKind } from "./bindings/ToolKind";
+import type { TurnPick } from "./bindings/TurnPick";
+import type { Turntable } from "./bindings/Turntable";
 
 /** 실패하면 항상 `AppError`를 던진다. */
 async function call<T>(
@@ -205,6 +207,11 @@ export const ipc = {
     call<string>("model_render", { projectId, revisionId, how }),
   soundOgg: (projectId: string, revisionIds: string[], quality: number) =>
     call<string>("sound_ogg", { projectId, revisionIds, quality }),
+  /** 영상의 그림마다 본 방향을 짐작한다. 몇 초 걸린다. */
+  turntableRead: (revisionId: string) =>
+    call<Turntable>("turntable_read", { revisionId }),
+  turntableSplit: (projectId: string, revisionId: string, picks: TurnPick[]) =>
+    call<string>("turntable_split", { projectId, revisionId, picks }),
   svgRaster: (projectId: string, revisionId: string, side: number) =>
     call<string>("svg_raster", { projectId, revisionId, side }),
 
@@ -237,6 +244,7 @@ export const onFilesDropped = (handle: (picked: Picked) => void) =>
 /** 리비전 이미지 주소. `full`은 원본 파일이다. */
 export const thumbUrl = (revisionId: string, size: 128 | 256 | 512 | "full") =>
   `http://thumb.localhost/${revisionId}/${size}`;
+/** 소리나 영상 */
 export const soundUrl = (revisionId: string) =>
   `http://sound.localhost/${revisionId}`;
 /**

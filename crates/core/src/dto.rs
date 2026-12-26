@@ -8,7 +8,7 @@ use ts_rs::TS;
 use crate::{
     AppError, Category, Decision, ExportUsage, ImportOutcome, JobKind, JobState, License,
     ModelNormalize, NodeState, PortType, Recipe, RenderLook, RevisionOrigin, RevisionState, Rights,
-    RightsState, Service, Severity, SourceOrigin, StylePreset, SupportGrade, ToolKind,
+    RightsState, Service, Severity, SourceOrigin, StylePreset, SupportGrade, ToolKind, TurnVerdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -251,6 +251,49 @@ pub struct AudioInfo {
     pub sample_rate: u32,
 }
 
+/// 영상 파일에 적힌 정보.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VideoInfo {
+    pub duration_ms: u32,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    /// 파일에 적힌 색의 규격. `bt709`처럼 적는다.
+    pub color: Option<String>,
+}
+
+/// 빙 돌려 찍은 영상의 한 장. 방향은 첫 장이 0도이고 영상이 도는 쪽으로 커진다.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TurnFrame {
+    pub azimuth_deg: f64,
+    pub verdict: TurnVerdict,
+}
+
+/// 빙 돌려 찍은 영상을 살펴본 결과.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Turntable {
+    pub frames: Vec<TurnFrame>,
+    /// 한 바퀴를 도는 것을 찾았다. 아니면 처음부터 끝까지를 한 바퀴로 친 방향이다.
+    pub loops: bool,
+    /// 모든 장을 한 줄에 `columns`장씩 놓은 미리보기 그림.
+    pub sheet: String,
+    pub columns: u32,
+    /// 미리보기에서 한 장의 크기.
+    pub tile: (u32, u32),
+}
+
+/// 영상에서 꺼낼 한 장과 놓을 방향.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct TurnPick {
+    pub frame: u32,
+    pub azimuth_deg: f64,
+}
+
 /// 3D 파일에 적힌 정보. 같은 메시를 여러 번 놓아도 한 번만 센다.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -316,6 +359,8 @@ pub struct Revision {
     pub animated: bool,
     /// FFmpeg로 읽은 소리만 있다.
     pub audio: Option<AudioInfo>,
+    /// FFmpeg로 읽은 영상만 있다.
+    pub video: Option<VideoInfo>,
     /// 읽을 수 있는 3D 파일만 있다.
     pub model: Option<ModelInfo>,
     pub created_at: i64,

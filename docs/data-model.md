@@ -320,17 +320,9 @@ CREATE TABLE workflow_revision (
 
 ### 5.2 3B단계 — 턴테이블
 
-레퍼런스 묶음은 5.5절에 있다. 깊이와 노멀은 표를 만들지 않고 레시피의 첫 처리로 구분한다(phase3.md의 172). 아래 표는 아직 만들지 않았고, 뷰는 그림의 리비전으로 가리킨다.
+레퍼런스 묶음은 5.5절에 있다. 깊이와 노멀은 표를 만들지 않고 레시피의 첫 처리로 구분한다(phase3.md의 172). 뷰는 그림의 리비전으로 가리킨다. 영상에서 살펴본 그림의 표(`turntable_frame`)도 만들지 않는다(phase3.md의 177). 꺼낸 그림의 레시피가 `video_frame { fps, frame, version }`으로 영상과 몇 번째 그림인지 기록한다. 영상의 길이와 크기는 `media_meta`에 있다. 아래 표는 아직 만들지 않았다.
 
 ```sql
-CREATE TABLE turntable_frame (
-  video_revision_id TEXT NOT NULL REFERENCES revision(id), frame_index INTEGER NOT NULL,
-  time_ms INTEGER NOT NULL, azimuth_deg REAL,
-  verdict TEXT NOT NULL CHECK (verdict IN ('selected','duplicate','blurred','distorted','unused')),
-  scores_json TEXT NOT NULL CHECK (json_valid(scores_json)),
-  revision_id TEXT REFERENCES revision(id),                -- 골라서 그림으로 꺼낸 프레임
-  PRIMARY KEY (video_revision_id, frame_index)
-) STRICT, WITHOUT ROWID;
 CREATE TABLE quality_score (
   id TEXT PRIMARY KEY, revision_id TEXT REFERENCES revision(id), set_id TEXT REFERENCES reference_set(id),
   metric TEXT NOT NULL, value REAL NOT NULL, detail_json TEXT NOT NULL CHECK (json_valid(detail_json)),

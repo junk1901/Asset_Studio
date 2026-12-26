@@ -8,6 +8,7 @@ import type { JobItem } from "./bindings/JobItem";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
+import type { TurnFrame } from "./bindings/TurnFrame";
 import { modelUrl } from "./ipc";
 import {
   approvalProblem,
@@ -24,6 +25,7 @@ import {
   firstAsk,
   fitted,
   fitZoom,
+  frontChoices,
   gridSize,
   guessSide,
   heightOf,
@@ -39,6 +41,7 @@ import {
   money,
   mostUseful,
   moveFocus,
+  nextFrame,
   onlyMade,
   type Placed,
   parseRows,
@@ -55,10 +58,14 @@ import {
   serviceTerms,
   setNotes,
   sideAt,
+  sideFrame,
   stepAt,
   suggestDot,
   tagNames,
   timeAgo,
+  turnSummary,
+  turnViews,
+  videoText,
   wholeOf,
   wholeSize,
   withOutline,
@@ -228,6 +235,8 @@ describe("순서 안내", () => {
       ...["glb", "ogg", "hex", "tmx"].map((format) => ({ ...file, format })),
     ];
     expect(kinds.map(kindOf)).toEqual(["2D", "3D", "소리", "색", "파일"]);
+    expect(kindOf({ ...file, format: "mp4" })).toBe("영상");
+    expect(rowStatus({ ...file, format: "webm" })).toBe("영상");
   });
   test("만들 차례인지 쓸지 정할 차례인지 안다", () => {
     const made = (type: string | null, more: object = {}) =>
@@ -878,5 +887,89 @@ describe("규격의 크기 바꾸기", () => {
     const thick = { ...start, pixel_size: 4 };
     expect(resized(thick, thick, "width", 130).pixel_size).toBe(2);
     expect(resized(thick, thick, "width", 256).pixel_size).toBe(4);
+  });
+});
+
+describe("빙 돌려 찍은 영상", () => {
+  /** 15도씩 돈 24장. `bad`번은 쓸 수 없다. */
+  const frames = (...bad: number[]): TurnFrame[] =>
+    Array.from({ length: 24 }, (_, i) => ({
+      azimuth_deg: i * 15,
+      verdict: bad.includes(i) ? "blurred" : "good",
+    }));
+  const views = (...args: Parameters<typeof turnViews>) =>
+    Object.fromEntries(turnViews(...args).map((v) => [v.side, v.frame]));
+
+  test("앞모습과 도는 쪽으로 네 방향을 고른다", () => {
+    expect(views(frames(), 0, 360, true, 4)).toEqual({
+      S: 0,
+      W: 6,
+      N: 12,
+      E: 18,
+    });
+    // 얼굴이 화면 오른쪽을 보면 왼쪽과 오른쪽이 바뀐다.
+    expect(views(frames(), 0, 360, false, 4)).toEqual({
+      S: 0,
+      W: 18,
+      N: 12,
+      E: 6,
+    });
+    expect(views(frames(), 20, 360, true, 4)).toEqual({
+      S: 20,
+      W: 2,
+      N: 8,
+      E: 14,
+    });
+    expect(Object.keys(views(frames(), 0, 360, true, 8))).toHaveLength(8);
+  });
+
+  test("쓸 수 없는 그림은 건너뛰고, 너무 멀면 비워 둔다", () => {
+    const one = views(frames(6), 0, 360, true, 4).W;
+    expect(one).toBeNull();
+    const fine = frames(6).flatMap((f) => [
+      f,
+      { azimuth_deg: f.azimuth_deg + 7.5, verdict: "good" as const },
+    ]);
+    expect(views(fine, 0, 360, true, 4).W).toBe(11);
+    expect(nextFrame(frames(6), 5, 1)).toBe(7);
+    expect(nextFrame(frames(), 0, -1)).toBe(23);
+    expect(nextFrame(frames(), 23, 1)).toBe(0);
+  });
+
+  test("반 바퀴만 돌면 보이지 않는 쪽은 비운다", () => {
+    expect(views(frames(), 0, 180, true, 4)).toEqual({
+      S: 0,
+      W: 12,
+      N: 23,
+      E: null,
+    });
+    // 가운데가 앞모습이면 두 옆모습이 있다.
+    expect(views(frames(), 12, 180, true, 4)).toEqual({
+      S: 12,
+      W: 23,
+      N: null,
+      E: 0,
+    });
+    expect(sideFrame(frames(), 0, 180)).toEqual({ frame: 12, ahead: true });
+    expect(sideFrame(frames(), 23, 180)).toEqual({ frame: 11, ahead: false });
+  });
+
+  test("앞모습 후보와 요약", () => {
+    expect(frontChoices(frames(), 12)).toEqual([
+      0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22,
+    ]);
+    expect(turnSummary(frames())).toBe("그림 24장을 살펴보았습니다.");
+    expect(turnSummary(frames(3, 4))).toBe(
+      "그림 24장을 살펴보았습니다. 흐린 그림 2장은 뺐습니다.",
+    );
+    expect(
+      videoText({
+        duration_ms: 5040,
+        width: 1280,
+        height: 720,
+        fps: 24,
+        color: null,
+      }),
+    ).toBe("5초, 1280 × 720");
   });
 });

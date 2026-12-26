@@ -612,6 +612,17 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("stage-light");
   await run(`await press("어두운 바탕"); await press("모든 에셋"); await openTile("예제 2"); await heading("예제 2")`);
   check("규격을 바꿔도 지난 결과의 기준점은 그대로다", await run(`return !!document.querySelector('[title="기준점 (64, 116)"]')`));
+  // 빙 돌려 찍은 영상 (REQ-M02-09, REQ-M20-05). 영상은 진짜라 재생되고, 그림은 시험용 실행 파일이 꺼낸다.
+  pick(join(process.cwd(), "tests/fixtures/video/turn.mp4"));
+  await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await heading("turn"); await see("2초, 128 × 128")`);
+  check("영상을 볼 수 있다", (await run(`await wait("영상을 읽음", () => document.querySelector("video")?.readyState >= 1); return document.querySelector("video").videoWidth`)) === 128);
+  await run(`await press("방향별 그림 고르기"); await see("그림 49장을 살펴보았습니다. 흐린 그림 1장, 똑같은 그림 1장은 뺐습니다."); await see("1. 앞모습을 누르세요")`);
+  check("얼굴의 방향을 답하기 전에는 묶을 수 없다", !(await run(`return document.querySelector("dialog").innerText.includes("묶음 만들기")`)));
+  await run(`await press("왼쪽을 봅니다"); await see("그림 4개로 묶음 만들기"); await press("뒤: 다음 그림으로")`);
+  await shot("turntable");
+  await run(`await press("그림 4개로 묶음 만들기"); await see("고른 그림을 방향별로 묶었습니다"); await heading("방향별 묶음"); for (const s of ["앞", "왼쪽", "뒤", "오른쪽"]) await see("turn " + s)`);
+  await shot("turntable-set");
+  check("영상에서 고른 네 방향이 묶음이 된다", true);
   const unknown = problems.filter((p) => p !== known);
   check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

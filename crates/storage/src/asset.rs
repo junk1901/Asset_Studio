@@ -18,7 +18,7 @@ pub struct MediaMeta {
 /// 판정 규칙을 바꾸면 올린다. 값이 낮은 행은 다시 계산할 대상이다.
 const PROBE_VERSION: u32 = 4;
 
-/// 이미 있으면 그대로 두되, 판정 규칙이 새로워졌거나 이제 더 알게 되었으면 바꾼다. 소리는 FFmpeg가,
+/// 이미 있으면 그대로 두되, 판정 규칙이 새로워졌거나 이제 더 알게 되었으면 바꾼다. 소리와 영상은 FFmpeg가,
 /// 3D 모델은 함께 쓰는 파일이 있어야 다 알 수 있다.
 pub fn insert_media(db: &Connection, hash: &str, m: &MediaMeta) -> Result<()> {
     db.execute(
@@ -29,6 +29,7 @@ pub fn insert_media(db: &Connection, hash: &str, m: &MediaMeta) -> Result<()> {
             meta_json = excluded.meta_json, probe_version = excluded.probe_version
          WHERE excluded.probe_version > probe_version
             OR excluded.meta_json -> '$.audio' IS NOT NULL AND meta_json -> '$.audio' IS NULL
+            OR excluded.meta_json -> '$.video' IS NOT NULL AND meta_json -> '$.video' IS NULL
             OR excluded.meta_json ->> '$.model.size' IS NOT NULL
                AND meta_json ->> '$.model.size' IS NULL
             OR excluded.meta_json ->> '$.model.textures' > meta_json ->> '$.model.textures'",
@@ -229,7 +230,7 @@ const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.cr
        (SELECT id FROM revision o WHERE o.asset_id = a.id AND o.deleted_at IS NULL
           AND (o.recipe_json IS NULL OR o.recipe_json ->> '$.nodes[0].type' LIKE 'sheet!_%' ESCAPE '!'
                OR o.recipe_json ->> '$.nodes[0].type' IN ('svg_raster', 'background_remove', 'model_render',
-                                                            'depth_estimate'))
+                                                            'depth_estimate', 'video_frame'))
         ORDER BY o.seq DESC LIMIT 1),
        (SELECT json_group_array(g.name ORDER BY g.name) FROM asset_tag t
           JOIN tag g ON g.id = t.tag_id WHERE t.asset_id = a.id)

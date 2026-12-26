@@ -136,6 +136,7 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::NormalFromDepth(_)
             | Op::ReferenceAlign(_)
             | Op::OggEncode(_)
+            | Op::VideoFrame(_)
             | Op::ModelNormalize(_)
             | Op::ModelRender(_) => size,
         };

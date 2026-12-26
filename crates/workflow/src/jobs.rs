@@ -18,6 +18,7 @@ use studio_core::{
     AppError, Cancel, Canvas, Category, ErrorCode, ExportRequest, GenerateRequest, ImportOptions,
     Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState, Projection,
     Recipe, RenderChoice, RenderClip, RenderLook, Result, SheetPack, SheetSplit, ToolInfo,
+    TurnPick,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, asset, job, paid, preset, project, revision};
@@ -31,7 +32,7 @@ use crate::{
     matte::{self, ModelFiles},
     pipeline, reference,
     scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
-    sheet, sound,
+    sheet, sound, turntable,
 };
 
 /// 다시 실행하는 데 필요한 모든 입력. `job.graph_json`에 저장한다.
@@ -125,6 +126,14 @@ pub enum JobSpec {
         set_id: String,
         name: String,
         views: Vec<reference::View>,
+    },
+    /// 빙 돌려 찍은 영상에서 고른 그림을 꺼내 방향별로 묶는다.
+    Turntable {
+        project_id: String,
+        input: PipelineInput,
+        picks: Vec<TurnPick>,
+        /// 설정에서 찾은 프로그램. 화면에서 받지 않는다.
+        exe: PathBuf,
     },
     /// 유료 서비스로 그림 한 장을 만든다.
     Generate {
@@ -260,6 +269,26 @@ impl JobSpec {
             project_id: project_id.to_owned(),
             inputs: named(lib, revision_ids)?,
             quality,
+            exe: tool.path.clone().unwrap_or_default().into(),
+        })
+    }
+
+    /// 영상에서 고른 그림을 꺼내 묶는 작업.
+    pub fn turntable(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        picks: Vec<TurnPick>,
+        tool: &ToolInfo,
+    ) -> Result<Self> {
+        if let Some(problem) = &tool.problem {
+            return Err(problem.clone());
+        }
+        turntable::check(&lib.read(|c| revision::get(c, revision_id))?)?;
+        Ok(Self::Turntable {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            picks,
             exe: tool.path.clone().unwrap_or_default().into(),
         })
     }
@@ -449,6 +478,7 @@ impl JobSpec {
             | Self::Model { .. }
             | Self::Render { .. }
             | Self::Align { .. }
+            | Self::Turntable { .. }
             | Self::Estimate { .. }
             | Self::RemoveBackground { .. } => JobKind::Pipeline,
             Self::Download { .. } => JobKind::Maintenance,
@@ -473,6 +503,7 @@ impl JobSpec {
             | Self::Model { project_id, .. }
             | Self::Render { project_id, .. }
             | Self::Align { project_id, .. }
+            | Self::Turntable { project_id, .. }
             | Self::Estimate { project_id, .. }
             | Self::RemoveBackground { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
@@ -497,6 +528,7 @@ impl JobSpec {
             | Self::SvgRaster { input, .. }
             | Self::Model { input, .. }
             | Self::Render { input, .. }
+            | Self::Turntable { input, .. }
             | Self::Estimate { input, .. } => {
                 vec![input.label.clone()]
             }
@@ -529,6 +561,9 @@ impl JobSpec {
                 .read(|c| revision::get(c, &input.revision_id))
                 .map_or(Amounts::memory(0), |r| depth::need(lib, &r.hash)),
             Self::Align { views, .. } => reference::need(lib, views),
+            Self::Turntable { input, picks, .. } => {
+                turntable::need(lib, &input.revision_id, picks.len())
+            }
             Self::Download { .. } | Self::Generate { .. } => Amounts {
                 network: 1,
                 ..Amounts::memory(0)
@@ -613,6 +648,12 @@ impl JobSpec {
                 inputs,
                 files,
             } => matte::remove(lib, project_id, &inputs[index].revision_id, files, item).map(drop),
+            Self::Turntable {
+                project_id,
+                input,
+                picks,
+                exe,
+            } => turntable::split(lib, project_id, &input.revision_id, picks, exe, item).map(drop),
             Self::Estimate {
                 project_id,
                 input,
