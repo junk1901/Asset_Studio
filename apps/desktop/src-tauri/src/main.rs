@@ -124,6 +124,7 @@ fn main() {
             commands::reference_save,
             commands::reference_delete,
             commands::reference_align,
+            commands::reference_check,
             commands::tag_list,
             commands::tag_change,
             commands::source_set,

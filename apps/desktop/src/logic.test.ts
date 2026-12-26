@@ -53,6 +53,7 @@ import {
   rowStatus,
   sequenceNotes,
   serviceTerms,
+  setNotes,
   sideAt,
   stepAt,
   suggestDot,
@@ -255,6 +256,25 @@ describe("순서 안내", () => {
     expect(firstAsk(made("background_remove"), true)).toBe("decide");
     expect(firstAsk(made(null, { state: "approved" }), false)).toBe("decide");
     expect(firstAsk(made(null, { format: "ogg" }), false)).toBe("decide");
+  });
+  test("묶음의 같은 말은 방향을 모아 한 번만 한다", () => {
+    const finding = (message: string, ...azimuths: number[]) => ({
+      rule_id: "",
+      rule_version: 1,
+      severity: "warn" as const,
+      message,
+      evidence: { azimuths },
+    });
+    expect(
+      setNotes([
+        finding("작습니다", 0),
+        finding("작습니다", 90),
+        finding("서로 다릅니다", 90, 270),
+      ]),
+    ).toEqual([
+      { sides: ["앞", "왼쪽"], message: "작습니다" },
+      { sides: ["왼쪽", "오른쪽"], message: "서로 다릅니다" },
+    ]);
   });
   test("방향은 화면에서 보는 쪽으로 읽는다", () => {
     expect(tagNames(["walk_S", "walk_SE", "walk_N"])).toEqual([

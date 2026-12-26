@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { AppError } from "./bindings/AppError";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { JobEvent } from "./bindings/JobEvent";
+import type { ReferenceSet } from "./bindings/ReferenceSet";
 import { ipc } from "./ipc";
 import { isActive } from "./logic";
 
@@ -64,6 +65,12 @@ export const useSets = (projectId: string) =>
   useQuery({
     queryKey: ["sets", projectId],
     queryFn: () => ipc.referenceList(projectId),
+  });
+/** 묶음의 그림이 바뀌면 다시 본다. */
+export const useSetCheck = (set: ReferenceSet) =>
+  useQuery({
+    queryKey: ["set-check", set.id, set.views.map((v) => v.revision_id)],
+    queryFn: () => ipc.referenceCheck(set.id),
   });
 /** 조건에 맞는 첫 쪽. 개수만 필요할 때도 쓴다. */
 export const useAssets = (filter: AssetFilter) =>

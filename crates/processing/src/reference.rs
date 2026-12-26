@@ -39,7 +39,7 @@ pub fn silhouette(im: &RgbaImage) -> GrayImage {
 }
 
 /// 네 이웃으로 이어진 곳을 모은다. 이미 본 곳은 건너뛴다.
-fn spread(
+pub(crate) fn spread(
     (w, h): (u32, u32),
     from: usize,
     seen: &mut [bool],

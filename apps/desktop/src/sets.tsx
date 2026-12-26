@@ -5,7 +5,7 @@ import type { AssetRow } from "./bindings/AssetRow";
 import type { Direction } from "./bindings/Direction";
 import type { Project } from "./bindings/Project";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
-import { useAction, useRevisionJob, useSets } from "./data";
+import { useAction, useRevisionJob, useSetCheck, useSets } from "./data";
 import { ipc } from "./ipc";
 import {
   azimuthOf,
@@ -13,6 +13,7 @@ import {
   placeAll,
   placeNote,
   SIDE,
+  setNotes,
   sideAt,
 } from "./logic";
 import { Choice, Dialog, ErrorBox, TextField, Thumb } from "./ui";
@@ -175,7 +176,11 @@ export function SetsScreen({ project, go, notify }: Screen) {
             </button>
           </div>
           <Align set={set} />
-          <Views set={set} go={go} />
+          {ready(set) ? (
+            <Checked set={set} go={go} />
+          ) : (
+            <Views set={set} go={go} />
+          )}
         </section>
       ))}
       {editing && (
@@ -195,12 +200,57 @@ export function SetsScreen({ project, go, notify }: Screen) {
 }
 
 const nothing = () => {};
+const ready = (set: ReferenceSet) =>
+  set.views.length > 0 && set.views.every((v) => v.aligned);
+
+/** 맞춘 그림에서 살펴볼 곳을 알려 주고, 그림마다 점수를 붙인다. */
+function Checked({ set, go }: { set: ReferenceSet; go: Screen["go"] }) {
+  const { data, error } = useSetCheck(set);
+  const notes = setNotes(data?.findings ?? []);
+  const sides = set.views.some((v) => v.azimuth_deg % 180 !== 0);
+  return (
+    <>
+      <div aria-live="polite" className="space-y-1">
+        {!data && !error && <p>어긋난 곳이 있는지 보고 있습니다.</p>}
+        <ErrorBox error={error} />
+        {notes.length > 0 && (
+          <>
+            <h3 className="font-semibold text-warn">
+              살펴볼 곳 {notes.length}가지
+            </h3>
+            <ul className="list-disc space-y-1 pl-5">
+              {notes.map((n) => (
+                <li key={n.sides.join() + n.message}>
+                  <b>{n.sides.join(", ")}</b>: {n.message}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {data && notes.length === 0 && (
+          <p className="text-good">
+            {set.views.length > 1
+              ? "어긋난 곳을 찾지 못했습니다."
+              : "그림에 문제가 없습니다. 다른 방향을 더하면 서로 맞는지도 봅니다."}
+          </p>
+        )}
+        {data && sides && (
+          <p className="text-soft">
+            왼쪽과 오른쪽이 뒤바뀐 것은 앱이 알 수 없습니다. "왼쪽"은 얼굴이
+            화면 왼쪽을 향한 그림인지 보세요.
+          </p>
+        )}
+      </div>
+      <Views set={set} go={go} scores={data?.scores} />
+    </>
+  );
+}
 
 /** 그림을 모두 같은 키와 발 위치로 맞춘다. 끝나면 묶음의 그림이 저절로 바뀐다. */
 function Align({ set }: { set: ReferenceSet }) {
   const { working, error, start } = useRevisionJob(nothing);
   if (!set.views.length) return null;
-  const done = set.views.every((v) => v.aligned);
+  const done = ready(set);
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
@@ -228,13 +278,22 @@ function Align({ set }: { set: ReferenceSet }) {
 }
 
 /** 네 방향은 비어 있어도 자리를 보여 주고, 비스듬한 방향은 있을 때만 보여 준다. */
-function Views({ set, go }: { set: ReferenceSet; go: Screen["go"] }) {
+function Views({
+  set,
+  go,
+  scores,
+}: {
+  set: ReferenceSet;
+  go: Screen["go"];
+  scores?: number[];
+}) {
   const bySide = new Map(set.views.map((v) => [sideAt(v.azimuth_deg), v]));
   const ids = set.views.map((v) => v.asset_id);
   return (
     <ul className="grid grid-cols-[repeat(auto-fill,9rem)] gap-3">
       {SIDES.filter((s, i) => i < 4 || bySide.has(s)).map((side) => {
         const view = bySide.get(side);
+        const score = view && scores?.[set.views.indexOf(view)];
         return (
           <li key={side}>
             {view ? (
@@ -258,6 +317,11 @@ function Views({ set, go }: { set: ReferenceSet; go: Screen["go"] }) {
                 <span className="block px-3 pt-2 pb-3">
                   <span className="block font-semibold">{SIDE[side]}</span>
                   <span className="block truncate text-soft">{view.name}</span>
+                  {score !== undefined && (
+                    <span className={score < 100 ? "text-warn" : "text-soft"}>
+                      그림 점수 {score}
+                    </span>
+                  )}
                 </span>
               </button>
             ) : (

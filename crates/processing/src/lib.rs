@@ -3,6 +3,7 @@
 pub mod anim;
 pub mod atlas;
 pub mod check;
+pub mod consistency;
 pub mod contrast;
 pub mod decode;
 pub mod finish;

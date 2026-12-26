@@ -1,9 +1,14 @@
 //! 방향별 묶음의 그림을 3D를 만들기 좋게 맞춘다.
 
+use std::sync::{Mutex, PoisonError};
+
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use studio_core::{AppError, ErrorCode, JobOutput, Recipe, Result, recipe::Op};
+use studio_core::{
+    AppError, ErrorCode, JobOutput, Recipe, ReferenceCheck, ReferenceView, Result, recipe::Op,
+};
 use studio_processing::{
-    encode_png, matte,
+    consistency, encode_png, matte,
     reference::{self as calc, SIDE},
 };
 use studio_storage::{Library, Source, asset, reference, revision};
@@ -30,6 +35,34 @@ pub fn need(lib: &Library, views: &[View]) -> Amounts {
     let largest = all.clone().max().unwrap_or(0);
     let made = u64::from(SIDE) * u64::from(SIDE) * 16;
     Amounts::memory(all.sum::<u64>() + largest * 4 + made)
+}
+
+/// 맞춘 그림이 쓸 만한지, 서로 맞는지 본다. 모두 맞춘 묶음만 받는다.
+pub fn check(lib: &Library, set_id: &str) -> Result<ReferenceCheck> {
+    // 큰 그림을 여러 장 편다. 묶음이 많은 화면에서도 한 번에 하나만 검사한다.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+
+    let views = lib.read(|c| reference::get(c, set_id))?.views;
+    let one = |v: &ReferenceView| {
+        let (align, size) = lib.read(|c| {
+            let made = revision::get(c, &v.revision_id)?;
+            let first = made.recipe.and_then(|r| r.nodes.into_iter().next());
+            let (Some(Op::ReferenceAlign(align)), Some(parent)) =
+                (first.map(|n| n.op), made.parent_id)
+            else {
+                return Err(AppError::new(ErrorCode::InvalidInput)
+                    .with_detail("크기와 발 위치를 먼저 맞춰 주세요"));
+            };
+            let from = revision::get(c, &parent)?;
+            Ok((align, (from.width.unwrap_or(1), from.height.unwrap_or(1))))
+        })?;
+        let image = pipeline::load_image(lib, &v.revision_id)?;
+        Ok(consistency::measure(v.azimuth_deg, &image, &align, size))
+    };
+    let measured: Vec<_> = views.par_iter().map(one).collect::<Result<_>>()?;
+    let (findings, scores) = consistency::check(&measured);
+    Ok(ReferenceCheck { findings, scores })
 }
 
 /// 모두 맞춘 다음 한꺼번에 저장하고 묶음이 새 그림을 가리키게 한다. 하나라도 안 되면 아무것도 바꾸지 않는다.
@@ -192,6 +225,31 @@ mod tests {
         let dots = env.convert(&set.views[0].revision_id, &recipe);
         run(&env, &set).unwrap();
         assert_eq!(row(&assets[0]).revision_id, dots);
+    }
+
+    #[test]
+    fn an_aligned_set_is_checked_from_the_pictures_it_came_from() {
+        let env = Env::new();
+        let (set, _) = bundle(
+            &env,
+            &[
+                ("앞.png", figure(400, 700, 600), 0.0),
+                ("뒤.png", figure(400, 700, 540), 180.0),
+                ("왼쪽.png", figure(120, 200, 150), 90.0),
+            ],
+        );
+        let e = check(&env.lib, &set.id).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidInput);
+        run(&env, &set).unwrap();
+        let found = check(&env.lib, &set.id).unwrap();
+        // 묶음은 앞, 왼쪽, 뒤 순서다. 왼쪽은 작고, 뒤는 앞과 같은 크기의 그림에 작게 그렸다.
+        assert_eq!(found.scores, [100, 50, 100]);
+        let rules = found.findings.iter().map(|f| f.rule_id.as_str());
+        assert_eq!(
+            rules.collect::<Vec<_>>(),
+            ["reference.resolution", "reference.height"]
+        );
+        assert_eq!(found.findings[1].evidence["azimuths"][0], 180.0);
     }
 
     #[test]

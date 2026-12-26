@@ -33,6 +33,7 @@ import type { PreviewInfo } from "./bindings/PreviewInfo";
 import type { Project } from "./bindings/Project";
 import type { ProjectChange } from "./bindings/ProjectChange";
 import type { Recipe } from "./bindings/Recipe";
+import type { ReferenceCheck } from "./bindings/ReferenceCheck";
 import type { ReferencePlace } from "./bindings/ReferencePlace";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { RenderChoice } from "./bindings/RenderChoice";
@@ -117,6 +118,9 @@ export const ipc = {
   ) => call<ReferenceSet>("reference_save", { id, projectId, name, places }),
   /** 묶음의 그림을 같은 키와 발 위치로 맞춘다. */
   referenceAlign: (id: string) => call<string>("reference_align", { id }),
+  /** 맞춘 묶음의 그림이 쓸 만한지, 서로 맞는지 본다. */
+  referenceCheck: (id: string) =>
+    call<ReferenceCheck>("reference_check", { id }),
   referenceDelete: (id: string, deleted: boolean) =>
     call<null>("reference_delete", { id, deleted }),
   settingsGet: () => call<SettingsView>("settings_get"),
