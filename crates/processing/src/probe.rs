@@ -90,8 +90,9 @@ fn extension(name: &str) -> Option<String> {
 }
 
 /// 확장자의 다른 표기를 signature가 쓰는 이름으로 맞춘다.
-fn canonical(ext: &str) -> &str {
+pub fn canonical(ext: &str) -> &str {
     match ext {
+        "vrm" => "glb",
         "jpeg" | "jpe" | "jfif" => "jpg",
         "tif" => "tiff",
         "ase" => "aseprite",
@@ -125,6 +126,15 @@ pub fn mime(format: &str) -> Option<&'static str> {
     })
 }
 
+/// 내용으로 정한 형식. 모르는 내용이면 확장자를 쓴다.
+pub fn format(bytes: &[u8], name: &str) -> String {
+    match (find(bytes, name), extension(name)) {
+        (Some((format, _)), _) => format.to_owned(),
+        (None, Some(ext)) => canonical(&ext).to_owned(),
+        (None, None) => "bin".to_owned(),
+    }
+}
+
 /// 앞부분만 보고 파일 전체를 읽어야 하는지 알려 준다. 큰 영상이나 모델을 통째로 읽지 않기 위해서다.
 pub fn needs_full_read(header: &[u8], name: &str) -> bool {
     match find(header, name) {
@@ -142,11 +152,7 @@ fn palette_format(name: &str) -> Option<palette::Format> {
 pub fn probe(bytes: &[u8], name: &str, limits: &Limits) -> Probe {
     let ext = extension(name);
     let found = find(bytes, name);
-    let format = match (found, &ext) {
-        (Some((format, _)), _) => format.to_owned(),
-        (None, Some(ext)) => canonical(ext).to_owned(),
-        (None, None) => "bin".to_owned(),
-    };
+    let format = format(bytes, name);
     let mut p = Probe {
         kind: found.map_or(MediaKind::Other, |(_, kind)| kind),
         grade: SupportGrade::Store,
@@ -317,6 +323,8 @@ mod tests {
     fn known_but_unsupported_formats_are_named() {
         let name = |b: &[u8], n: &str| probe(b, n, &Limits::default()).format;
         assert_eq!(name(b"glTF\x02\0\0\0", "모델.glb"), "glb");
+        let vrm = probe(b"glTF\x02\0\0\0", "아바타.vrm", &Limits::default());
+        assert_eq!((vrm.format.as_str(), warnings(&vrm)), ("glb", vec![]));
         assert_eq!(name(b"RIFF\0\0\0\0WAVEfmt ", "소리.wav"), "wav");
         assert_eq!(name(b"; FBX 7.4.0 project file", "모델.bin"), "fbx");
         assert_eq!(name(b"plain", "이름없음"), "bin");

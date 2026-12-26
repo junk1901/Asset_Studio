@@ -290,6 +290,15 @@ pub(crate) fn linked<'a>(
     names.position(|name| name.to_lowercase() == want)
 }
 
+/// 이름만 같은 것이 하나뿐이면 그것. 만든 사람의 PC 경로가 적힌 FBX에서 쓴다.
+pub(crate) fn same_name<'a>(link: &str, names: impl Iterator<Item = &'a str>) -> Option<usize> {
+    let last = |s: &str| s.rsplit(['/', '\\']).next().map(str::to_lowercase);
+    let want = last(link);
+    let mut same = names.enumerate().filter(|(_, name)| last(name) == want);
+    let (at, _) = same.next()?;
+    same.next().is_none().then_some(at)
+}
+
 /// 운영체제가 만든 파일과 숨긴 파일.
 fn junk(name: &str) -> bool {
     name.split('/').any(|n| {

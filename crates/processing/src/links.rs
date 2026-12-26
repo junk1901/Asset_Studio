@@ -112,7 +112,7 @@ fn ldtk(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-pub(crate) fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let (mut out, mut i) = (vec![], 0);
     while i < bytes.len() {

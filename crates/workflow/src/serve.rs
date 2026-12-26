@@ -1,4 +1,4 @@
-//! 화면이 주소로 읽는 이미지와 소리. 주소에는 리비전 ID와 크기만 오고, 파일 경로는 받지 않는다.
+//! 화면이 주소로 읽는 이미지, 소리, 3D 모델. 주소에는 리비전 ID와 크기만 오고, 파일 경로는 받지 않는다.
 
 use std::{
     fs,
@@ -7,10 +7,19 @@ use std::{
 };
 
 use studio_core::{AppError, ErrorCode, Result, new_id};
-use studio_processing::{encode_png, pixel::shrink_to_fit, probe::mime};
+use studio_processing::{
+    encode_png,
+    links::percent_decode,
+    mesh,
+    pixel::shrink_to_fit,
+    probe::{format, mime},
+};
 use studio_storage::{Library, revision};
 
-use crate::pipeline::load_image;
+use crate::{
+    bundle::{linked, same_name},
+    pipeline::load_image,
+};
 
 /// 목록을 열면 수백 장을 한꺼번에 요청한다. 원본을 여러 장 동시에 풀면 메모리가 부족해지므로
 /// 한 장씩 만든다. 이미 만든 것은 기다리지 않고 읽는다.
@@ -33,6 +42,35 @@ pub fn sound(lib: &Library, path: &str) -> Result<Served> {
     Ok(Served {
         mime,
         bytes: lib.read_blob(&file.hash)?,
+    })
+}
+
+/// `/<리비전 ID>/<함께 쓰는 파일>`. 이름을 비우면 모델 자체다.
+pub fn model(lib: &Library, path: &str) -> Result<Served> {
+    let unknown = || AppError::new(ErrorCode::NotFound).with_detail(path);
+    let (id, link) = path
+        .strip_prefix('/')
+        .and_then(|p| p.split_once('/'))
+        .ok_or_else(unknown)?;
+    let file = lib.read(|c| revision::get(c, id))?;
+    if !mesh::readable(&file.format) {
+        return Err(unknown());
+    }
+    if link.is_empty() {
+        return Ok(Served {
+            mime: "application/octet-stream",
+            bytes: lib.read_blob(&file.hash)?,
+        });
+    }
+    let link = percent_decode(link);
+    let with = lib.read(|c| revision::sidecars(c, id))?;
+    let names = || with.iter().map(|(name, _)| name.as_str());
+    let at = linked(&file.file_name, &link, names()).or_else(|| same_name(&link, names()));
+    let (name, hash) = &with[at.ok_or_else(unknown)?];
+    let bytes = lib.read_blob(hash)?;
+    Ok(Served {
+        mime: mime(&format(&bytes, name)).unwrap_or("application/octet-stream"),
+        bytes,
     })
 }
 
@@ -125,6 +163,55 @@ mod tests {
             assert_eq!(part(bad, 10), None, "{bad}");
         }
         assert_eq!(part("bytes=0-", 0), None);
+    }
+
+    #[test]
+    fn a_model_is_served_with_only_the_files_kept_beside_it() {
+        use crate::{Item, bundle, import::import_file};
+        let env = Env::new();
+        let obj = b"mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        let mtl = b"newmtl m\nmap_Kd ../tex/wood 1.png\n";
+        let zip = env.file(
+            "모델.zip",
+            &bundle::tests::zip(&[
+                ("모델/a.obj", obj),
+                ("모델/a.mtl", mtl),
+                ("tex/wood 1.png", &Env::picture(1)),
+            ]),
+        );
+        let options = studio_core::ImportOptions {
+            project_id: env.project.clone(),
+            category: studio_core::Category::Prop,
+            source: Env::source(SourceOrigin::SelfMade),
+            keep_unreadable: true,
+        };
+        let unit = bundle::scan(vec![zip]).remove(0);
+        let done = import_file(&env.lib, &unit, &options, None, &Item::default()).unwrap();
+        let asset = done.asset_id.unwrap();
+        let id = &env.lib.read(|c| revision::list(c, &asset)).unwrap()[0].id;
+        let get = |rest: &str| model(&env.lib, &format!("/{id}/{rest}"));
+
+        assert_eq!(get("").unwrap().bytes, obj);
+        assert_eq!(get("a.mtl").unwrap().bytes, mtl);
+        let picture = get("..%2Ftex%2Fwood%201.png").unwrap();
+        assert_eq!(
+            (picture.mime, picture.bytes),
+            ("image/png", Env::picture(1))
+        );
+        // FBX에는 만든 사람의 PC에 있던 경로가 적혀 있기도 하다. 이름이 같으면 그 파일로 본다.
+        assert!(get("C%3A%5Cwork%5CWOOD%201.png").is_ok());
+        for bad in ["b.png", "..%2F..%2Fa.obj", "%FF"] {
+            assert_eq!(get(bad).unwrap_err().code, ErrorCode::NotFound, "{bad}");
+        }
+        let (_, picture) = env.import(
+            "그림.png",
+            &Env::picture(2),
+            Env::source(SourceOrigin::SelfMade),
+        );
+        assert!(
+            model(&env.lib, &format!("/{picture}/")).is_err(),
+            "모델만 준다"
+        );
     }
 
     fn size(bytes: &[u8]) -> (u32, u32) {

@@ -30,9 +30,12 @@ fn tc_m24_04_page_can_only_load_its_own_content() {
     let csp = conf["app"]["security"]["csp"].as_str().unwrap();
     let rules: Vec<_> = csp.split("; ").collect();
     assert!(rules.contains(&"default-src 'self'"));
-    assert!(rules.contains(&"img-src 'self' http://thumb.localhost http://preview.localhost"));
+    // `blob:`은 모델 안에 든 그림을 화면 코드가 꺼낼 때 쓴다. 바깥 주소가 아니다.
+    assert!(rules.contains(
+        &"img-src 'self' http://thumb.localhost http://preview.localhost http://model.localhost blob:"
+    ));
     assert!(rules.contains(&"media-src http://sound.localhost"));
-    assert!(rules.contains(&"connect-src ipc: http://ipc.localhost"));
+    assert!(rules.contains(&"connect-src ipc: http://ipc.localhost http://model.localhost blob:"));
     for word in ["unsafe", "*", "https:", "data:"] {
         assert!(!csp.contains(word), "{word}");
     }

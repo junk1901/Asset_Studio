@@ -147,6 +147,19 @@ function named(names: string[]): string {
   return `${names.length.toLocaleString()}개: ${shown.join(", ")}${more}`;
 }
 
+/**
+ * 화면에 그려도 되는 크기인가. OBJ와 FBX는 화면 코드가 통째로 풀어 읽어서 메모리를 많이 쓴다.
+ * ponytail: 더 큰 모델이 필요해지면 Rust에서 GLB로 바꿔 보낸다.
+ */
+export const drawable = (r: Pick<Revision, "format" | "size">) =>
+  !["obj", "fbx"].includes(r.format) || r.size <= 100 * 1024 * 1024;
+/** 모델 안의 한 자리. 화면과 같은 m 단위이고 Y축이 위다. */
+export type Place = [number, number, number];
+/** 검사에서 찾은 자리. 규칙마다 1,000곳까지만 온다. */
+export const placesOf = (f: Finding | undefined) =>
+  (f?.evidence.spots ?? NOWHERE) as Place[];
+const NOWHERE: Place[] = [];
+
 /** 3D 모델의 정보를 이름과 값으로. */
 export function modelFacts(m: ModelInfo): [string, string][] {
   const some = (n: number, unit: string) =>
