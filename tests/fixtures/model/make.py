@@ -3,7 +3,7 @@
 뼈 2개로 움직이는 몸통 상자와 그림을 입힌 받침 상자. 폭 1m, 높이 1.7m, 깊이 1m다.
 glTF는 cm로 만든 몸통을 0.01배 노드에 두고, FBX는 cm 단위에 Z축이 위다.
 """
-import json, struct, zlib
+import json, math, struct, zlib
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -140,6 +140,43 @@ def marker():
         "buffers": [{"byteLength": len(data)}],
     }
     glb("marker.glb", root, data)
+
+
+def ball():
+    """깊이와 표면 방향을 계산으로 확인하는 구. 반지름 0.4m, 중심은 (0.2, 0.5, 0.1)이다."""
+    around, down, data = 96, 48, b""
+    at = lambda i, j: (
+        math.sin(math.pi * j / down) * math.sin(2 * math.pi * i / around),
+        math.cos(math.pi * j / down),
+        math.sin(math.pi * j / down) * math.cos(2 * math.pi * i / around),
+    )
+    normal = [at(i, j) for j in range(down + 1) for i in range(around + 1)]
+    pos = [tuple(c + 0.4 * v for c, v in zip((0.2, 0.5, 0.1), n)) for n in normal]
+    span = {"min": [min(p[a] for p in pos) for a in range(3)], "max": [max(p[a] for p in pos) for a in range(3)]}
+    quads = [(j * (around + 1) + i, around + 1) for j in range(down) for i in range(around)]
+    tri = [n for a, w in quads for n in (a, a + w, a + w + 1, a, a + w + 1, a + 1)]
+    data = b"".join(struct.pack("<3f", *r) for r in pos + normal) + struct.pack(f"<{len(tri)}H", *tri)
+    size = 12 * len(pos)
+    data += b"\0" * (-len(data) % 4)
+    root = {
+        "asset": {"version": "2.0", "generator": "make.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "구", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2}]}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": len(pos), "type": "VEC3", **span},
+            {"bufferView": 1, "componentType": 5126, "count": len(pos), "type": "VEC3"},
+            {"bufferView": 2, "componentType": 5123, "count": len(tri), "type": "SCALAR"},
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": size},
+            {"buffer": 0, "byteOffset": size, "byteLength": size},
+            {"buffer": 0, "byteOffset": size * 2, "byteLength": 2 * len(tri)},
+        ],
+        "buffers": [{"byteLength": len(data)}],
+    }
+    glb("ball.glb", root, data)
 
 
 def walker():
@@ -320,6 +357,7 @@ if __name__ == "__main__":
     (HERE / "robot.png").write_bytes(image)
     gltf(image)
     marker()
+    ball()
     walker()
     obj()
     tree = fbx_tree()

@@ -56,6 +56,8 @@ pub struct Drawn {
     pub views: Vec<View>,
     /// 되풀이하는 동작이 한 번에 옮겨 가는 거리(m). 모델의 왼쪽(+X)과 앞쪽(+Z)이다.
     pub moved_m: [f64; 2],
+    /// 참고 그림에서 가장 먼 곳과 가장 가까운 곳. 원점보다 카메라에 얼마나 가까운지(m)다.
+    pub depth_m: Option<[f64; 2]>,
 }
 
 #[derive(Default, Deserialize)]
@@ -64,6 +66,7 @@ struct Answer {
     seen: Option<Seen>,
     bounds: Option<Vec<[f64; 4]>>,
     moved_m: Option<[f64; 2]>,
+    depth_m: Option<[f64; 2]>,
 }
 
 /// `dir` 안의 `input`을 GLB로 바꾼다. 함께 쓰는 파일도 `dir`에 있어야 한다.
@@ -122,6 +125,7 @@ pub fn render(
         "supersample": spec.supersample,
         "light": spec.light,
         "engine": spec.engine,
+        "look": spec.look,
     });
     // 시험한 PC에서는 한 장에 0.2초가 안 걸린다. 느린 PC를 생각해 넉넉히 기다린다.
     let limit = LIMIT + Duration::from_secs(2) * count as u32;
@@ -149,6 +153,7 @@ pub fn render(
             .map(view)
             .collect::<Result<_>>()?,
         moved_m: answer.moved_m.unwrap_or_default(),
+        depth_m: answer.depth_m,
     })
 }
 
@@ -224,7 +229,7 @@ pub fn fake(tool: &Path, dir: &Path) -> Blender {
 mod tests {
     use super::*;
     use crate::{process::tests::fake as tool, tool::probe};
-    use studio_core::{Clip, Direction, RenderClip, ToolKind};
+    use studio_core::{Clip, Direction, RenderClip, RenderLook, ToolKind};
 
     const MAX: u64 = 1 << 20;
 
@@ -325,6 +330,8 @@ mod tests {
             engine: "eevee".into(),
             blender: None,
             clip: None,
+            look: RenderLook::Color,
+            depth_m: None,
         }
     }
 

@@ -11,7 +11,6 @@ import type { AssetDetail } from "./bindings/AssetDetail";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetPage } from "./bindings/AssetPage";
 import type { Category } from "./bindings/Category";
-import type { ClipChoice } from "./bindings/ClipChoice";
 import type { Comparison } from "./bindings/Comparison";
 import type { DecisionRequest } from "./bindings/DecisionRequest";
 import type { ExportItemRequest } from "./bindings/ExportItemRequest";
@@ -34,6 +33,7 @@ import type { PreviewInfo } from "./bindings/PreviewInfo";
 import type { Project } from "./bindings/Project";
 import type { ProjectChange } from "./bindings/ProjectChange";
 import type { Recipe } from "./bindings/Recipe";
+import type { RenderChoice } from "./bindings/RenderChoice";
 import type { ResourceLimits } from "./bindings/ResourceLimits";
 import type { Revision } from "./bindings/Revision";
 import type { Rights } from "./bindings/Rights";
@@ -179,12 +179,8 @@ export const ipc = {
   ) => call<string>("model_normalize", { projectId, revisionId, options }),
   modelDrawn: (revision: string, png: ArrayBuffer) =>
     call<null>("model_drawn", png, { headers: { revision } }),
-  modelRender: (
-    projectId: string,
-    revisionId: string,
-    clip: ClipChoice | null,
-    fit: ModelNormalize | null,
-  ) => call<string>("model_render", { projectId, revisionId, clip, fit }),
+  modelRender: (projectId: string, revisionId: string, how: RenderChoice) =>
+    call<string>("model_render", { projectId, revisionId, how }),
   soundOgg: (projectId: string, revisionIds: string[], quality: number) =>
     call<string>("sound_ogg", { projectId, revisionIds, quality }),
   svgRaster: (projectId: string, revisionId: string, side: number) =>

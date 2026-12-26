@@ -29,6 +29,7 @@ import {
   isPalette,
   isSound,
   keepsSize,
+  measuredText,
   missingText,
   modelFacts,
   money,
@@ -256,6 +257,7 @@ function Detail(
     setMarked(null);
     setRight(id);
   };
+  const measured = measuredText(right.recipe);
   const whole = !preview && right.recipe ? wholeOf(right.recipe) : null;
   const found = preview?.findings ?? findings.data ?? [];
   const marks = placesOf(found.find((f) => f.rule_id === marked));
@@ -263,7 +265,10 @@ function Detail(
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_18rem] items-start gap-4">
       <div className="space-y-4">
-        {image && !preview && <Motion key={right.id} revisionId={right.id} />}
+        {measured && <p className="panel">{measured}</p>}
+        {image && !preview && (
+          <Motion key={`motion ${right.id}`} revisionId={right.id} />
+        )}
         {image ? (
           <Compare
             left={preview ? shown(base) : left ? shown(left) : null}
@@ -305,9 +310,9 @@ function Detail(
             notify={props.notify}
           />
         )}
-        {image && (
+        {image && !measured && (
           <Settings
-            key={right.id}
+            key={`settings ${right.id}`}
             project={project}
             category={detail.row.category}
             base={base}

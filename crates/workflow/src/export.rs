@@ -16,8 +16,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use studio_core::{
     Anchor, AppError, ErrorCode, ExportItemRequest, ExportPlan, ExportPlanItem, ExportRequest,
-    ExportUsage, JobOutput, Notice, Result, Revision, RevisionState, RightsState, new_id,
+    ExportUsage, JobOutput, Notice, RenderLook, Result, Revision, RevisionState, RightsState,
+    new_id,
     path::{WORK_PREFIX, check_relative, safe_file_name},
+    recipe::Op,
 };
 use studio_processing::{atlas::AseSheet, encode_png};
 use studio_storage::{
@@ -324,7 +326,15 @@ fn write_item(
         return entry(lib, i, work, &bytes, ("audio", json!(audio)), None);
     }
     let image = load_image(lib, &i.revision_id)?;
-    let png = encode_png(&image)?;
+    // 모델에서 잰 참고 그림은 16비트 값을 지키도록 저장한 그대로 내보낸다.
+    let measured = match r.recipe.as_ref().map(|r| &r.nodes[0].op) {
+        Some(Op::ModelRender(view)) if view.look != RenderLook::Color => Some(view),
+        _ => None,
+    };
+    let png = match measured {
+        Some(_) => lib.read_blob(&r.hash)?,
+        None => encode_png(&image)?,
+    };
     let sheet = sheet::meta(lib, &i.revision_id)?;
     if let (Some(meta), Some(path)) = (&sheet, &i.sheet_path) {
         let name = i.path.rsplit('/').next().unwrap_or_default();
@@ -345,8 +355,16 @@ fn write_item(
         None => image.dimensions(),
     };
     let anchor = lib.read(|c| anchor(c, &r, &request.project_id, size))?;
-    let about = json!({ "width": image.width(), "height": image.height(), "color_space": "srgb", "alpha": "straight" });
+    // 깊이와 표면 방향은 색이 아니라 값이다.
+    let color_space = match measured.map(|view| view.look) {
+        Some(RenderLook::Depth | RenderLook::Normal) => "linear",
+        _ => "srgb",
+    };
+    let about = json!({ "width": image.width(), "height": image.height(), "color_space": color_space, "alpha": "straight" });
     let mut entry = entry(lib, i, work, &png, ("image", about), anchor)?;
+    if let Some(view) = measured {
+        entry["geometry"] = json!({ "provenance": "rendered", "view": view });
+    }
     if let Some(meta) = &sheet {
         entry["sheet"] = json!({
             "data": i.sheet_path,

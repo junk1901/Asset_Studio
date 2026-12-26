@@ -15,9 +15,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use studio_adapters::{blender::Blender, model, provider::Services};
 use studio_core::{
-    AppError, Cancel, Canvas, Category, ClipChoice, ErrorCode, ExportRequest, GenerateRequest,
-    ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState,
-    Projection, Recipe, RenderClip, Result, SheetPack, SheetSplit, ToolInfo,
+    AppError, Cancel, Canvas, Category, ErrorCode, ExportRequest, GenerateRequest, ImportOptions,
+    Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState, Projection,
+    Recipe, RenderChoice, RenderClip, RenderLook, Result, SheetPack, SheetSplit, ToolInfo,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, job, paid, preset, project, revision};
@@ -278,14 +278,12 @@ impl JobSpec {
         })
     }
 
-    /// 모델을 지금 프로젝트 규격의 방향마다 그리는 작업. `clip`이 없으면 멈춘 기본 자세를 그린다.
-    /// `fit`이 있으면 먼저 그렇게 맞춘 GLB를 만들고 그것을 그린다.
+    /// 모델을 지금 프로젝트 규격의 방향마다 그리는 작업.
     pub fn render(
         lib: &Library,
         project_id: &str,
         revision_id: &str,
-        clip: Option<ClipChoice>,
-        fit: Option<ModelNormalize>,
+        RenderChoice { clip, fit, look }: RenderChoice,
         tool: ToolInfo,
         script: &Path,
     ) -> Result<Self> {
@@ -304,6 +302,9 @@ impl JobSpec {
         };
         if preset.spec.camera.projection != Projection::Orthographic {
             return bad("원근 투영은 방향마다 크기가 달라져 그리지 않습니다");
+        }
+        if look != RenderLook::Color && clip.is_some() {
+            return bad("참고 그림은 멈춘 자세만 그립니다");
         }
         // 네 배로 그린 그림이 그래픽카드가 한 번에 그릴 수 있는 크기를 넘지 않게 한다.
         let Canvas { width, height } = preset.spec.canvas;
@@ -330,7 +331,10 @@ impl JobSpec {
         Ok(Self::Render {
             project_id: project_id.to_owned(),
             input: named(lib, &[revision_id.to_owned()])?.remove(0),
-            recipe: Recipe::from_model(&preset.id, &preset.spec, clip),
+            recipe: match look {
+                RenderLook::Color => Recipe::from_model(&preset.id, &preset.spec, clip),
+                _ => Recipe::from_model_as(look, &preset.id, &preset.spec),
+            },
             blender: blender(tool, script)?,
             fit: fit.map(|to| ModelNormalize {
                 blender: None,

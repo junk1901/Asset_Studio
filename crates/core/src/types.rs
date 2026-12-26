@@ -3,12 +3,12 @@ use ts_rs::TS;
 
 /// DB에 저장하는 문자열과 1:1로 대응하는 열거형을 만든다.
 macro_rules! str_enum {
-    ($(#[$doc:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+    ($(#[$doc:meta])* $name:ident { $($(#[$attr:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
         #[ts(export)]
         pub enum $name {
-            $(#[serde(rename = $text)] $variant,)+
+            $($(#[$attr])* #[serde(rename = $text)] $variant,)+
         }
 
         impl $name {

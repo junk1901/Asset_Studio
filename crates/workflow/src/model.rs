@@ -12,8 +12,9 @@ use studio_adapters::{
     tool,
 };
 use studio_core::{
-    AppError, Cancel, Clip, ErrorCode, Finding, MediaKind, ModelInfo, ModelNormalize, ModelRender,
-    Recipe, Result, Revision, Severity, SheetTag, ToolKind, new_id, recipe::Op,
+    AppError, Cancel, Category, Clip, ErrorCode, Finding, MediaKind, ModelInfo, ModelNormalize,
+    ModelRender, Recipe, RenderLook, Result, Revision, Severity, SheetTag, ToolKind, new_id,
+    recipe::Op,
 };
 use studio_processing::{
     Limits,
@@ -52,8 +53,13 @@ pub fn picture_need(recipe: &Recipe) -> u64 {
     };
     let dots = u64::from(r.width) * u64::from(r.height);
     let big = dots * u64::from(r.supersample).pow(2);
+    // 참고 그림은 줄이지 않고, 정확한 값을 담은 시트를 하나 더 만든다.
+    let kept = match r.look {
+        RenderLook::Color => dots * 8,
+        _ => big * 16,
+    };
     // Blender는 색을 소수로 다뤄 한 픽셀에 16바이트를 쓴다.
-    big * 32 + dots * 8 * (r.directions.len() * r.times_s().len()) as u64
+    big * 32 + kept * (r.directions.len() * r.times_s().len()) as u64
 }
 
 /// 모델을 표준 좌표로 맞춘 GLB를 새 리비전으로 만든다. GLB가 아니면 먼저 Blender로 바꾼다.
@@ -223,7 +229,11 @@ pub fn render(
             report(made, count);
         }
     };
-    let Drawn { views, moved_m } = with_files(lib, &from, model, item, |dir, input, cancel| {
+    let Drawn {
+        views,
+        moved_m,
+        depth_m,
+    } = with_files(lib, &from, model, item, |dir, input, cancel| {
         let max = limits.max_file_bytes;
         blender::render(blender, dir, input, &spec, max, cancel, &tell)
     })?;
@@ -231,6 +241,7 @@ pub fn render(
     if let Some(clip) = spec.clip.as_mut().filter(|c| c.looped) {
         clip.moved_m = Some(moved_m);
     }
+    spec.depth_m = depth_m.filter(|_| spec.look == RenderLook::Depth);
     recipe.nodes[0].op = Op::ModelRender(spec.clone());
     let preset_id = recipe.preset_revision_id.as_deref();
     let preset_id = preset_id.ok_or_else(|| bad("규격이 없습니다"))?;
@@ -253,7 +264,14 @@ pub fn render(
         Some(step) => (step * 1000.0).round() as u32,
         None => 1000 / preset.animation.fps,
     };
-    let still = action.as_deref().unwrap_or("still");
+    let reference = spec.look != RenderLook::Color;
+    let (still, what) = match spec.look {
+        RenderLook::Color => ("still", None),
+        RenderLook::Clay => ("clay", Some("점토")),
+        RenderLook::Depth => ("depth", Some("깊이")),
+        RenderLook::Normal => ("normal", Some("표면 방향")),
+    };
+    let still = action.as_deref().unwrap_or(still);
     let tags: Vec<_> = (0..)
         .step_by(times.len())
         .zip(&spec.directions)
@@ -273,7 +291,10 @@ pub fn render(
         }
         let tag = &tags[i / times.len()].name;
         frames.push(Frame {
-            image: run_recipe(&rest, &image, &palettes, &item.cancel)?,
+            image: match reference {
+                true => image,
+                false => run_recipe(&rest, &image, &palettes, &item.cancel)?,
+            },
             name: match times.len() {
                 1 => tag.clone(),
                 n => format!("{tag}_{:02}", i % n),
@@ -281,20 +302,32 @@ pub fn render(
             duration_ms,
         });
     }
-    let images: Vec<_> = frames.iter().map(|f| &f.image).collect();
-    let mut findings = pipeline::check_frames(lib, &images, preset_id)?;
+    let mut findings = vec![];
+    if !reference {
+        let images: Vec<_> = frames.iter().map(|f| &f.image).collect();
+        findings = pipeline::check_frames(lib, &images, preset_id)?;
+    }
     findings.extend(clipped(&spec, &views, preset.pixel_size));
     let layout = sheet::regular(frames.len() as u32, &tags);
     let (image, meta) = atlas::pack(&frames, &tags, &layout)?;
-    let what = action.map(|a| format!("{a} ")).unwrap_or_default();
+    // 깊이와 표면 방향은 8비트로 줄이면 층이 진다.
+    let exact = matches!(spec.look, RenderLook::Depth | RenderLook::Normal).then(|| {
+        let pictures: Vec<_> = views.iter().map(|v| v.png.as_slice()).collect();
+        atlas::exact(&pictures, &meta)
+    });
+    let exact = exact.transpose()?;
+    let what = action.as_deref().or(what);
+    let what = what.map(|a| format!("{a} ")).unwrap_or_default();
     let made = sheet::Made {
         image: &image,
+        exact,
         sheet: Some(&meta),
         mask: None,
         file_name: &format!("{} {what}{}방향.png", stem(&from.file_name), tags.len()),
     };
     let from = (&[revision_id][..], &recipe);
-    sheet::save_as_asset(lib, project_id, from, &made, &findings, item)
+    let category = reference.then_some(Category::Reference);
+    sheet::save_as_asset(lib, project_id, category, from, &made, &findings, item)
 }
 
 /// 그림 밖으로 나간 모양. 자동으로 줄이면 캐릭터끼리 크기가 달라지므로, 얼마나 모자라는지만 알린다.
@@ -452,9 +485,10 @@ mod tests {
     };
     use std::{path::PathBuf, sync::mpsc, time::Duration};
     use studio_core::{
-        Canvas, Category, ClipChoice, Decision, DecisionRequest, Direction, ExportRequest,
-        ExportUsage, ImportOptions, JobItem, JobOutput, JobState, NodeState, Projection,
-        RevisionState, SourceInfo, SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
+        Canvas, Category, ClipChoice, Decision, DecisionRequest, Direction, ExportItemRequest,
+        ExportRequest, ExportUsage, ImportOptions, JobItem, JobOutput, JobState, NodeState,
+        Projection, RenderChoice, RevisionState, SourceInfo, SourceOrigin, StylePreset, ToolInfo,
+        recipe::UpAxis,
     };
 
     use studio_storage::rusqlite::Connection;
@@ -625,8 +659,10 @@ mod tests {
             &env.lib,
             &env.project,
             id,
-            clip,
-            None,
+            RenderChoice {
+                clip,
+                ..Default::default()
+            },
             tool,
             &blender.script,
         )
@@ -740,9 +776,12 @@ mod tests {
             problem: None,
         };
         let why = |id: &str, clip| {
-            let clip = Some(ClipChoice { clip, looped: true });
+            let how = RenderChoice {
+                clip: Some(ClipChoice { clip, looped: true }),
+                ..Default::default()
+            };
             let script = Path::new("run.py");
-            JobSpec::render(&env.lib, &env.project, id, clip, None, tool(), script).unwrap_err()
+            JobSpec::render(&env.lib, &env.project, id, how, tool(), script).unwrap_err()
         };
         assert_eq!(why(&none, 0).code, ErrorCode::NoAnimation);
         assert_eq!(why(&two, 2).code, ErrorCode::NoAnimation);
@@ -791,9 +830,13 @@ mod tests {
             problem: None,
         };
         let clip = Some(ClipChoice { clip, looped: true });
-        let fit = Some(fit.clone());
+        let how = RenderChoice {
+            clip,
+            fit: Some(fit.clone()),
+            ..Default::default()
+        };
         let script = &blender.script;
-        let spec = JobSpec::render(&env.lib, &env.project, id, clip, fit, tool, script);
+        let spec = JobSpec::render(&env.lib, &env.project, id, how, tool, script);
         let (tx, rx) = mpsc::channel();
         let jobs = Jobs::start(env.lib.clone(), move |e| drop(tx.send(e))).unwrap();
         let job = jobs.submit(&spec.unwrap()).unwrap();
@@ -813,6 +856,48 @@ mod tests {
         let sql = "SELECT input_revision_id FROM revision_input WHERE revision_id = ?1 LIMIT 1";
         let one = |c: &Connection| Ok(c.query_row(sql, [&sheet.id], |r| r.get(0))?);
         env.lib.read(one).unwrap()
+    }
+
+    /// 승인하고 내보낸다. 목록에 적힌 것과 폴더를 돌려준다.
+    fn export_one(env: &Env, made: &Revision) -> (serde_json::Value, PathBuf) {
+        let decision = DecisionRequest {
+            revision_id: made.id.clone(),
+            project_id: env.project.clone(),
+            decision: Decision::Approved,
+            note: String::new(),
+            waived_rules: vec![],
+        };
+        review::decide(&env.lib, &decision).unwrap();
+        let out = env.dir.path().join(new_id());
+        fs::create_dir(&out).unwrap();
+        let request = ExportRequest {
+            project_id: env.project.clone(),
+            target_dir: out.to_string_lossy().into_owned(),
+            usage: ExportUsage::Commercial,
+            items: vec![ExportItemRequest {
+                revision_id: made.id.clone(),
+                path: None,
+            }],
+        };
+        let hash = export::plan(&env.lib, &request).unwrap().plan_hash;
+        export::run(&env.lib, &request, &hash, false, &env.item()).unwrap();
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/verify_export.py"
+        );
+        let python = std::process::Command::new("python")
+            .args(["-I", script])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            python.status.success(),
+            "{}",
+            String::from_utf8_lossy(&python.stdout)
+        );
+        let manifest = fs::read(out.join("asset-studio-manifest.json")).unwrap();
+        let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+        (manifest["items"][0].take(), out)
     }
 
     #[test]
@@ -844,28 +929,8 @@ mod tests {
             assert_eq!(model_of(&env, &made), fitted.id);
 
             // 확인하고 승인하면 시트와 JSON과 목록이 나온다.
-            let decision = DecisionRequest {
-                revision_id: made.id.clone(),
-                project_id: env.project.clone(),
-                decision: Decision::Approved,
-                note: String::new(),
-                waived_rules: vec![],
-            };
-            review::decide(&env.lib, &decision).unwrap();
-            let out = env.dir.path().join("게임");
-            fs::create_dir(&out).unwrap();
-            let request = ExportRequest {
-                project_id: env.project.clone(),
-                target_dir: out.to_string_lossy().into_owned(),
-                usage: ExportUsage::Commercial,
-                items: vec![],
-            };
-            let hash = export::plan(&env.lib, &request).unwrap().plan_hash;
-            export::run(&env.lib, &request, &hash, false, &env.item()).unwrap();
+            let (item, out) = export_one(&env, &made);
             let read = |f: &str| fs::read(out.join(f)).unwrap();
-            let manifest: serde_json::Value =
-                serde_json::from_slice(&read("asset-studio-manifest.json")).unwrap();
-            let item = &manifest["items"][0];
             assert_eq!(read(item["path"].as_str().unwrap())[1..4], *b"PNG");
             let data = read(item["sheet"]["data"].as_str().unwrap());
             let data: serde_json::Value = serde_json::from_slice(&data).unwrap();
@@ -897,6 +962,167 @@ mod tests {
         let again = sheet_of(&env, &at_once(&env, &from, &KEEP, 1));
         assert_ne!(model_of(&env, &again), model_of(&env, &next));
         assert_eq!(steps().len(), 3);
+    }
+
+    /// 모델을 참고 그림으로 그린 결과. `from`은 원본 리비전이다.
+    fn look_at(env: &Env, id: &str, look: RenderLook, blender: &Blender) -> (Revision, Vec<u8>) {
+        let tool = ToolInfo {
+            kind: ToolKind::Blender,
+            path: Some(blender.exe.to_string_lossy().into_owned()),
+            version: None,
+            problem: None,
+        };
+        let how = RenderChoice {
+            look,
+            ..Default::default()
+        };
+        let spec = JobSpec::render(&env.lib, &env.project, id, how, tool, &blender.script);
+        let JobSpec::Render { recipe, .. } = spec.unwrap() else {
+            panic!("다른 작업이다");
+        };
+        let made = render(&env.lib, &env.project, id, &recipe, blender, &env.item()).unwrap();
+        let made = get(env, &made);
+        let bytes = env.lib.read_blob(&made.hash).unwrap();
+        (made, bytes)
+    }
+
+    #[test]
+    fn reference_pictures_are_large_exact_and_kept_apart_from_game_pictures() {
+        let env = Env::new();
+        small(&env);
+        let mine = SourceInfo {
+            creator: Some("나".into()),
+            ..Env::source(SourceOrigin::SelfMade)
+        };
+        let (_, model) = env.import("로봇.glb", &robot("robot.glb"), mine);
+        for (look, name, tag, bits) in [
+            (RenderLook::Clay, "로봇 점토 2방향.png", "clay_S", 8),
+            (RenderLook::Depth, "로봇 깊이 2방향.png", "depth_S", 16),
+            (
+                RenderLook::Normal,
+                "로봇 표면 방향 2방향.png",
+                "normal_S",
+                16,
+            ),
+        ] {
+            let (made, png) = look_at(&env, &model, look, &blender(&env));
+            assert_eq!(made.file_name, name);
+            // 규격의 32×32와 같은 자리를 긴 변이 1024픽셀이 되게 그린다.
+            assert_eq!((made.width, made.height), (Some(1024), Some(2048)));
+            assert_eq!(png[24], bits, "{name}: 한 색의 비트 수");
+            assert_eq!(found(&env, &made), [], "도트의 규격으로 검사하지 않는다");
+            let opened = env.lib.read(|c| asset::detail(c, &made.asset_id)).unwrap();
+            assert_eq!(opened.row.category, Category::Reference);
+            let meta = sheet::meta(&env.lib, &made.id).unwrap().unwrap();
+            assert_eq!(meta.tags[0].name, tag);
+            // 내보내도 값이 그대로이고, 실제 모델에서 잰 것임과 거리를 알 수 있다.
+            let (item, out) = export_one(&env, &made);
+            let file = item["path"].as_str().unwrap();
+            assert_eq!(fs::read(out.join(file)).unwrap(), png, "{name}");
+            let geometry = &item["geometry"];
+            assert_eq!(geometry["provenance"], "rendered");
+            assert_eq!(geometry["view"]["look"], look.as_str());
+            let Op::ModelRender(r) = &made.recipe.unwrap().nodes[0].op else {
+                panic!("다른 처리다");
+            };
+            assert_eq!((r.look, r.supersample), (look, 32));
+            let depth = (look == RenderLook::Depth).then_some([-0.5, 0.5]);
+            assert_eq!(r.depth_m, depth);
+            assert_eq!(geometry["view"]["depth_m"], serde_json::json!(depth));
+        }
+    }
+
+    #[test]
+    fn reference_pictures_are_drawn_only_standing_still() {
+        let env = Env::new();
+        small(&env);
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (_, model) = env.import("로봇.glb", &robot("robot.glb"), mine);
+        let tool = ToolInfo {
+            kind: ToolKind::Blender,
+            path: Some("blender.exe".into()),
+            version: None,
+            problem: None,
+        };
+        let how = RenderChoice {
+            clip: Some(ClipChoice {
+                clip: 1,
+                looped: true,
+            }),
+            look: RenderLook::Clay,
+            fit: None,
+        };
+        let script = Path::new("run.py");
+        let e = JobSpec::render(&env.lib, &env.project, &model, how, tool, script).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidInput);
+    }
+
+    /// 중심과 반지름을 아는 구를 그려, 계산한 깊이와 표면 방향과 견준다. 실행 방법은 아래 시험과 같다.
+    #[test]
+    #[ignore = "Blender가 깔린 PC에서만 실행한다"]
+    fn tc_m10_06_real_blender_measures_a_ball_as_calculated() {
+        const CENTER: [f64; 3] = [0.2, 0.5, 0.1];
+        const RADIUS: f64 = 0.4;
+        let env = Env::new();
+        change_preset(&env, |p| {
+            p.canvas = Canvas {
+                width: 64,
+                height: 64,
+            };
+            (p.anchor.x, p.anchor.y) = (32, 56);
+            p.camera.pixels_per_meter = 48.0;
+            p.camera.elevation_deg = 30.0;
+            p.directions = vec![Direction::S, Direction::E, Direction::NW];
+        });
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (_, ball) = env.import("구.glb", &robot("ball.glb"), mine);
+        let (depth, depth_png) = look_at(&env, &ball, RenderLook::Depth, &real());
+        let (_, normal_png) = look_at(&env, &ball, RenderLook::Normal, &real());
+        let Op::ModelRender(r) = &depth.recipe.unwrap().nodes[0].op else {
+            panic!("다른 처리다");
+        };
+        let [away, near] = r.depth_m.unwrap();
+        let [depth, normal] = [depth_png, normal_png].map(|b| atlas::values(&b).unwrap());
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let scale = 48.0 * 16.0;
+        let (mut worst_mm, mut worst_deg) = (0.0f64, 0.0f64);
+        for (row, d) in r.directions.iter().enumerate() {
+            let (a, e) = (d.azimuth_deg().to_radians(), 30f64.to_radians());
+            let front = [a.sin() * e.cos(), e.sin(), a.cos() * e.cos()];
+            let right = [a.cos(), 0.0, -a.sin()];
+            let up = [-a.sin() * e.sin(), e.cos(), -a.cos() * e.sin()];
+            for y in 0..1024u32 {
+                for x in 0..1024u32 {
+                    let across = (f64::from(x) + 0.5) / scale - 32.0 / 48.0 - dot(CENTER, right);
+                    let above = 56.0 / 48.0 - (f64::from(y) + 0.5) / scale - dot(CENTER, up);
+                    let (x_, y_) = (across / RADIUS, above / RADIUS);
+                    let flat = x_ * x_ + y_ * y_;
+                    let at = (x, y + 1024 * row as u32);
+                    if flat > 1.02 {
+                        assert_eq!(depth.get_pixel(at.0, at.1).0[3], 0, "바깥은 투명하다");
+                    }
+                    // 가장자리는 면이 옆을 보아 한 픽셀 안에서도 크게 달라진다.
+                    if flat > 0.9 {
+                        continue;
+                    }
+                    let z = (1.0 - flat).sqrt();
+                    let value = |v: u16| f64::from(v) / 65535.0;
+                    let d = depth.get_pixel(at.0, at.1).0;
+                    let seen = away + value(d[0]) * (near - away);
+                    let real = dot(CENTER, front) + RADIUS * z;
+                    worst_mm = worst_mm.max((seen - real).abs() * 1000.0);
+                    let n = normal.get_pixel(at.0, at.1).0;
+                    let n = [n[0], n[1], n[2]].map(|v| value(v) * 2.0 - 1.0);
+                    let cos = dot(n, [x_, y_, z]) / dot(n, n).sqrt();
+                    worst_deg = worst_deg.max(cos.min(1.0).acos().to_degrees());
+                }
+            }
+        }
+        // 구를 평평한 면으로 나눠 만들어 생기는 차이를 포함한다.
+        assert!(
+            worst_mm < 2.0 && worst_deg < 0.5,
+            "{worst_mm}mm {worst_deg}도"
+        );
     }
 
     #[test]
@@ -955,8 +1181,10 @@ mod tests {
             &env.lib,
             &env.project,
             &id,
-            Some(clip),
-            None,
+            RenderChoice {
+                clip: Some(clip),
+                ..Default::default()
+            },
             tool,
             &blender.script,
         );
@@ -1043,8 +1271,7 @@ mod tests {
                 &env.lib,
                 &env.project,
                 id,
-                None,
-                None,
+                RenderChoice::default(),
                 tool(problem),
                 script,
             )

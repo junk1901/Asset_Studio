@@ -60,13 +60,14 @@ blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-cod
   "times_s": [0, 0.25, 0.5, 0.75], "loop_s": 1.0,
   "elevation_deg": 35.264, "pixels_per_meter": 64,
   "width": 128, "height": 128, "supersample": 4, "anchor": [64, 116],
-  "light": "top_left_soft", "engine": "eevee"
+  "light": "top_left_soft", "engine": "eevee", "look": "color"
 }
 ```
 
 - 방위각은 S가 0도이고 위에서 보아 시계 반대 방향이다. E는 270도, N은 180도, W는 90도다.
 - `times_s`는 그릴 때의 초다. 멈춘 자세는 `[0]`이다. `loop_s`는 되풀이하는 동작의 길이이고, 아니면 `null`이다.
 - `out/0000.png`부터 방향마다 프레임의 차례대로 번호를 붙인다. `result.json`의 `bounds`에 한 장마다 모양이 차지하는 자리(왼쪽, 위, 오른쪽, 아래)를, `moved_m`에 한 번 되풀이하며 옮겨 간 거리(모델의 왼쪽, 앞쪽)를 적는다.
+- `look`이 `clay`, `depth`, `normal`이면 재질 대신 [참고 그림](geometry-map-pipeline.md#31-실제-렌더링-rendered)을 그린다. 깊이와 노멀은 16비트이고 톤 변환 없이(Raw) 저장한다. `result.json`의 `depth_m`에 가장 먼 곳과 가까운 곳을 적는다.
 - 샘플 1개, 픽셀 필터 0.01, 디더링 없음, Standard 톤, 투명 배경은 스크립트에 고정한다.
 - 앱은 `job.json` 대신 같은 값을 레시피의 첫 처리(`model_render`)에 남긴다. Blender 버전도 함께 적는다. 이 값으로 `job.json`을 그대로 다시 만들 수 있다.
 - Blender는 가져오면서 첫 동작의 자세를 취한다. 그래서 앱이 고른 동작만 남긴 GLB를 건넨다. 멈춘 자세를 그릴 때는 동작을 모두 뺀다.

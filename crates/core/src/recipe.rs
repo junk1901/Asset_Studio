@@ -130,6 +130,9 @@ params! {
         anchor: [f64; 2], supersample: u32, light: String, engine: String, blender: Option<String>,
         /// 그린 동작. 없으면 멈춘 기본 자세다.
         #[serde(default)] clip: Option<RenderClip>,
+        #[serde(default)] look: RenderLook,
+        /// 깊이 그림에서 0(가장 먼 곳)과 1(가장 가까운 곳)이 원점보다 카메라에 얼마나 가까운지(m).
+        #[serde(default)] depth_m: Option<[f64; 2]>,
     }
     /// 파일의 `index`번째 동작을 같은 간격의 `frames`장으로 나눈 것. `seconds`는 동작의 길이다.
     /// `looped`면 끝이 처음과 이어지는 동작이라 끝 자세를 빼고, 옮겨 가는 만큼을 되돌려 제자리에서 그린다.
@@ -150,6 +153,13 @@ crate::types::str_enum!(
     /// 파일에서 위를 향한 축. `z`는 앞이 -Y인 Blender의 방향이다.
     UpAxis { Y = "y", Z = "z" }
 );
+crate::types::str_enum!(
+    /// 모델을 무엇으로 그릴지. `color`는 게임에 쓰는 그림이고 나머지는 참고 그림이다. `clay`는 회색 점토다.
+    /// `depth`는 가까울수록 밝고, `normal`은 카메라에서 본 면의 방향(오른쪽 +X, 위 +Y, 앞 +Z)을 색으로 적는다.
+    #[derive(Default)]
+    RenderLook { #[default] Color = "color", Clay = "clay", Depth = "depth", Normal = "normal" }
+);
+
 crate::types::str_enum!(ColorSpace { Oklab = "oklab" });
 
 impl RenderClip {
@@ -182,6 +192,9 @@ impl ModelRender {
 }
 
 const INPUT: &str = "$input";
+
+/// 참고 그림 한 장의 긴 변(픽셀).
+const REFERENCE_SIDE: u32 = 1024;
 
 fn clean(p: &StylePreset) -> Op {
     Op::AlphaClean(AlphaClean {
@@ -269,21 +282,22 @@ impl Recipe {
         Self::chain(preset_revision_id, ops)
     }
 
-    /// 모델을 규격의 방향마다 그려 도트로 줄이는 변환. 도트보다 네 배 크게 그린 다음 줄인다.
-    pub fn from_model(preset_revision_id: &str, p: &StylePreset, clip: Option<RenderClip>) -> Self {
+    /// 규격과 같은 각도와 자리에서 크게 그린 참고 그림. 도트로 줄이지 않는다.
+    pub fn from_model_as(look: RenderLook, preset_revision_id: &str, p: &StylePreset) -> Self {
+        let mut render = Self::model_render(p, None);
+        render.look = look;
+        render.supersample = (REFERENCE_SIDE / render.width.max(render.height)).max(1);
+        Self::chain(
+            preset_revision_id,
+            vec![("render", Op::ModelRender(render))],
+        )
+    }
+
+    fn model_render(p: &StylePreset, clip: Option<RenderClip>) -> ModelRender {
         let dot = p.pixel_size;
         let (width, height) = (p.canvas.width / dot, p.canvas.height / dot);
         let per_dot = |v: f64| v / f64::from(dot);
-        let resize = |width, height, method| {
-            Op::PixelResize(PixelResize {
-                method,
-                width,
-                height,
-                fit: Fit::Stretch,
-                align: VerticalAlign::Center,
-            })
-        };
-        let render = ModelRender {
+        ModelRender {
             directions: p.directions.clone(),
             elevation_deg: p.camera.elevation_deg,
             pixels_per_meter: per_dot(p.camera.pixels_per_meter),
@@ -295,6 +309,23 @@ impl Recipe {
             engine: "eevee".into(),
             blender: None,
             clip,
+            look: RenderLook::Color,
+            depth_m: None,
+        }
+    }
+
+    /// 모델을 규격의 방향마다 그려 도트로 줄이는 변환. 도트보다 네 배 크게 그린 다음 줄인다.
+    pub fn from_model(preset_revision_id: &str, p: &StylePreset, clip: Option<RenderClip>) -> Self {
+        let render = Self::model_render(p, clip);
+        let (width, height, dot) = (render.width, render.height, p.pixel_size);
+        let resize = |width, height, method| {
+            Op::PixelResize(PixelResize {
+                method,
+                width,
+                height,
+                fit: Fit::Stretch,
+                align: VerticalAlign::Center,
+            })
         };
         let mut ops = vec![
             ("render", Op::ModelRender(render)),

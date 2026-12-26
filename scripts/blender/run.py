@@ -150,6 +150,41 @@ LIGHTS = {"top_left_soft": top_left_soft}
 ENGINES = {"eevee": "BLENDER_EEVEE"}
 
 
+def wire(look, away, near):
+    """모든 모양에 씌울 재질. 깊이와 표면 방향은 빛과 상관없이 값을 그대로 색으로 낸다."""
+    new = bpy.data.materials.new(look)
+    new.use_nodes = True
+    tree = new.node_tree
+    tree.nodes.clear()
+
+    def node(kind, *inputs, **settings):
+        made = tree.nodes.new(f"ShaderNode{kind}")
+        for name, value in settings.items():
+            setattr(made, name, value)
+        for i, value in enumerate(inputs):
+            if isinstance(value, bpy.types.NodeSocket):
+                tree.links.new(value, made.inputs[i])
+            else:
+                made.inputs[i].default_value = value
+        return made
+
+    if look == "clay":
+        shade = node("BsdfDiffuse", (0.5, 0.5, 0.5, 1), 1)
+    elif look == "depth":
+        far = node("CameraData").outputs["View Z Depth"]
+        shade = node("Emission", node("MapRange", far, away, near, 0, 1).outputs[0], 1)
+    else:
+        world = node("NewGeometry").outputs["Normal"]
+        turn = node("VectorTransform", world, vector_type="NORMAL")
+        turn.convert_from, turn.convert_to = "WORLD", "CAMERA"
+        # 카메라의 앞이 +Z로 나오므로 뒤집어, 보는 사람을 향하는 면이 +Z가 되게 한다.
+        half = node("VectorMath", turn.outputs[0], (0.5, 0.5, -0.5), (0.5, 0.5, 0.5))
+        half.operation = "MULTIPLY_ADD"
+        shade = node("Emission", half.outputs[0], 1)
+    node("OutputMaterial", shade.outputs[0])
+    return new
+
+
 def render_views(
     folder,
     input,
@@ -165,11 +200,14 @@ def render_views(
     supersample,
     light,
     engine,
+    look,
 ):
     """원점이 언제나 `anchor`에 오게 하고, 카메라를 돌려 가며 `times_s`마다 그린다.
 
     `loop_s`초마다 되풀이하는 동작은 옮겨 가는 만큼 카메라가 따라간다. 방향마다 프레임 순서대로 번호를 붙이고,
-    모양이 차지하는 자리와 옮겨 간 거리를 함께 알린다.
+    모양이 차지하는 자리와 옮겨 간 거리를 함께 알린다. `look`이 `color`가 아니면 재질 대신 점토, 깊이, 표면
+    방향을 그린다. 깊이는 모든 방향에서 가장 먼 곳이 0, 가장 가까운 곳이 1이고, 그 두 곳이 원점보다 카메라에
+    얼마나 가까운지(m)를 알린다.
     """
     bpy.ops.wm.read_factory_settings(use_empty=True)
     load(folder / input)
@@ -203,9 +241,17 @@ def render_views(
     render.image_settings.color_mode = "RGBA"
     render.image_settings.color_depth = "8"
     scene.view_settings.view_transform = "Standard"
+    if look == "clay":
+        # 사람이 보고 따라 그릴 그림이라 가장자리를 부드럽게 한다.
+        render.filter_size = 1.5
+        scene.eevee.taa_render_samples = 16
+    elif look != "color":
+        scene.view_settings.view_transform = "Raw"
+        render.image_settings.color_depth = "16"
 
     x, y = anchor
     bounds = [None] * (len(azimuths_deg) * len(times_s))
+    depth = None
     for frame, time in enumerate(times_s):
         here = moved * (time / loop_s) if loop_s else moved
         at = pose(time) - here
@@ -215,6 +261,11 @@ def render_views(
         aim = Matrix.Rotation(math.radians(90 - elevation_deg), 4, "X") @ Matrix.Translation(
             ((width / 2 - x) / pixels_per_meter, (y - height / 2) / pixels_per_meter, far)
         )
+        if look != "color":
+            turns = [Matrix.Rotation(math.radians(a), 4, "Z") @ aim for a in azimuths_deg]
+            ahead = numpy.concatenate([place(t.inverted(), at)[:, 2] for t in turns]) + far
+            depth = [float(ahead.min()), float(ahead.max())]
+            scene.view_layers[0].material_override = wire(look, far - depth[0], far - depth[1])
         for row, azimuth in enumerate(azimuths_deg):
             i = row * len(times_s) + frame
             turn = Matrix.Rotation(math.radians(azimuth), 4, "Z") @ aim
@@ -224,7 +275,7 @@ def render_views(
             camera.matrix_world = Matrix.Translation(here) @ turn
             render.filepath = str(folder / output / f"{i:04}.png")
             bpy.ops.render.render(write_still=True)
-    return {"bounds": bounds, "moved_m": [float(moved[0]), float(-moved[1])]}
+    return {"bounds": bounds, "moved_m": [float(moved[0]), float(-moved[1])], "depth_m": depth}
 
 
 # 할 수 있는 일과, 그 일이 받는 값.
@@ -246,6 +297,7 @@ KINDS = {
             "supersample",
             "light",
             "engine",
+            "look",
         },
     ),
 }

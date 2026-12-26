@@ -15,23 +15,33 @@ use serde_json::Value;
 const LONG: Duration = Duration::from_secs(60);
 
 /// 가장자리가 투명하고 가운데가 번호마다 다른 색인 PNG.
-fn picture(w: u32, h: u32, i: u8) -> Vec<u8> {
+fn picture(w: u32, h: u32, i: u8, deep: bool) -> Vec<u8> {
     let mut rows = vec![];
     for y in 0..h {
         rows.push(0);
         for x in 0..w {
             let edge = x < w / 4 || x >= w - w / 4 || y < h / 8 || y >= h - h / 8;
-            rows.extend(if edge {
+            let color = if edge {
                 [0; 4]
             } else {
                 [250 - i * 12, 60, i * 12, 255]
-            });
+            };
+            // 16비트면 아래 자리에 7을 넣어, 8비트로 줄었는지 알 수 있게 한다.
+            for v in color {
+                rows.push(v);
+                rows.extend(deep.then_some(if v == 255 { v } else { 7 }));
+            }
         }
     }
     let mut zip = ZlibEncoder::new(vec![], Compression::fast());
     zip.write_all(&rows).expect("압축");
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-    let head = [&w.to_be_bytes()[..], &h.to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+    let head = [
+        &w.to_be_bytes()[..],
+        &h.to_be_bytes(),
+        &[if deep { 16 } else { 8 }, 6, 0, 0, 0],
+    ]
+    .concat();
     for (kind, data) in [
         ("IHDR", head),
         ("IDAT", zip.finish().expect("압축")),
@@ -81,8 +91,9 @@ fn main() {
                 let many = |key: &str| job[key].as_array().expect("목록").len();
                 let count = many("azimuths_deg") * many("times_s");
                 fs::create_dir_all(value("output")).expect("폴더");
+                let deep = matches!(value("look"), "depth" | "normal");
                 for i in 0..count - usize::from(has("missing")) {
-                    let png = picture(w * times, h * times, (i % 20) as u8);
+                    let png = picture(w * times, h * times, (i % 20) as u8, deep);
                     fs::write(format!("{}/{i:04}.png", value("output")), png).expect("그림");
                     if has("slow") && i == 0 {
                         sleep(Duration::from_millis(300));
@@ -93,7 +104,8 @@ fn main() {
                 let top = if over { -4.5 } else { 1.0 };
                 let bounds = vec![[1.0, top, f64::from(w) - 1.0, f64::from(h) - 1.0]; count];
                 let moved = if job["loop_s"].is_null() { 0.0 } else { 1.3 };
-                let done = serde_json::json!({ "bounds": bounds, "moved_m": [0.0, moved] });
+                let depth = (value("look") != "color").then_some([-0.5, 0.5]);
+                let done = serde_json::json!({ "bounds": bounds, "moved_m": [0.0, moved], "depth_m": depth });
                 fs::write("result.json", done.to_string()).expect("결과");
             } else {
                 let glb = include_bytes!("../../../tests/fixtures/model/robot.glb");

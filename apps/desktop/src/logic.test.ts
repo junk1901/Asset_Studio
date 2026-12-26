@@ -29,6 +29,7 @@ import {
   jobProgress,
   jobStatus,
   jobTitle,
+  measuredText,
   modelFacts,
   money,
   mostUseful,
@@ -515,6 +516,18 @@ describe("표준 좌표로 맞추기", () => {
     for (const height of ["", "0", "-1", "a"])
       expect(fitted(size, { ...tall, height })).toBeNull();
     expect(fitted([1, 0, 1], { ...tall, up: "y" })).toBeNull();
+  });
+
+  test("모델에서 잰 참고 그림만 그 뜻을 적는다", () => {
+    const drawn = (look: string, depth_m: number[] | null) =>
+      ({
+        nodes: [{ type: "model_render", params: { look, depth_m } }],
+      }) as unknown as Recipe;
+    expect(measuredText(null)).toBeNull();
+    expect(measuredText(drawn("color", null))).toBeNull();
+    expect(measuredText(drawn("depth", [-0.32, 0.74]))).toContain("1.06m");
+    for (const look of ["clay", "normal"])
+      expect(measuredText(drawn(look, null))).toContain("실제 모델에서 잰");
   });
 
   test("바로 그릴 때는 높이만 정해도 맞춘다", () => {
