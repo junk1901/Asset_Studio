@@ -20,6 +20,7 @@ pub mod sheet;
 pub mod sound;
 #[cfg(test)]
 mod testing;
+pub mod turntable;
 
 use std::sync::Arc;
 

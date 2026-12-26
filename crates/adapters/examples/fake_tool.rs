@@ -2,14 +2,14 @@
 
 use std::{
     env, fs,
-    io::Write,
+    io::{Read, Write},
     os::windows::fs::OpenOptionsExt,
     process::{Command, exit},
     thread::sleep,
     time::Duration,
 };
 
-use flate2::{Compression, Crc, write::ZlibEncoder};
+use flate2::{Compression, Crc, read::ZlibDecoder, write::ZlibEncoder};
 use serde_json::Value;
 
 const LONG: Duration = Duration::from_secs(60);
@@ -55,6 +55,19 @@ fn picture(w: u32, h: u32, i: u8, deep: bool) -> Vec<u8> {
         png.extend(crc.sum().to_be_bytes());
     }
     png
+}
+
+/// 시험 영상의 끝에 따로 넣어 둔 그림들. 진짜 영상은 풀 수 없으므로 이것을 대신 쓴다.
+fn frames(video: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let mark = b"studio-frames";
+    let at = video.windows(mark.len()).position(|w| w == mark)? + mark.len();
+    let mut all = vec![];
+    ZlibDecoder::new(&video[at..]).read_to_end(&mut all).ok()?;
+    Some(
+        all.chunks(b"P6\n128 128\n255\n".len() + 128 * 128 * 3)
+            .map(<[u8]>::to_vec)
+            .collect(),
+    )
 }
 
 fn main() {
@@ -139,6 +152,22 @@ fn main() {
             if has("broken") {
                 eprintln!("{input}: Invalid data found when processing input");
                 exit(1);
+            }
+            if let Some(frames) = frames(&bytes) {
+                if args[0] == "-v" {
+                    println!(
+                        r#"{{"streams":[{{"width":128,"height":128,"avg_frame_rate":"24/1"}}],"format":{{"duration":"{}"}}}}"#,
+                        frames.len() as f64 / 24.0
+                    );
+                    return;
+                }
+                let filter = after("-vf").expect("-vf");
+                let picked =
+                    |i: usize| !filter.contains("select") || filter.contains(&format!("eq(n,{i})"));
+                let kept = frames.iter().enumerate().filter(|(i, _)| picked(*i));
+                let out: Vec<u8> = kept.flat_map(|(_, f)| f.clone()).collect();
+                fs::write(args.last().expect("출력"), out).expect("결과");
+                return;
             }
             if args[0] == "-v" {
                 let (codec, tag) = match (bytes.starts_with(b"OggS"), has("drms")) {

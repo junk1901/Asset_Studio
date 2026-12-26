@@ -39,6 +39,7 @@ import {
   isModel,
   isPalette,
   isSound,
+  isVideo,
   keepsSize,
   measuredText,
   missingText,
@@ -89,6 +90,7 @@ import {
   TextField,
   Thumb,
 } from "./ui";
+import { TurnPanel, VideoView } from "./video";
 
 const Viewer = lazy(() => import("./viewer"));
 
@@ -425,6 +427,8 @@ function Detail(
           <div className="m-auto w-full max-w-xl p-6 pb-20">
             {sound ? (
               <SoundView revision={right} />
+            ) : isVideo(right.format) ? (
+              <VideoView revision={right} />
             ) : (
               <p className="text-center">
                 {right.model
@@ -576,6 +580,16 @@ function Detail(
           original={original}
           onSaved={pick}
           back={back}
+        />
+      ) : isVideo(right.format) ? (
+        <TurnPanel
+          key={right.id}
+          project={project}
+          revision={right}
+          onMade={() => {
+            go({ at: "sets" });
+            props.notify("고른 그림을 방향별로 묶었습니다");
+          }}
         />
       ) : (
         <Dock

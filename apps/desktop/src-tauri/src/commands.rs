@@ -8,6 +8,7 @@ use studio_processing::encode_png;
 use studio_storage::{asset, license as licenses, preset, project, reference, revision, tag};
 use studio_workflow::{
     export, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, serve, sheet,
+    turntable,
 };
 use tauri::{
     AppHandle, Manager, State,
@@ -459,6 +460,34 @@ pub fn sound_ogg(
 ) -> Result<String> {
     let tool = s.settings().tool(ToolKind::Ffmpeg);
     let spec = JobSpec::ogg(&*s.library()?, &project_id, &revision_ids, quality, &tool)?;
+    s.jobs()?.submit(&spec)
+}
+
+/// 빙 돌려 찍은 영상의 그림마다 본 방향을 짐작한다. 저장하지 않는다.
+#[tauri::command(async)]
+pub fn turntable_read(s: S, revision_id: String) -> Result<Turntable> {
+    let tool = s.settings().tool(ToolKind::Ffmpeg);
+    if let Some(problem) = tool.problem {
+        return Err(problem);
+    }
+    let exe = tool.path.unwrap_or_default();
+    let library = s.library()?;
+    let (read, sheet) = turntable::read(&library, &revision_id, exe.as_ref(), &Cancel::default())?;
+    Ok(Turntable {
+        sheet: s.keep_preview(encode_png(&sheet)?),
+        ..read
+    })
+}
+
+#[tauri::command(async)]
+pub fn turntable_split(
+    s: S,
+    project_id: String,
+    revision_id: String,
+    picks: Vec<TurnPick>,
+) -> Result<String> {
+    let tool = s.settings().tool(ToolKind::Ffmpeg);
+    let spec = JobSpec::turntable(&*s.library()?, &project_id, &revision_id, picks, &tool)?;
     s.jobs()?.submit(&spec)
 }
 

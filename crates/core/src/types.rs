@@ -58,6 +58,12 @@ str_enum!(
         Running = "running", Succeeded = "succeeded", Failed = "failed",
     }
 );
+str_enum!(
+    /// 영상의 한 장을 쓸 수 있는지.
+    TurnVerdict {
+        Good = "good", Duplicate = "duplicate", Blurred = "blurred", Distorted = "distorted",
+    }
+);
 str_enum!(RightsState {
     Unknown = "unknown", ReviewRequired = "review_required",
     Cleared = "cleared", Restricted = "restricted",

@@ -73,6 +73,7 @@ pub enum Op {
     NormalFromDepth(NormalFromDepth),
     ReferenceAlign(ReferenceAlign),
     OggEncode(OggEncode),
+    VideoFrame(VideoFrame),
     ModelNormalize(ModelNormalize),
     ModelRender(ModelRender),
 }
@@ -128,6 +129,8 @@ params! {
     ReferenceAlign { side: u32, scale: f64, left: f64, top: f64, cut: bool }
     /// 소리를 OGG(Vorbis)로 바꾼다. `quality`는 0~10이고 클수록 좋고 크다. `version`은 그때 쓴 FFmpeg다.
     OggEncode { quality: u8, version: String }
+    /// 영상에서 1초에 `fps`장으로 셀 때 `frame`번째(0부터) 그림. `version`은 그때 쓴 FFmpeg다.
+    VideoFrame { fps: f64, frame: u32, version: String }
     /// 모델을 표준 좌표(m, +Y가 위, +Z가 앞, 바닥이 0)로 맞춘 GLB로 만든다. 파일의 1이 `scale`m이고,
     /// 세운 다음 위에서 보아 시계 반대 방향으로 `turn`도 돌린다. `center`면 바닥의 가운데를 원점으로 옮긴다.
     /// `blender`는 GLB로 바꿀 때 쓴 버전이고, 처음부터 GLB였으면 없다.

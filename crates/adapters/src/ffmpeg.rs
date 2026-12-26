@@ -1,4 +1,4 @@
-//! FFmpeg로 소리의 정보를 읽고 OGG(Vorbis)로 바꾼다.
+//! FFmpeg로 소리의 정보를 읽고 OGG(Vorbis)로 바꾼다. 영상에서는 그림을 꺼낸다.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use studio_core::{AppError, AudioInfo, Cancel, ErrorCode, Result};
+use studio_core::{AppError, AudioInfo, Cancel, ErrorCode, Result, VideoInfo};
 
 use crate::process::{Run, run};
 
@@ -16,7 +16,8 @@ use crate::process::{Run, run};
 /// 여는 형식으로 읽을 수 있다.
 fn demuxer(format: &str) -> &str {
     match format {
-        "m4a" => "mov",
+        "m4a" | "mp4" => "mov",
+        "webm" => "matroska",
         other => other,
     }
 }
@@ -34,6 +35,10 @@ struct Stream {
     codec_tag_string: Option<String>,
     sample_rate: Option<String>,
     channels: Option<u32>,
+    width: Option<u32>,
+    height: Option<u32>,
+    avg_frame_rate: Option<String>,
+    color_space: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,8 +56,18 @@ fn blame(e: AppError) -> AppError {
     }
 }
 
-/// `ffmpeg` 옆에 있는 `ffprobe`로 길이, 채널 수, 표본율을 읽는다.
-pub fn probe(ffmpeg: &Path, file: &Path, format: &str, cancel: &Cancel) -> Result<AudioInfo> {
+fn unsupported(why: impl std::fmt::Display) -> AppError {
+    AppError::new(ErrorCode::FormatUnsupported).with_detail(why)
+}
+
+/// `ffmpeg` 옆에 있는 `ffprobe`에게 첫 소리나 영상의 정보와 파일의 길이(초)를 묻는다.
+fn ask(
+    ffmpeg: &Path,
+    (file, format): (&Path, &str),
+    (which, entries): (&str, &str),
+    cancel: &Cancel,
+) -> Result<(Option<Stream>, Option<f64>)> {
+    let entries = format!("stream={entries}:format=duration");
     let mut input = OsString::from("file:");
     input.push(file);
     let args = [
@@ -61,9 +76,9 @@ pub fn probe(ffmpeg: &Path, file: &Path, format: &str, cancel: &Cancel) -> Resul
         "-protocol_whitelist",
         "file",
         "-select_streams",
-        "a:0",
+        which,
         "-show_entries",
-        "stream=codec_name,codec_tag_string,sample_rate,channels:format=duration",
+        &entries,
         "-of",
         "json",
         "-f",
@@ -85,11 +100,18 @@ pub fn probe(ffmpeg: &Path, file: &Path, format: &str, cancel: &Cancel) -> Resul
     })
     .map_err(blame)?;
     let said: Said = serde_json::from_str(&said)?;
-    let unsupported = |why: &str| AppError::new(ErrorCode::FormatUnsupported).with_detail(why);
-    let stream = said
-        .streams
-        .first()
-        .ok_or_else(|| unsupported("소리가 들어 있지 않습니다"))?;
+    let seconds = said.format.and_then(|f| f.duration?.parse::<f64>().ok());
+    Ok((
+        said.streams.into_iter().next(),
+        seconds.filter(|s| *s > 0.0),
+    ))
+}
+
+/// 길이, 채널 수, 표본율을 읽는다.
+pub fn probe(ffmpeg: &Path, file: &Path, format: &str, cancel: &Cancel) -> Result<AudioInfo> {
+    let entries = "codec_name,codec_tag_string,sample_rate,channels";
+    let (stream, seconds) = ask(ffmpeg, (file, format), ("a:0", entries), cancel)?;
+    let stream = stream.ok_or_else(|| unsupported("소리가 들어 있지 않습니다"))?;
     if stream.codec_tag_string.as_deref() == Some("drms") {
         return Err(unsupported(
             "DRM으로 잠겨 있어 다른 프로그램이 읽을 수 없습니다",
@@ -98,18 +120,161 @@ pub fn probe(ffmpeg: &Path, file: &Path, format: &str, cancel: &Cancel) -> Resul
     if format == "ogg" && stream.codec_name.as_deref() != Some("vorbis") {
         return Err(unsupported("Vorbis가 아닙니다"));
     }
-    let seconds = said.format.and_then(|f| f.duration?.parse::<f64>().ok());
     let rate = stream.sample_rate.as_ref().and_then(|r| r.parse().ok());
     match (seconds, stream.channels, rate) {
-        (Some(seconds), Some(channels @ 1..), Some(sample_rate @ 1..)) if seconds > 0.0 => {
-            Ok(AudioInfo {
-                duration_ms: (seconds * 1000.0).round() as u32,
-                channels,
-                sample_rate,
-            })
-        }
+        (Some(seconds), Some(channels @ 1..), Some(sample_rate @ 1..)) => Ok(AudioInfo {
+            duration_ms: (seconds * 1000.0).round() as u32,
+            channels,
+            sample_rate,
+        }),
         _ => Err(unsupported("길이나 채널 수, 표본율을 알 수 없습니다")),
     }
+}
+
+/// 영상의 길이와 크기, 1초의 장수를 읽는다.
+pub fn probe_video(ffmpeg: &Path, file: &Path, format: &str, cancel: &Cancel) -> Result<VideoInfo> {
+    let (stream, seconds) = ask(
+        ffmpeg,
+        (file, format),
+        ("v:0", "width,height,avg_frame_rate,color_space"),
+        cancel,
+    )?;
+    let stream = stream.ok_or_else(|| unsupported("영상이 들어 있지 않습니다"))?;
+    let fps = stream.avg_frame_rate.and_then(|r| {
+        let (up, down) = r.split_once('/')?;
+        Some(up.parse::<f64>().ok()? / down.parse::<f64>().ok()?)
+    });
+    match (seconds, stream.width, stream.height, fps) {
+        (Some(seconds), Some(width @ 1..), Some(height @ 1..), Some(fps))
+            if fps.is_finite() && fps > 0.0 =>
+        {
+            Ok(VideoInfo {
+                duration_ms: (seconds * 1000.0).round() as u32,
+                width,
+                height,
+                fps,
+                color: stream.color_space.filter(|c| c != "unknown"),
+            })
+        }
+        _ => Err(unsupported("영상의 길이나 크기를 알 수 없습니다")),
+    }
+}
+
+/// 영상에서 꺼낼 그림.
+pub struct Pictures<'a> {
+    /// 1초에 꺼낼 장수. 아래의 차례는 이 간격으로 센다.
+    pub fps: f64,
+    /// 긴 변을 이보다 크지 않게 줄인다.
+    pub side: Option<u32>,
+    /// 꺼낼 차례. 작은 것부터 적는다. 비어 있으면 모두 꺼낸다.
+    pub only: &'a [u32],
+}
+
+/// 색이 세 바이트인 그림 하나.
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
+/// `dir`에 잠깐 쓴 뒤 읽는다. 같은 입력과 같은 FFmpeg로는 언제나 같은 그림이 나온다.
+pub fn pictures(
+    ffmpeg: &Path,
+    (file, format): (&Path, &str),
+    info: &VideoInfo,
+    want: &Pictures<'_>,
+    dir: &Path,
+    cancel: &Cancel,
+) -> Result<Vec<Picture>> {
+    let mut input = OsString::from("file:");
+    input.push(file);
+    let mut filter = format!("fps={:.6}", want.fps);
+    if !want.only.is_empty() {
+        let each: Vec<_> = want.only.iter().map(|i| format!("eq(n,{i})")).collect();
+        filter += &format!(",select='{}'", each.join("+"));
+    }
+    let size = match want.side {
+        Some(side) => format!(
+            "w='min(iw,{side})':h='min(ih,{side})':force_original_aspect_ratio=decrease:flags=area"
+        ),
+        None => "flags=accurate_rnd+full_chroma_int".into(),
+    };
+    filter += &format!(",scale={size}");
+    // 색의 규격이 적히지 않은 HD 영상은 재생기처럼 BT.709로 읽는다. FFmpeg는 언제나 BT.601로 읽는다.
+    if info.color.is_none() && info.width.max(info.height) >= 1280 {
+        filter += ":in_color_matrix=bt709";
+    }
+    let args = [
+        "-nostdin",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        demuxer(format),
+        "-i",
+    ]
+    .map(OsStr::new);
+    let rest = [
+        "-map",
+        "0:v:0",
+        "-vf",
+        &filter,
+        "-fps_mode",
+        "passthrough",
+        "-pix_fmt",
+        "rgb24",
+        "-c:v",
+        "ppm",
+        "-f",
+        "image2pipe",
+        "-y",
+        "frames.ppm",
+    ]
+    .map(OsStr::new);
+    let args: Vec<_> = args
+        .into_iter()
+        .chain([input.as_os_str()])
+        .chain(rest)
+        .collect();
+    run(&Run {
+        exe: ffmpeg,
+        args: &args,
+        dir,
+        limit: Duration::from_secs(600),
+        cancel,
+        tick: &|| {},
+    })
+    .map_err(blame)?;
+    let bytes = fs::read(dir.join("frames.ppm"))?;
+    split(&bytes).ok_or_else(|| {
+        AppError::new(ErrorCode::ToolFailed).with_detail("FFmpeg가 만든 그림을 읽을 수 없습니다")
+    })
+}
+
+/// 이어 붙은 PPM(P6)을 나눈다.
+fn split(mut bytes: &[u8]) -> Option<Vec<Picture>> {
+    let mut all = vec![];
+    while !bytes.is_empty() {
+        let mut words = bytes.splitn(5, |b| b.is_ascii_whitespace());
+        let mut word = || std::str::from_utf8(words.next()?).ok();
+        if word()? != "P6" {
+            return None;
+        }
+        let (width, height) = (word()?.parse::<u32>().ok()?, word()?.parse::<u32>().ok()?);
+        if word()? != "255" {
+            return None;
+        }
+        let body = words.next()?;
+        let len = width as usize * height as usize * 3;
+        all.push(Picture {
+            width,
+            height,
+            rgb: body.get(..len)?.to_vec(),
+        });
+        bytes = &body[len..];
+    }
+    (!all.is_empty()).then_some(all)
 }
 
 /// `file`을 OGG로 바꾼다. `dir`에 원본의 사본과 결과를 쓴다. 채널 수와 표본율은 원본을 따르고, 표지

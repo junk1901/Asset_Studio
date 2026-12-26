@@ -4,6 +4,7 @@ import type { ModelInfo } from "./ModelInfo";
 import type { Recipe } from "./Recipe";
 import type { RevisionOrigin } from "./RevisionOrigin";
 import type { RevisionState } from "./RevisionState";
+import type { VideoInfo } from "./VideoInfo";
 
 export type Revision = { id: string, asset_id: string, seq: number, parent_id: string | null, origin: RevisionOrigin, state: RevisionState, recipe: Recipe | null, file_name: string, hash: string, format: string, size: number, width: number | null, height: number | null, 
 /**
@@ -14,6 +15,10 @@ animated: boolean,
  * FFmpeg로 읽은 소리만 있다.
  */
 audio: AudioInfo | null, 
+/**
+ * FFmpeg로 읽은 영상만 있다.
+ */
+video: VideoInfo | null, 
 /**
  * 읽을 수 있는 3D 파일만 있다.
  */

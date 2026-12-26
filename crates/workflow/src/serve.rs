@@ -37,7 +37,7 @@ pub struct Served {
 pub fn sound(lib: &Library, path: &str) -> Result<Served> {
     let file = lib.read(|c| revision::get(c, path.trim_start_matches('/')))?;
     let mime = mime(&file.format)
-        .filter(|m| m.starts_with("audio/"))
+        .filter(|m| m.starts_with("audio/") || m.starts_with("video/"))
         .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(path))?;
     Ok(Served {
         mime,

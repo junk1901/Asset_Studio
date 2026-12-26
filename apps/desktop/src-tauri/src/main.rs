@@ -145,6 +145,8 @@ fn main() {
             commands::sheet_unfold,
             commands::sheet_aseprite,
             commands::sound_ogg,
+            commands::turntable_read,
+            commands::turntable_split,
             commands::model_normalize,
             commands::model_drawn,
             commands::model_render,

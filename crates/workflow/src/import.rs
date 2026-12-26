@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use studio_adapters::ffmpeg;
 use studio_core::{
     AppError, Category, ErrorCode, ImportOptions, ImportOutcome, ImportReport, JobOutput,
     MediaKind, Result, SupportGrade,
@@ -20,7 +21,7 @@ use crate::{
     Item,
     bundle::{Part, Unit, linked},
     scheduler::Amounts,
-    sound,
+    sound, turntable,
 };
 
 /// 경로가 길면 Windows 파일 창은 `그림20~1.png` 같은 짧은 이름을 준다. 원래 이름으로 바꾼다.
@@ -101,20 +102,28 @@ pub fn import_file(
     let mut found = probe_file(&staged.path(0), &report.file_name, &limits)?;
     item.cancel.check()?;
     let sound = sound::readable(&found.format);
-    if sound {
-        let read = ffmpeg
-            .ok_or_else(|| {
-                AppError::new(ErrorCode::ToolMissing)
-                    .with_detail("FFmpeg가 있어야 소리의 길이를 읽고 OGG로 바꿀 수 있습니다")
-            })
-            .and_then(|exe| {
-                studio_adapters::ffmpeg::probe(exe, &staged.path(0), &found.format, &item.cancel)
-            });
+    let video = turntable::readable(&found.format);
+    if sound || video {
+        let (path, format, cancel) = (&staged.path(0), &found.format, &item.cancel);
+        let read = match ffmpeg {
+            Some(exe) if sound => {
+                ffmpeg::probe(exe, path, format, cancel).map(|a| sound::media(&a))
+            }
+            Some(exe) => {
+                ffmpeg::probe_video(exe, path, format, cancel).map(|v| turntable::media(&v))
+            }
+            None => Err(
+                AppError::new(ErrorCode::ToolMissing).with_detail(match sound {
+                    true => "FFmpeg가 있어야 소리의 길이를 읽고 OGG로 바꿀 수 있습니다",
+                    false => "FFmpeg가 있어야 영상에서 그림을 꺼낼 수 있습니다",
+                }),
+            ),
+        };
         item.cancel.check()?;
         match read {
-            Ok(audio) => {
+            Ok(media) => {
                 (found.grade, found.error) = (SupportGrade::Transform, None);
-                found.meta = sound::media(&audio).meta;
+                found.meta = media.meta;
             }
             Err(e) => found.error = Some(e),
         }
@@ -140,8 +149,9 @@ pub fn import_file(
     report.height = found.height;
     report.warnings = found.warnings;
     report.error = found.error;
-    // 소리와, 다른 파일을 가리키는 형식은 읽지 못해도 무엇인지 알므로 묻지 않고 보관한다.
-    let keep = options.keep_unreadable || sound || links::bytes_to_read(&report.format).is_some();
+    // 소리와 영상, 다른 파일을 가리키는 형식은 읽지 못해도 무엇인지 알므로 묻지 않고 보관한다.
+    let keep =
+        options.keep_unreadable || sound || video || links::bytes_to_read(&report.format).is_some();
     if let Some(e) = &report.error
         && (!keep || e.code == ErrorCode::FileEmpty)
     {
