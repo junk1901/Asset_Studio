@@ -124,6 +124,11 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("미리보기는 리비전을 만들지 않는다", (await run(`return (await cmd("asset_get", { id: "${row.row.id}" })).revisions.length`)) === 2);
   await run(`await press("도트 그림 만들기"); await see("3번 결과"); await wait("새 결과 선택", () => all('[aria-label="만든 결과"] button[aria-pressed]').at(-1).ariaPressed === "true")`);
   check("새 결과가 저장되고 바로 보인다", true);
+  // 저장하지 않은 미리보기를 보면서 저장된 그림을 승인하면 안 된다. 돌아온 뒤에 늦게 온 것도 버린다.
+  const ghosts = await run(`const ghost = () => !!document.querySelector('img[alt^="미리보기(저장 안 됨)"]'); const left = [];
+    await press("고치기"); await press("미리보기"); await see("미리보기(저장 안 됨)"); await press("돌아가기"); await see("이 그림을 쓸까요?"); left.push(ghost());
+    await press("고치기"); if (button("미리보기 끄기")) await press("미리보기 끄기"); await press("미리보기"); await press("돌아가기"); await see("이 그림을 쓸까요?"); await new Promise((r) => setTimeout(r, 1500)); left.push(ghost()); return left`);
+  check("승인할 때는 미리보기가 아니라 저장된 그림이 보인다", ghosts.join() === "false,false", ghosts);
 
   // 확인하고 쓰기로 정한다. 확인할 것은 예제 1의 결과와 예제 2의 새 결과다.
   await run(`await press("처음으로"); await press("하나씩 확인하기"); await see("확인 1 / 2"); await see("이 그림을 쓸까요?")`);

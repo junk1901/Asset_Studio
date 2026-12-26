@@ -14,7 +14,7 @@ use crate::{
     decode::{Decoded, decode, encode_png, guard},
 };
 
-/// 다른 그림 형식은 모두 `<`가 아닌 글자로 시작한다.
+/// ASE를 뺀 다른 그림 형식은 모두 `<`가 아닌 글자로 시작한다.
 pub(crate) fn looks_like(bytes: &[u8]) -> bool {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     bytes.trim_ascii_start().starts_with(b"<")

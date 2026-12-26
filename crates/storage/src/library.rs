@@ -30,12 +30,12 @@ impl Library {
     /// 새 라이브러리를 만든다. 이미 라이브러리면 그대로 열고, 다른 파일이 있는 폴더는 거부한다.
     pub fn create(root: &Path) -> Result<Self> {
         if !root.join(CATALOG).is_file() {
-            // 만들다가 중단된 폴더에는 우리가 만든 항목만 있으므로 다시 시도할 수 있다.
-            let foreign = |name: &str| name != "library.lock" && !FOLDERS.contains(&name);
+            // 여는 동안 `work`와 `staging`을 비우므로 사용자의 폴더가 있으면 안 된다. 만들다가 중단된 곳에서
+            // 데이터베이스보다 먼저 생기는 것은 잠금 파일뿐이다.
             if root.exists()
                 && fs::read_dir(root)?
                     .flatten()
-                    .any(|e| foreign(&e.file_name().to_string_lossy()))
+                    .any(|e| e.file_name() != "library.lock")
             {
                 return Err(AppError::new(ErrorCode::InvalidInput)
                     .with_detail("라이브러리는 빈 폴더에 만들어야 합니다"));
@@ -169,6 +169,32 @@ mod tests {
         let e = Library::create(dir.path()).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidInput);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn create_never_touches_folders_that_look_like_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["work", "staging"] {
+            let file = dir.path().join(name).join("내 문서.txt");
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "x").unwrap();
+            let e = Library::create(dir.path()).unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidInput);
+            assert!(file.exists());
+            fs::remove_dir_all(file.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn create_finishes_what_was_interrupted() {
+        // 잠금 파일만 만들었을 때와 빈 데이터베이스까지 만들었을 때.
+        for files in [&["library.lock"][..], &["library.lock", CATALOG]] {
+            let dir = tempfile::tempdir().unwrap();
+            for name in files {
+                fs::write(dir.path().join(name), "").unwrap();
+            }
+            Library::create(dir.path()).unwrap();
+        }
     }
 
     #[test]

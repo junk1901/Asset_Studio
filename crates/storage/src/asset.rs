@@ -16,7 +16,7 @@ pub struct MediaMeta {
 }
 
 /// 판정 규칙을 바꾸면 올린다. 값이 낮은 행은 다시 계산할 대상이다.
-const PROBE_VERSION: u32 = 4;
+const PROBE_VERSION: u32 = 5;
 
 /// 이미 있으면 그대로 두되, 판정 규칙이 새로워졌거나 이제 더 알게 되었으면 바꾼다. 소리와 영상은 FFmpeg가,
 /// 3D 모델은 함께 쓰는 파일이 있어야 다 알 수 있다.
