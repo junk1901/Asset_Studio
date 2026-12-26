@@ -1,6 +1,8 @@
 // 3D 모델을 돌려 본다. three.js가 커서 모델을 열 때만 불러온다.
 import { useEffect, useRef, useState } from "react";
 import {
+  type AnimationClip,
+  AnimationMixer,
   Box3,
   BufferGeometry,
   Color,
@@ -29,12 +31,18 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { TGALoader } from "three/examples/jsm/loaders/TGALoader.js";
+import type { Clip } from "./bindings/Clip";
 import type { Revision } from "./bindings/Revision";
-import { modelUrl } from "./ipc";
-import type { Place } from "./logic";
+import { ipc, modelUrl } from "./ipc";
+import { clipText, type Place } from "./logic";
+import { Choice } from "./ui";
 
 /** 모델과 함께 쓰는 파일을 읽어 1이 1m이고 Y축이 위인 모양으로 만든다. */
-async function load(id: string, format: string, manager: LoadingManager) {
+async function load(
+  id: string,
+  format: string,
+  manager: LoadingManager,
+): Promise<{ model: Object3D; clips: AnimationClip[] }> {
   const base = modelUrl(id);
   const inside: string[] = [];
   manager.setURLModifier((url) => {
@@ -54,11 +62,12 @@ async function load(id: string, format: string, manager: LoadingManager) {
     const model = await new FBXLoader(manager).loadAsync(base);
     // 파일의 1이 몇 cm인지 적혀 있다. 없으면 1cm다.
     model.scale.multiplyScalar((model.userData.unitScaleFactor ?? 1) / 100);
-    return model;
+    return { model, clips: model.animations };
   }
   if (format !== "obj")
     try {
-      return (await new GLTFLoader(manager).loadAsync(base)).scene;
+      const read = await new GLTFLoader(manager).loadAsync(base);
+      return { model: read.scene, clips: read.animations };
     } finally {
       inside.forEach(URL.revokeObjectURL);
     }
@@ -70,7 +79,7 @@ async function load(id: string, format: string, manager: LoadingManager) {
     // 재질 파일이 없어도 모양은 볼 수 있다.
     await mtl.then((m) => loader.setMaterials(m)).catch(() => {});
   }
-  return loader.parse(text);
+  return { model: loader.parse(text), clips: [] };
 }
 
 /** `box` 안에 모델을 그린다. 다 쓰면 `close`를 불러야 GPU 메모리가 풀린다. */
@@ -112,7 +121,7 @@ function open(box: HTMLElement, id: string, format: string) {
   controls.addEventListener("change", render);
   controls.listenToKeyEvents(box);
   canvas.addEventListener("webglcontextrestored", render);
-  const watch = new ResizeObserver(() => {
+  const resize = () => {
     const { clientWidth: width, clientHeight: height } = box;
     if (!width || !height) return;
     renderer.setPixelRatio(devicePixelRatio);
@@ -120,11 +129,18 @@ function open(box: HTMLElement, id: string, format: string) {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     render();
-  });
+  };
+  const watch = new ResizeObserver(resize);
   watch.observe(box);
 
   let model: Object3D | undefined;
+  let clips: AnimationClip[] = [];
+  let mixer: AnimationMixer | undefined;
+  let grid: GridHelper | undefined;
   let closed = false;
+  // 읽는 중인 파일이 남아 있으면, 다 읽었을 때 알린다.
+  let reading = false;
+  let finished = () => {};
   const whole = new Sphere();
   const home = () => {
     const { center, radius } = whole;
@@ -141,6 +157,8 @@ function open(box: HTMLElement, id: string, format: string) {
   };
 
   const manager = new LoadingManager(() => {
+    reading = false;
+    finished();
     if (closed) return;
     // 읽지 못한 그림을 그대로 두면 새까맣게 보인다. 빼면 재질의 색이 보인다.
     model?.traverse((o) => {
@@ -151,16 +169,22 @@ function open(box: HTMLElement, id: string, format: string) {
     });
     render();
   });
+  manager.onStart = () => {
+    reading = true;
+  };
 
   return {
     /** 읽은 모델의 폭, 높이, 깊이. 그릴 모양이 없으면 없다. */
     async load() {
       const read = await load(id, format, manager);
       if (closed) return null;
-      model = read;
+      ({ model, clips } = read);
+      mixer = new AnimationMixer(model);
       // 파일에 든 조명은 밝기가 제각각이라 쓰지 않는다.
       model.traverse((o) => {
         if ("isLight" in o) o.visible = false;
+        // 움직이면 처음 자세로 어림한 자리를 벗어나, 보이는데도 지워질 수 있다.
+        o.frustumCulled = false;
       });
       scene.add(model);
       const around = new Box3().setFromObject(model);
@@ -168,13 +192,51 @@ function open(box: HTMLElement, id: string, format: string) {
       around.getBoundingSphere(whole);
       if (!Number.isFinite(whole.radius)) throw new Error("잘못된 좌표");
       const step = 10 ** Math.round(Math.log10(whole.radius));
-      scene.add(new GridHelper(step * 10, 10, 0x808080, 0x808080));
+      grid = new GridHelper(step * 10, 10, 0x808080, 0x808080);
+      scene.add(grid);
       home();
       return around.getSize(new Vector3()).toArray();
     },
     home,
     /** 1보다 작으면 다가간다. */
     zoom: (by: number) => controls.dollyIn(by),
+    /** 동작의 처음으로 간다. 동작을 주지 않으면 멈춘 자세로 돌아간다. */
+    pose(clip: Clip | null, index: number) {
+      mixer?.stopAllAction();
+      // 앱과 three.js가 FBX의 동작을 읽는 차례는 다를 수 있다.
+      const at = clips[index];
+      const found =
+        at?.name === clip?.name
+          ? at
+          : (clips.find((c) => c.name === clip?.name) ?? at);
+      if (clip && found) mixer?.clipAction(found).play();
+      mixer?.update(0);
+      render();
+    },
+    /** 고른 동작을 움직이거나 그 자리에서 멈춘다. */
+    run(on: boolean) {
+      let last = performance.now();
+      renderer.setAnimationLoop(
+        on
+          ? (now: number) => {
+              mixer?.update(Math.max(now - last, 0) / 1000);
+              last = now;
+              render();
+            }
+          : null,
+      );
+    },
+    /** 바닥 없이 모델만 그린 PNG. */
+    async picture() {
+      if (reading)
+        await new Promise<void>((done) => {
+          finished = done;
+        });
+      if (grid) grid.visible = false;
+      resize();
+      home();
+      return new Promise<Blob | null>((done) => canvas.toBlob(done));
+    },
     mark(places: Place[]) {
       marks.geometry.dispose();
       marks.geometry = new BufferGeometry().setFromPoints(
@@ -195,13 +257,42 @@ function open(box: HTMLElement, id: string, format: string) {
   };
 }
 
-export default function Viewer(props: { revision: Revision; places: Place[] }) {
-  const { revision, places } = props;
+/** 모델을 보이지 않는 곳에 그려 목록에 쓸 작은 그림으로 맡긴다. */
+export async function drawThumb(id: string, format: string) {
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;left:-999px;width:256px;height:256px";
+  document.body.append(box);
+  let stage: ReturnType<typeof open> | undefined;
+  try {
+    stage = open(box, id, format);
+    const png = (await stage.load()) && (await stage.picture());
+    if (!png) throw new Error("그릴 모양이 없음");
+    await ipc.modelDrawn(id, await png.arrayBuffer());
+  } finally {
+    stage?.close();
+    box.remove();
+  }
+}
+
+export default function Viewer(props: {
+  revision: Revision;
+  places: Place[];
+  /** 보여 줄 동작의 차례. 없으면 멈춘 자세다. */
+  clip: number | null;
+  onClip: (clip: number | null) => void;
+}) {
+  const { revision, places, clip } = props;
+  const clips = revision.model?.clips ?? [];
   const { id, format } = revision;
   const box = useRef<HTMLElement>(null);
   const [stage, setStage] = useState<ReturnType<typeof open> | null>(null);
   const [note, setNote] = useState("모양을 읽고 있습니다.");
   const [size, setSize] = useState("");
+  const [playing, setPlaying] = useState(
+    () => !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  // 검사가 짚어 주는 자리는 멈춘 자세의 것이다.
+  const shown = places.length || clip === null ? null : (clips[clip] ?? null);
 
   useEffect(() => {
     if (!box.current) return;
@@ -235,6 +326,11 @@ export default function Viewer(props: { revision: Revision; places: Place[] }) {
   }, [id, format]);
 
   useEffect(() => stage?.mark(places), [stage, places]);
+  useEffect(() => stage?.pose(shown, clip ?? 0), [stage, shown, clip]);
+  useEffect(
+    () => stage?.run(playing && shown !== null),
+    [stage, playing, shown],
+  );
 
   return (
     <div className="space-y-2">
@@ -260,6 +356,37 @@ export default function Viewer(props: { revision: Revision; places: Place[] }) {
           </button>
         ))}
       </div>
+      {clips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Choice
+            inline
+            label="동작"
+            value={clip === null ? "still" : `c${clip}`}
+            options={{
+              ...Object.fromEntries(
+                clips.map((c, i) => [`c${i}`, clipText(c)]),
+              ),
+              still: "멈춘 자세",
+            }}
+            onChange={(key) =>
+              props.onClip(key === "still" ? null : Number(key.slice(1)))
+            }
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={!stage || !shown}
+            onClick={() => setPlaying(!playing)}
+          >
+            {playing && shown ? "멈춤" : "재생"}
+          </button>
+          {places.length > 0 && clip !== null && (
+            <span className="text-soft">
+              짚은 자리를 보여 주려고 동작을 멈췄습니다.
+            </span>
+          )}
+        </div>
+      )}
       <div className="relative">
         {/* 그림 칸은 three.js가 채운다. 글을 같은 칸에 두면 React가 바꿀 때 그림까지 지운다. */}
         <section

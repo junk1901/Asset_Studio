@@ -155,6 +155,11 @@ function named(names: string[]): string {
  */
 export const drawable = (r: Pick<Revision, "format" | "size">) =>
   !["obj", "fbx"].includes(r.format) || r.size <= 100 * 1024 * 1024;
+/**
+ * 목록에 넣을 작은 그림을 그려도 되는 모델인가. 묻지 않고 읽는 것이라 형식과 상관없이 크기를 막는다.
+ */
+export const thumbable = (r: Pick<Revision, "format" | "size">) =>
+  isModel(r.format) && r.size <= 100 * 1024 * 1024;
 /** 모델 안의 한 자리. 화면과 같은 m 단위이고 Y축이 위다. */
 export type Place = [number, number, number];
 /** 검사에서 찾은 자리. 규칙마다 1,000곳까지만 온다. */
@@ -519,6 +524,16 @@ export const ZOOMS = [1, 2, 4, 8, 16];
 /** 칸에 다 들어가는 가장 큰 배율. 1배로도 넘치면 1배다. */
 export const fitZoom = (paneW: number, paneH: number, w: number, h: number) =>
   ZOOMS.findLast((z) => w * z <= paneW && h * z <= paneH) ?? 1;
+
+type Pair = [width: number, height: number];
+/**
+ * 그림을 칸에 가득 키우는 배율. 화면의 화소로 정수배라야 도트가 고르게 보인다.
+ * 칸보다 큰 그림은 줄여서 다 보여 준다.
+ */
+export function enlarge([w, h]: Pair, [paneW, paneH]: Pair, ratio: number) {
+  const most = Math.min(paneW / w, paneH / h) * ratio;
+  return (most >= 1 ? Math.floor(most) : most) / ratio;
+}
 
 /** 방향키를 누른 뒤의 위치. 다른 키면 null이다. */
 export function moveFocus(

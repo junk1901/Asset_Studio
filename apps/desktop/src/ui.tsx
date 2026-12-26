@@ -19,7 +19,7 @@ import type { AppError } from "./bindings/AppError";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
 import { thumbUrl } from "./ipc";
-import { hints } from "./logic";
+import { hints, isImage, thumbable } from "./logic";
 
 export function ErrorBox({ error }: { error: AppError | null | undefined }) {
   if (!error) return null;
@@ -200,28 +200,66 @@ export function Progress(props: {
   );
 }
 
-/** 썸네일. 그림이 아니거나 읽지 못하면 형식 이름을 보여 준다. */
+/** 그리지 못한 모델. 목록을 넘길 때마다 다시 읽지 않는다. */
+const undrawable = new Set<string>();
+let drawing = Promise.resolve();
+/** 모델의 작은 그림을 한 번에 하나씩 만든다. 한꺼번에 읽으면 메모리와 그래픽 자원이 모자란다. */
+function drawModel(id: string, format: string, wanted: () => boolean) {
+  const made = drawing.then(async () => {
+    if (!wanted()) return false;
+    await (await import("./viewer")).drawThumb(id, format);
+    return true;
+  });
+  drawing = made.then(
+    () => {},
+    () => {
+      undrawable.add(id);
+    },
+  );
+  return made;
+}
+
+/** 썸네일. 그림이 아니거나 읽지 못하면 형식 이름을 보여 준다. 3D 모델은 처음 볼 때 그린다. */
 export function Thumb(props: {
   revisionId: string;
-  format: string;
-  image: boolean;
+  file: { format: string; size: number; width: number | null };
   size?: 128 | 256;
 }) {
-  const [broken, setBroken] = useState(false);
+  const { revisionId: id, file } = props;
+  const model = thumbable(file);
+  const [shown, setShown] = useState<"kept" | "drawn" | "none">(
+    isImage(file) || (model && !undrawable.has(id)) ? "kept" : "none",
+  );
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const missing = () => {
+    setShown("none");
+    if (!model || shown === "drawn") return;
+    drawModel(id, file.format, () => here.current).then(
+      (made) => made && setShown("drawn"),
+      () => {},
+    );
+  };
   return (
     <span className="checker grid aspect-square w-full place-items-center overflow-hidden">
-      {props.image && !broken ? (
+      {shown !== "none" ? (
         <img
-          src={thumbUrl(props.revisionId, props.size ?? 256)}
+          key={shown}
+          src={`${thumbUrl(id, props.size ?? 256)}${shown === "drawn" ? "?drawn" : ""}`}
           alt=""
           loading="lazy"
           draggable={false}
-          className="pixels size-full object-contain"
-          onError={() => setBroken(true)}
+          className={`size-full object-contain ${model ? "" : "pixels"}`}
+          onError={missing}
         />
       ) : (
         <span className="rounded-sm bg-panel px-2 py-1 text-soft">
-          {broken ? "읽을 수 없음" : props.format.toUpperCase()}
+          {isImage(file) ? "읽을 수 없음" : file.format.toUpperCase()}
         </span>
       )}
     </span>

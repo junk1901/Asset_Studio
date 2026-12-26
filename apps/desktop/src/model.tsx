@@ -128,15 +128,16 @@ export function NormalizePanel(props: {
   );
 }
 
-/** 표준 좌표의 GLB를 프로젝트 규격의 방향마다 그려 시트 에셋을 만든다. */
+/** 3D 화면에 보이는 동작을 프로젝트 규격의 방향마다 그려 시트 에셋을 만든다. */
 export function RenderPanel(props: {
   project: Project;
   revision: Revision;
+  /** 그릴 동작의 차례. 없으면 멈춘 자세다. */
+  clip: number | null;
   onMade: (assetId: string) => void;
 }) {
   const { project, revision, onMade } = props;
   const [choosing, setChoosing] = useState(false);
-  const [motion, setMotion] = useState("still");
   const [looped, setLooped] = useState(true);
   const preset = useProjectPreset(project);
   const ready = useBlender();
@@ -145,15 +146,16 @@ export function RenderPanel(props: {
   });
   const glb = revision.format === "glb";
   const clips = revision.model?.clips ?? [];
+  const motion = props.clip === null ? undefined : clips[props.clip];
   const clip =
-    motion === "still" ? null : { clip: Number(motion.slice(1)), looped };
+    props.clip === null || !motion ? null : { clip: props.clip, looped };
   return (
     <section className="panel space-y-3">
       <h2>방향별 그림 만들기</h2>
       <p>
         {glb
           ? "모델을 돌려 가며 그려 도트로 줄이고, 한 줄에 한 방향씩 놓은 시트를 새 에셋으로 만듭니다."
-          : "먼저 표준 좌표로 맞춘 GLB를 만들면 방향별 그림을 만들 수 있습니다."}
+          : "먼저 오른쪽의 “표준 좌표로 맞추기”로 GLB를 만들면 방향별 그림을 만들 수 있습니다."}
       </p>
       {glb && (
         <>
@@ -167,26 +169,13 @@ export function RenderPanel(props: {
               그리려면 설정에서 Blender를 먼저 골라 주세요.
             </p>
           )}
-          {clips.length ? (
-            <Choice
-              label="그릴 동작"
-              value={motion}
-              options={{
-                still: "멈춘 자세",
-                ...Object.fromEntries(
-                  clips.map((c, i) => [`c${i}`, clipText(c)]),
-                ),
-              }}
-              onChange={setMotion}
-              hint={
-                clip && preset
-                  ? `초당 ${preset.spec.animation.fps}장으로 나누어 한 줄에 차례로 놓습니다.`
-                  : undefined
-              }
-            />
-          ) : (
-            <p>파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.</p>
-          )}
+          <p>
+            {motion
+              ? `지금 보이는 동작(${clipText(motion)})을 그립니다.${preset ? ` 초당 ${preset.spec.animation.fps}장으로 나누어 한 줄에 차례로 놓습니다.` : ""}`
+              : clips.length
+                ? "멈춘 자세를 그립니다. 다른 동작은 위의 3D 화면에서 고릅니다."
+                : "파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다."}
+          </p>
           {clip && (
             <CheckBox checked={looped} onChange={setLooped}>
               걷기처럼 끝과 처음이 이어지는 동작입니다. 앞으로 나아가면

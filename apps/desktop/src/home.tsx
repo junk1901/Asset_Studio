@@ -3,14 +3,7 @@ import type { Screen } from "./app";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import { NO_FILTER, useAction, useAssets, useJobs } from "./data";
 import { ipc } from "./ipc";
-import {
-  isActive,
-  isImage,
-  jobStatus,
-  jobTitle,
-  RIGHTS,
-  retryLabel,
-} from "./logic";
+import { isActive, jobStatus, jobTitle, RIGHTS, retryLabel } from "./logic";
 import { PresetDialog, presetText, useProjectPreset } from "./preset";
 import { ErrorBox, Thumb } from "./ui";
 
@@ -97,8 +90,7 @@ export function Home({ project, go }: Screen) {
                 <Thumb
                   key={r.id}
                   revisionId={r.revision_id}
-                  format={r.format}
-                  image={isImage(r)}
+                  file={r}
                   size={128}
                 />
               ))}

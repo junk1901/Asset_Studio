@@ -13,6 +13,7 @@ import {
   cellGuess,
   directions,
   drawable,
+  enlarge,
   errorAt,
   fitted,
   fitZoom,
@@ -48,6 +49,7 @@ const row: AssetRow = {
   revision_id: "r",
   state: "draft",
   format: "png",
+  size: 100,
   width: 10,
   height: 10,
   tags: [],
@@ -496,5 +498,16 @@ describe("표준 좌표로 맞추기", () => {
     for (const height of ["", "0", "-1", "a"])
       expect(fitted(size, { ...tall, height })).toBeNull();
     expect(fitted([1, 0, 1], { ...tall, up: "y" })).toBeNull();
+  });
+});
+
+describe("프레임을 크게 보기", () => {
+  test("칸에 들어가는 가장 큰 정수 배율로 키운다", () => {
+    expect(enlarge([128, 128], [900, 416], 1)).toBe(3);
+    // 화면 배율이 1.5면 화소 단위로 맞춘다. 416 × 1.5 = 624화소이고 4배가 들어간다.
+    expect(enlarge([128, 128], [900, 416], 1.5)).toBeCloseTo(4 / 1.5);
+  });
+  test("칸보다 큰 그림은 줄여서 다 보여 준다", () => {
+    expect(enlarge([1000, 832], [900, 416], 1)).toBe(0.5);
   });
 });

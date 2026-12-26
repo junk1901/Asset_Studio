@@ -8,7 +8,7 @@ use std::{
 
 use studio_core::{AppError, ErrorCode, Result, new_id};
 use studio_processing::{
-    encode_png,
+    Limits, decode, encode_png,
     links::percent_decode,
     mesh,
     pixel::shrink_to_fit,
@@ -86,7 +86,33 @@ pub fn part(asked: &str, len: usize) -> Option<std::ops::Range<usize>> {
     (from < to).then_some(from..to)
 }
 
-/// `/<리비전 ID>/<크기>`의 이미지. 크기는 128, 256, 512, full 가운데 하나다.
+/// 화면이 그린 3D 모델의 작은 그림을 맡아 둔다. 지워져도 화면이 다시 그린다.
+pub fn keep_drawn(lib: &Library, id: &str, picture: &[u8]) -> Result<()> {
+    let file = lib.read(|c| revision::get(c, id))?;
+    if !mesh::readable(&file.format) {
+        return Err(AppError::new(ErrorCode::NotFound).with_detail(id));
+    }
+    let image = decode(picture, &Limits::default())?.image;
+    let png = encode_png(&shrink_to_fit(&image, 256))?;
+    put(lib, &drawn(&file.id), &png)
+}
+
+/// 함께 둔 그림에 따라 모양이 달라져서, 파일 해시가 아니라 리비전마다 둔다.
+fn drawn(id: &str) -> String {
+    format!("{id}_model.png")
+}
+
+/// 쓰는 도중에 다른 요청이 읽지 않도록 완성한 파일을 이름만 바꿔 넣는다.
+fn put(lib: &Library, name: &str, bytes: &[u8]) -> Result<()> {
+    let folder = lib.root().join("thumbs");
+    fs::create_dir_all(&folder)?;
+    let temp = folder.join(new_id());
+    fs::File::create_new(&temp)?.write_all(bytes)?;
+    Ok(fs::rename(temp, folder.join(name))?)
+}
+
+/// `/<리비전 ID>/<크기>`의 이미지. 크기는 128, 256, 512, full 가운데 하나다. 3D 모델의 그림을 화면이
+/// 아직 맡기지 않았으면 내용이 비어 있다.
 pub fn image(lib: &Library, path: &str) -> Result<Served> {
     let unknown = || AppError::new(ErrorCode::NotFound).with_detail(path);
     let (id, size) = path
@@ -105,11 +131,18 @@ pub fn image(lib: &Library, path: &str) -> Result<Served> {
             bytes: lib.read_blob(&file.hash)?,
         });
     }
+    let folder = lib.root().join("thumbs");
+    if size != "full" && mesh::readable(&file.format) {
+        return Ok(Served {
+            mime: "image/png",
+            bytes: fs::read(folder.join(drawn(&file.id))).unwrap_or_default(),
+        });
+    }
     if file.width.is_none() {
         return Err(unknown());
     }
-    let folder = lib.root().join("thumbs");
-    let cached = folder.join(format!("{}_{size}.png", file.hash));
+    let name = format!("{}_{size}.png", file.hash);
+    let cached = folder.join(&name);
     let bytes = match fs::read(&cached) {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -126,11 +159,7 @@ pub fn image(lib: &Library, path: &str) -> Result<Served> {
                 "full" => encode_png(&image)?,
                 _ => encode_png(&shrink_to_fit(&image, size.parse()?))?,
             };
-            // 쓰는 도중에 다른 요청이 읽지 않도록 완성한 파일을 이름만 바꿔 넣는다.
-            fs::create_dir_all(&folder)?;
-            let temp = folder.join(new_id());
-            fs::File::create_new(&temp)?.write_all(&bytes)?;
-            fs::rename(temp, cached)?;
+            put(lib, &name, &bytes)?;
             bytes
         }
     };
@@ -145,7 +174,7 @@ mod tests {
     use super::*;
     use crate::testing::Env;
     use studio_core::SourceOrigin;
-    use studio_processing::{Limits, Rgba, RgbaImage, decode};
+    use studio_processing::{Rgba, RgbaImage};
 
     #[test]
     fn parts_of_a_sound_can_be_asked_for() {
@@ -238,6 +267,41 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(image(&env.lib, &path).unwrap().bytes, first.bytes);
         assert_eq!(cached(), 1);
+    }
+
+    /// 모델의 작은 그림은 화면이 그려 맡긴다. 맡기기 전에는 빈 내용을 주어 화면이 그리게 한다.
+    #[test]
+    fn a_model_shows_the_picture_the_screen_drew() {
+        let env = Env::new();
+        let mine = || Env::source(SourceOrigin::SelfMade);
+        let (_, id) = env.import(
+            "로봇.glb",
+            include_bytes!("../../../tests/fixtures/model/robot.glb"),
+            mine(),
+        );
+        let get = |size: &str| image(&env.lib, &format!("/{id}/{size}"));
+        assert!(get("256").unwrap().bytes.is_empty());
+        // 화면 배율이 높으면 더 크게 그려 온다.
+        let drawn = encode_png(&RgbaImage::from_pixel(384, 384, Rgba([1, 2, 3, 255]))).unwrap();
+        keep_drawn(&env.lib, &id, &drawn).unwrap();
+        for asked in ["128", "256"] {
+            assert_eq!(size(&get(asked).unwrap().bytes), (256, 256));
+        }
+        assert!(get("full").is_err(), "모델 자체는 그림이 아니다");
+        assert!(
+            keep_drawn(&env.lib, &id, b"model").is_err(),
+            "그림만 받는다"
+        );
+        let (_, picture) = env.import("그림.png", &Env::picture(2), mine());
+        assert!(
+            keep_drawn(&env.lib, &picture, &drawn).is_err(),
+            "모델만 받는다"
+        );
+        fs::remove_dir_all(env.lib.root().join("thumbs")).unwrap();
+        assert!(
+            get("256").unwrap().bytes.is_empty(),
+            "지우면 다시 그리게 한다"
+        );
     }
 
     #[test]

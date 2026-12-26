@@ -209,7 +209,7 @@ pub fn in_project(db: &Connection, id: &str, project_id: &str) -> Result<bool> {
 }
 
 const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.created_at,
-       r.seq, r.id, r.state, b.format, m.width, m.height,
+       r.seq, r.id, r.state, b.format, b.size, m.width, m.height,
        (SELECT id FROM revision o WHERE o.asset_id = a.id
           AND (o.recipe_json IS NULL OR o.recipe_json ->> '$.nodes[0].type' LIKE 'sheet!_%' ESCAPE '!'
                OR o.recipe_json ->> '$.nodes[0].type' IN ('svg_raster', 'background_remove', 'model_render'))
@@ -234,10 +234,11 @@ fn row(r: &Row<'_>) -> rusqlite::Result<AssetRow> {
         revision_id: r.get(6)?,
         state: text(r, 7)?,
         format: r.get(8)?,
-        width: r.get(9)?,
-        height: r.get(10)?,
-        base_id: r.get(11)?,
-        tags: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or_default(),
+        size: r.get::<_, i64>(9)? as u64,
+        width: r.get(10)?,
+        height: r.get(11)?,
+        base_id: r.get(12)?,
+        tags: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(),
     })
 }
 

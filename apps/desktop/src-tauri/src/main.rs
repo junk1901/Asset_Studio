@@ -29,6 +29,9 @@ fn main() {
                     .library()
                     .and_then(|lib| studio_workflow::serve::image(&lib, request.uri().path()));
                 reply.respond(match found {
+                    Ok(image) if image.bytes.is_empty() => {
+                        respond(204, "text/plain", "no-store", vec![])
+                    }
                     // 리비전의 내용은 바뀌지 않으므로 오래 보관해도 된다.
                     Ok(image) => {
                         respond(200, image.mime, "max-age=31536000, immutable", image.bytes)
@@ -135,6 +138,7 @@ fn main() {
             commands::sheet_aseprite,
             commands::sound_ogg,
             commands::model_normalize,
+            commands::model_drawn,
             commands::model_render,
             commands::svg_raster,
             commands::revision_findings,
