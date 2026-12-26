@@ -39,7 +39,7 @@ import {
   withSnap,
   withStep,
 } from "./logic";
-import { NormalizePanel } from "./model";
+import { NormalizePanel, RenderPanel } from "./model";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
 import {
   AsepritePanel,
@@ -380,6 +380,16 @@ function Detail(
             original={original}
             model={original.model}
             onSaved={pick}
+          />
+        )}
+        {right.model && (
+          <RenderPanel
+            key={`draw${right.id}`}
+            project={project}
+            revision={right}
+            onMade={(id) =>
+              props.go({ at: "asset", ids: [id], index: 0, review: false })
+            }
           />
         )}
         {sound && (

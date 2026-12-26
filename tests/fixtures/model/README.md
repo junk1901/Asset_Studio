@@ -4,5 +4,6 @@
 
 - `robot.glb`: 그림까지 한 파일에 든 것
 - `robot.gltf`, `robot.bin`, `robot.png`: 나누어 저장한 것. 몸통은 cm로 만들고 뼈대에서 0.01배 한다
+- `marker.glb`: 방향을 확인하는 상자. 앞은 빨강, 뒤는 초록, 왼쪽은 파랑, 오른쪽은 노랑이고 폭 0.8m, 높이 1.2m다
 - `robot.obj`, `robot.mtl`: 뼈와 애니메이션이 없고 단위도 없다
 - `robot.fbx`(이진), `robot-text.fbx`(글): cm 단위에 Z축이 위다

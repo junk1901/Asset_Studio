@@ -6,6 +6,7 @@ import type { ScaleMethod } from "./bindings/ScaleMethod";
 import type { StylePreset } from "./bindings/StylePreset";
 import { NO_FILTER, useAction, useAssets, usePresets } from "./data";
 import { ipc } from "./ipc";
+import { directions } from "./logic";
 import { Choice, Dialog, ErrorBox, TextField } from "./ui";
 
 const START: StylePreset = {
@@ -20,7 +21,7 @@ const START: StylePreset = {
     elevation_deg: 35.264,
     pixels_per_meter: 64,
   },
-  directions: ["S", "SE", "E", "NE", "N", "NW", "W", "SW"],
+  directions: directions(8),
   anchor: { kind: "ground_center", x: 64, y: 116 },
   animation: { fps: 12, name_pattern: "{asset}_{action}_{dir}_{frame:02}" },
   max_triangles: null,
@@ -36,6 +37,13 @@ export const SCALE: Record<ScaleMethod, string> = {
   superpixel: "얼굴용 (눈과 입이 덜 사라짐)",
   contrast: "대비 살리기 (가는 윤곽선 유지)",
 };
+const ANGLE: Record<string, string> = {
+  "0": "0도 (옆에서, 횡스크롤)",
+  "30": "30도 (2:1 쿼터뷰)",
+  "35.264": "35.264도 (아이소메트릭)",
+  "60": "60도 (높은 시점)",
+  "90": "90도 (바로 위에서)",
+};
 export const ALPHA = {
   binary: "두 단계(투명, 불투명)",
   keep: "반투명 유지",
@@ -48,6 +56,12 @@ export function presetText(p: StylePreset): string {
     ? `, 3D 삼각형 ${p.max_triangles.toLocaleString()}개까지`
     : "";
   return `${c.width} × ${c.height}, 도트 ${p.pixel_size}px, ${palette}, 기준점 (${a.x}, ${a.y})${limit}`;
+}
+
+/** 3D 모델을 어떻게 그리는지. */
+export function cameraText(p: StylePreset): string {
+  const { elevation_deg, pixels_per_meter } = p.camera;
+  return `${p.directions.length}방향, 카메라 각도 ${elevation_deg}도, 1m에 ${pixels_per_meter}픽셀`;
 }
 
 export const useProjectPreset = (project: Project) =>
@@ -106,6 +120,8 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
     ["new", "새로 만들기"],
   ]);
   const chosen = presets.data?.find((p) => p.id === picked);
+  const angle = String(spec.camera.elevation_deg);
+  const turns = String(spec.directions.length);
   return (
     <Dialog title="프로젝트 규격" onClose={onClose}>
       <div className="space-y-4">
@@ -185,6 +201,44 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
                   ...spec,
                   alpha: { ...spec.alpha, threshold: Math.min(n, 255) },
                 }),
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <Choice
+                label="3D 카메라 각도"
+                value={angle}
+                options={{ ...ANGLE, [angle]: ANGLE[angle] ?? `${angle}도` }}
+                onChange={(v) =>
+                  setSpec({
+                    ...spec,
+                    camera: { ...spec.camera, elevation_deg: Number(v) },
+                  })
+                }
+              />
+              <Choice
+                label="3D 방향 수"
+                value={turns}
+                options={{
+                  [turns]: `${turns}방향`,
+                  "4": "4방향",
+                  "8": "8방향",
+                  "16": "16방향",
+                }}
+                onChange={(v) =>
+                  setSpec({
+                    ...spec,
+                    directions: directions(Number(v) as 4 | 8 | 16),
+                  })
+                }
+              />
+              {number(
+                "1m의 픽셀 수",
+                spec.camera.pixels_per_meter,
+                (pixels_per_meter) =>
+                  setSpec({
+                    ...spec,
+                    camera: { ...spec.camera, pixels_per_meter },
+                  }),
               )}
             </div>
             <TextField

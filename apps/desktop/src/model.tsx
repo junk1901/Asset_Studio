@@ -1,4 +1,4 @@
-// 3D 모델을 표준 좌표의 GLB로 맞춘다.
+// 3D 모델을 표준 좌표의 GLB로 맞추고, 방향마다 그림으로 그린다.
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ModelInfo } from "./bindings/ModelInfo";
@@ -7,6 +7,7 @@ import type { Revision } from "./bindings/Revision";
 import { useRevisionJob } from "./data";
 import { ipc } from "./ipc";
 import { type Fitting, fitted, sizeText } from "./logic";
+import { cameraText, PresetDialog, useProjectPreset } from "./preset";
 import { CheckBox, Choice, ErrorBox, TextField } from "./ui";
 
 const UNIT: Record<Fitting["unit"], string> = {
@@ -27,6 +28,13 @@ const TURN: Record<Fitting["turn"], string> = {
   "270": "모델의 오른쪽으로 90도",
 };
 
+/** Blender를 쓸 수 있는지. 아직 모르면 undefined다. */
+const useBlender = () =>
+  useQuery({
+    queryKey: ["settings"],
+    queryFn: ipc.settingsGet,
+  }).data?.tools.some((t) => t.kind === "blender" && !t.problem);
+
 export function NormalizePanel(props: {
   project: Project;
   original: Revision;
@@ -44,13 +52,8 @@ export function NormalizePanel(props: {
   const [center, setCenter] = useState(model.bones === 0);
   const { working, error, start } = useRevisionJob(props.onSaved);
   const through = original.format !== "glb";
-  const { data } = useQuery({
-    queryKey: ["settings"],
-    queryFn: ipc.settingsGet,
-    enabled: through,
-  });
-  const ready =
-    !through || data?.tools.some((t) => t.kind === "blender" && !t.problem);
+  const blender = useBlender();
+  const ready = !through || blender;
   const made = model.size && fitted(model.size, to);
   return (
     <section className="panel space-y-3">
@@ -95,7 +98,7 @@ export function NormalizePanel(props: {
             ? "키는 0보다 커야 합니다."
             : "크기를 잴 수 없어 맞출 수 없습니다."}
       </p>
-      {through && data && !ready && (
+      {ready === false && (
         <p className="text-bad">
           {original.format.toUpperCase()}를 바꾸려면 설정에서 Blender를 먼저
           골라 주세요.
@@ -121,6 +124,69 @@ export function NormalizePanel(props: {
       >
         {working ? "맞추는 중" : "맞춘 GLB 만들기"}
       </button>
+    </section>
+  );
+}
+
+/** 표준 좌표의 GLB를 프로젝트 규격의 방향마다 그려 시트 에셋을 만든다. */
+export function RenderPanel(props: {
+  project: Project;
+  revision: Revision;
+  onMade: (assetId: string) => void;
+}) {
+  const { project, revision, onMade } = props;
+  const [choosing, setChoosing] = useState(false);
+  const preset = useProjectPreset(project);
+  const ready = useBlender();
+  const { working, error, start } = useRevisionJob((_, asset) => {
+    if (asset) onMade(asset);
+  });
+  const glb = revision.format === "glb";
+  return (
+    <section className="panel space-y-3">
+      <h2>방향별 그림 만들기</h2>
+      <p>
+        {glb
+          ? "모델을 돌려 가며 그려 도트로 줄이고, 한 줄에 한 방향씩 놓은 시트를 새 에셋으로 만듭니다."
+          : "먼저 표준 좌표로 맞춘 GLB를 만들면 방향별 그림을 만들 수 있습니다."}
+      </p>
+      {glb && (
+        <>
+          <p>
+            {preset
+              ? `${cameraText(preset.spec)}, 한 장 ${preset.spec.canvas.width} × ${preset.spec.canvas.height}`
+              : "그리려면 프로젝트 규격을 먼저 정해야 합니다."}
+          </p>
+          {ready === false && (
+            <p className="text-bad">
+              그리려면 설정에서 Blender를 먼저 골라 주세요.
+            </p>
+          )}
+          <ErrorBox error={error} />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="btn btn-go"
+              disabled={working || !ready || !preset}
+              onClick={() =>
+                start(() => ipc.modelRender(project.id, revision.id))
+              }
+            >
+              {working ? "그리는 중" : "방향별 그림 만들기"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setChoosing(true)}
+            >
+              {preset ? "규격 바꾸기" : "규격 정하기"}
+            </button>
+          </div>
+        </>
+      )}
+      {choosing && (
+        <PresetDialog project={project} onClose={() => setChoosing(false)} />
+      )}
     </section>
   );
 }

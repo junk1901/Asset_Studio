@@ -1,4 +1,4 @@
-//! Blender로 FBX, OBJ, glTF를 GLB로 바꾼다. Blender는 앱과 함께 나가는 `scripts/blender/run.py`만 실행하고,
+//! Blender로 모델을 GLB로 바꾸고, 방향마다 그린다. Blender는 앱과 함께 나가는 `scripts/blender/run.py`만 실행하고,
 //! 앱과는 `job.json`과 `result.json`으로만 이야기한다.
 
 use std::{
@@ -9,7 +9,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use studio_core::{AppError, Cancel, ErrorCode, Result};
+use studio_core::{AppError, Cancel, ErrorCode, ModelRender, Result};
 
 use crate::process::{Run, run};
 
@@ -38,10 +38,19 @@ pub struct Made {
     pub seen: Seen,
 }
 
+/// 한 방향에서 그린 그림.
+#[derive(Debug)]
+pub struct View {
+    pub png: Vec<u8>,
+    /// 모양이 차지하는 자리(왼쪽, 위, 오른쪽, 아래). 배율을 곱하기 전의 픽셀이고 그림 밖일 수도 있다.
+    pub bounds: [f64; 4],
+}
+
 #[derive(Default, Deserialize)]
 struct Answer {
     error: Option<String>,
     seen: Option<Seen>,
+    bounds: Option<Vec<[f64; 4]>>,
 }
 
 /// `dir` 안의 `input`을 GLB로 바꾼다. 함께 쓰는 파일도 `dir`에 있어야 한다.
@@ -59,19 +68,63 @@ pub fn to_glb(
         "input": input,
         "output": output,
     });
-    let failed =
-        || AppError::new(ErrorCode::ToolFailed).with_detail("Blender가 결과를 만들지 않았습니다");
     let seen = ask(blender, dir, &job.to_string(), cancel)?
         .seen
-        .ok_or_else(failed)?;
-    let output = dir.join(output);
-    if fs::metadata(&output).map_err(|_| failed())?.len() > max {
-        return Err(AppError::new(ErrorCode::LimitExceeded).with_detail("out.glb"));
-    }
+        .ok_or_else(nothing)?;
     Ok(Made {
-        glb: fs::read(output)?,
+        glb: take(&dir.join(output), max)?,
         seen,
     })
+}
+
+/// `dir` 안의 `input`을 `spec`의 방향마다 그린다. 그림의 크기는 부르는 쪽에서 확인한다.
+pub fn render(
+    blender: &Blender,
+    dir: &Path,
+    input: &str,
+    spec: &ModelRender,
+    max: u64,
+    cancel: &Cancel,
+) -> Result<Vec<View>> {
+    let output = "out";
+    let turns: Vec<_> = spec.directions.iter().map(|d| d.azimuth_deg()).collect();
+    let job = serde_json::json!({
+        "schema": "asset-studio/blender-job@1",
+        "kind": "render_views",
+        "input": input,
+        "output": output,
+        "azimuths_deg": turns,
+        "elevation_deg": spec.elevation_deg,
+        "pixels_per_meter": spec.pixels_per_meter,
+        "width": spec.width,
+        "height": spec.height,
+        "anchor": spec.anchor,
+        "supersample": spec.supersample,
+        "light": spec.light,
+        "engine": spec.engine,
+    });
+    let bounds = ask(blender, dir, &job.to_string(), cancel)?
+        .bounds
+        .filter(|b| b.len() == turns.len())
+        .ok_or_else(nothing)?;
+    let view = |(i, bounds)| {
+        let png = take(&dir.join(output).join(format!("{i:02}.png")), max)?;
+        Ok(View { png, bounds })
+    };
+    bounds.into_iter().enumerate().map(view).collect()
+}
+
+fn nothing() -> AppError {
+    AppError::new(ErrorCode::ToolFailed).with_detail("Blender가 결과를 만들지 않았습니다")
+}
+
+/// 만들었다고 한 파일을 읽는다.
+fn take(path: &Path, max: u64) -> Result<Vec<u8>> {
+    if fs::metadata(path).map_err(|_| nothing())?.len() > max {
+        let name = path.file_name().unwrap_or_default();
+        return Err(AppError::new(ErrorCode::LimitExceeded).with_detail(name.display()));
+    }
+    Ok(fs::read(path)?)
 }
 
 /// 일을 시키고 답을 읽는다. 끝났다고 해도 답이 없으면 비어 있다.
@@ -125,7 +178,7 @@ pub fn fake(tool: &Path, dir: &Path) -> Blender {
 mod tests {
     use super::*;
     use crate::{process::tests::fake as tool, tool::probe};
-    use studio_core::ToolKind;
+    use studio_core::{Direction, ToolKind};
 
     const MAX: u64 = 1 << 20;
 
@@ -156,6 +209,52 @@ mod tests {
         fs::remove_file(&blender.script).unwrap();
         let gone = to_glb(&blender, dir.path(), "in.obj", MAX, &Cancel::default());
         assert!(gone.unwrap_err().detail.unwrap().contains("run.py"));
+    }
+
+    #[test]
+    fn tc_m10_02_every_direction_comes_back_as_a_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let blender = fake(&tool(), &dir.path().join("bin"));
+        let mut spec = views();
+        let draw = |text: &str, spec: &ModelRender, max| {
+            fs::write(dir.path().join("in.glb"), text).unwrap();
+            render(
+                &blender,
+                dir.path(),
+                "in.glb",
+                spec,
+                max,
+                &Cancel::default(),
+            )
+        };
+        let made = draw("", &spec, MAX).unwrap();
+        assert_eq!(made.len(), 2);
+        assert!(made.iter().all(|v| v.png.starts_with(b"\x89PNG")));
+        assert_ne!(made[0].png, made[1].png);
+        let e = draw("silent", &spec, MAX).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ToolFailed);
+        let e = draw("", &spec, 10).unwrap_err();
+        assert_eq!(e.code, ErrorCode::LimitExceeded);
+
+        // 한 장이라도 모자라면 실패다.
+        spec.directions.push(Direction::N);
+        let e = draw("missing", &spec, MAX).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ToolFailed);
+    }
+
+    fn views() -> ModelRender {
+        ModelRender {
+            directions: vec![Direction::S, Direction::E],
+            elevation_deg: 0.0,
+            pixels_per_meter: 8.0,
+            width: 16,
+            height: 16,
+            anchor: [8.0, 14.0],
+            supersample: 2,
+            light: "top_left_soft".into(),
+            engine: "eevee".into(),
+            blender: None,
+        }
     }
 
     #[test]

@@ -368,7 +368,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("모델을 닫으면 GPU 자원을 놓는다", await run(`const gl = document.querySelector("[data-size] canvas").getContext("webgl2"); const open = gl.isContextLost(); await press("목록"); await tile("robot"); return !open && gl.isContextLost()`));
 
   // 규격
-  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64"); await fill("3D 삼각형 상한", "20")`);
+  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64"); await fill("3D 삼각형 상한", "20"); await fill("3D 카메라 각도", "30도 (2:1 쿼터뷰)"); await fill("3D 방향 수", "4방향"); await fill("1m의 픽셀 수", "24")`);
   await shot("preset-dialog");
   await run(`await press("이 규격 쓰기"); await see("작은 캐릭터: 64 × 64")`);
   check("새 규격을 만들어 쓴다", true);
@@ -425,6 +425,12 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("model-normalize");
   const small = await run(`${drawn} return view().dataset.size`);
   check("TC-M07-03 GLB의 키를 정해 맞춘다", small === "0.500 0.850 0.500", small);
+  // 방향마다 그려 시트로 만든다 (REQ-M10-02).
+  await run(`await see("4방향, 카메라 각도 30도, 1m에 24픽셀, 한 장 64 × 64"); await press("방향별 그림 만들기"); await heading("robot glb 4방향"); await see("still_W")`);
+  await shot("model-render");
+  check("TC-M10-02 모델을 규격의 네 방향으로 그린 시트가 새 에셋이 된다", await run(`return document.body.textContent.includes("64 × 256")`));
+  // FBX는 맞추기 전에는 그릴 수 없다.
+  await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await see("방향별 그림 만들기")`);
 
   pick(join(temp, "구멍.fbx"));
   await run(`await press("가져오기"); await press("파일 고르기"); await see("구멍"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("구멍"); await heading("구멍"); await see("구멍이나 열린 가장자리 1개")`);

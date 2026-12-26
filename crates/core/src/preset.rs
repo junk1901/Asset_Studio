@@ -84,11 +84,19 @@ crate::types::str_enum!(
 crate::types::str_enum!(Projection { Orthographic = "orthographic", Perspective = "perspective" });
 crate::types::str_enum!(AnchorKind { GroundCenter = "ground_center", Center = "center", Custom = "custom" });
 crate::types::str_enum!(
-    /// 화면에서 대상이 바라보는 방향.
+    /// 화면에서 대상이 바라보는 방향. S에서 시작해 22.5도씩 돈다.
     Direction {
-        S = "S", SE = "SE", E = "E", NE = "NE", N = "N", NW = "NW", W = "W", SW = "SW",
+        S = "S", SSE = "SSE", SE = "SE", ESE = "ESE", E = "E", ENE = "ENE", NE = "NE", NNE = "NNE",
+        N = "N", NNW = "NNW", NW = "NW", WNW = "WNW", W = "W", WSW = "WSW", SW = "SW", SSW = "SSW",
     }
 );
+
+impl Direction {
+    /// 이 방향을 보려면 대상의 앞에 있는 카메라가 대상을 도는 각도. 위에서 보아 시계 반대 방향이다.
+    pub fn azimuth_deg(self) -> f64 {
+        f64::from(16 - self as u8) % 16.0 * 22.5
+    }
+}
 
 impl Default for StylePreset {
     fn default() -> Self {
@@ -112,7 +120,7 @@ impl Default for StylePreset {
                 elevation_deg: 35.264,
                 pixels_per_meter: 64.0,
             },
-            directions: Direction::ALL.to_vec(),
+            directions: Direction::ALL.iter().copied().step_by(2).collect(),
             anchor: Anchor {
                 kind: AnchorKind::GroundCenter,
                 x: 64,
@@ -242,7 +250,21 @@ mod tests {
         let body = &doc[from + doc[from..].find("```json\n").unwrap() + 8..];
         let p: StylePreset = serde_json::from_str(&body[..body.find("```").unwrap()]).unwrap();
         p.validate().unwrap();
-        assert_eq!(p.directions.len(), 8);
+        let names: Vec<_> = p.directions.iter().map(|d| d.as_str()).collect();
+        assert_eq!(names, ["S", "SE", "E", "NE", "N", "NW", "W", "SW"]);
+        // docs/3d-to-2d-pipeline.md의 예와 같다.
+        let turn = |d: Direction| d.azimuth_deg();
+        assert_eq!(
+            [
+                Direction::S,
+                Direction::SSE,
+                Direction::E,
+                Direction::N,
+                Direction::W
+            ]
+            .map(turn),
+            [0.0, 337.5, 270.0, 180.0, 90.0]
+        );
     }
 
     #[test]

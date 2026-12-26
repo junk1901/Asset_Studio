@@ -56,9 +56,40 @@ pub fn normalize(glb: &[u8], to: &ModelNormalize) -> Result<Option<Vec<u8>>> {
     Ok(Some(on_top(glb, node)?))
 }
 
-/// 장면의 모든 것을 `node` 아래에 넣는다. 모양과 그림이 든 뒷부분은 그대로 둔다.
+/// 동작을 뺀 GLB. Blender는 가져오면서 첫 동작의 자세를 취하므로, 기본 자세를 그리려면 먼저 뺀다.
+pub fn without_clips(glb: &[u8]) -> Result<Vec<u8>> {
+    edit(glb, |json| {
+        if let Some(all) = json.as_object_mut() {
+            all.remove("animations");
+        }
+        Ok(())
+    })
+}
+
+/// 장면의 모든 것을 `node` 아래에 넣는다.
 fn on_top(glb: &[u8], mut node: Value) -> Result<Vec<u8>> {
-    let broken = || AppError::new(ErrorCode::FileTruncated);
+    edit(glb, |json| {
+        // 다른 장면이 같은 노드를 쓰면 부모가 둘이 된다.
+        if json["scenes"].as_array().is_none_or(|s| s.len() != 1) {
+            return Err(AppError::new(ErrorCode::FormatUnsupported)
+                .with_detail("장면이 하나인 파일만 맞출 수 있습니다"));
+        }
+        let nodes = json["nodes"].as_array_mut().ok_or_else(broken)?;
+        let top = nodes.len();
+        nodes.push(Value::Null);
+        let scene = &mut json["scenes"][0]["nodes"];
+        node["children"] = std::mem::replace(scene, json!([top]));
+        json["nodes"][top] = node;
+        Ok(())
+    })
+}
+
+fn broken() -> AppError {
+    AppError::new(ErrorCode::FileTruncated)
+}
+
+/// GLB의 정보만 고친다. 모양과 그림이 든 뒷부분은 그대로 둔다.
+fn edit(glb: &[u8], change: impl FnOnce(&mut Value) -> Result<()>) -> Result<Vec<u8>> {
     let len = glb
         .get(12..)
         .and_then(|b| b.first_chunk())
@@ -66,18 +97,7 @@ fn on_top(glb: &[u8], mut node: Value) -> Result<Vec<u8>> {
     let end = 20 + u32::from_le_bytes(*len) as usize;
     let text = glb.get(20..end).ok_or_else(broken)?;
     let mut json: Value = serde_json::from_slice(text).map_err(|e| broken().with_detail(e))?;
-
-    // 다른 장면이 같은 노드를 쓰면 부모가 둘이 된다.
-    if json["scenes"].as_array().is_none_or(|s| s.len() != 1) {
-        return Err(AppError::new(ErrorCode::FormatUnsupported)
-            .with_detail("장면이 하나인 파일만 맞출 수 있습니다"));
-    }
-    let nodes = json["nodes"].as_array_mut().ok_or_else(broken)?;
-    let top = nodes.len();
-    nodes.push(Value::Null);
-    let scene = &mut json["scenes"][0]["nodes"];
-    node["children"] = std::mem::replace(scene, json!([top]));
-    json["nodes"][top] = node;
+    change(&mut json)?;
 
     let mut text = json.to_string();
     text.extend(std::iter::repeat_n(
@@ -248,6 +268,21 @@ mod tests {
         let size = now.size.take().unwrap().map(|v| (v * 1e3).round() / 1e3);
         assert_eq!(size, [2.0, 3.4, 2.0]);
         assert_eq!(now, crate::mesh::ModelInfo { size: None, ..was });
+    }
+
+    #[test]
+    fn only_the_clips_are_taken_out() {
+        let robot = std::fs::read("../../tests/fixtures/model/robot.glb").unwrap();
+        let was = probe("glb", &robot, &|_| None).unwrap();
+        assert_eq!(was.clips.len(), 2);
+        let now = probe("glb", &without_clips(&robot).unwrap(), &|_| None).unwrap();
+        assert_eq!(
+            now,
+            crate::mesh::ModelInfo {
+                clips: vec![],
+                ..was
+            }
+        );
     }
 
     #[test]

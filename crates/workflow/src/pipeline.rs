@@ -129,7 +129,8 @@ pub fn need<'a>(lib: &Library, hash: &str, ops: impl IntoIterator<Item = &'a Op>
             | Op::SvgRaster(_)
             | Op::BackgroundRemove(_)
             | Op::OggEncode(_)
-            | Op::ModelNormalize(_) => size,
+            | Op::ModelNormalize(_)
+            | Op::ModelRender(_) => size,
         };
         largest = largest.max(image_memory(size));
     }

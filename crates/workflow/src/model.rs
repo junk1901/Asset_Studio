@@ -1,28 +1,33 @@
-//! 3D 모델을 검사하고 표준 좌표의 GLB로 맞춘다.
+//! 3D 모델을 검사하고, 표준 좌표의 GLB로 맞추고, 방향마다 그린다.
 
 use std::{
+    collections::HashMap,
     fs,
     path::{Component, Path},
     sync::{Mutex, PoisonError},
 };
 
 use studio_adapters::{
-    blender::{self, Blender, Made},
+    blender::{self, Blender, Made, View},
     tool,
 };
 use studio_core::{
-    AppError, ErrorCode, Finding, MediaKind, ModelInfo, ModelNormalize, Recipe, Result, Revision,
-    Severity, ToolKind, new_id, recipe::Op,
+    AppError, Cancel, ErrorCode, Finding, MediaKind, ModelInfo, ModelNormalize, ModelRender,
+    Recipe, Result, Revision, Severity, SheetTag, ToolKind, new_id, recipe::Op,
 };
-use studio_processing::{Limits, links, mesh};
+use studio_processing::{
+    Limits,
+    atlas::{self, Frame},
+    decode, links, mesh, run_recipe,
+};
 use studio_storage::{Library, Source, asset, preset, project, revision};
 
 use crate::{
     Item,
     bundle::linked,
-    pipeline::check_failed,
+    pipeline::{self, check_failed},
     scheduler::Amounts,
-    sheet::{stem, store},
+    sheet::{self, stem, store},
 };
 
 /// 동작의 길이가 이보다 다르면 알린다.
@@ -37,6 +42,17 @@ pub fn need(lib: &Library, revision_id: &str) -> Amounts {
         gpu: 1,
         ..Amounts::memory((512 << 20) + size * 32)
     }
+}
+
+/// 방향마다 그리는 데 더 드는 메모리. 크게 그린 한 장과, 줄인 그림과 시트를 함께 펴 놓는다.
+pub fn picture_need(recipe: &Recipe) -> u64 {
+    let Some(Op::ModelRender(r)) = recipe.nodes.first().map(|n| &n.op) else {
+        return 0;
+    };
+    let dots = u64::from(r.width) * u64::from(r.height);
+    let big = dots * u64::from(r.supersample).pow(2);
+    // Blender는 색을 소수로 다뤄 한 픽셀에 16바이트를 쓴다.
+    big * 32 + dots * 8 * r.directions.len() as u64
 }
 
 /// 모델을 표준 좌표로 맞춘 GLB를 새 리비전으로 만든다. GLB가 아니면 먼저 Blender로 바꾼다.
@@ -99,7 +115,6 @@ pub fn normalize(
     )
 }
 
-/// 함께 보관한 파일까지 작업 폴더에 펼쳐 Blender로 바꾼다.
 fn through(
     lib: &Library,
     from: &Revision,
@@ -107,7 +122,131 @@ fn through(
     blender: &Blender,
     item: &Item,
 ) -> Result<Made> {
-    let mut files = vec![(from.file_name.clone(), bytes.to_vec())];
+    let model = (from.file_name.clone(), bytes.to_vec());
+    let max = Limits::default().max_file_bytes;
+    with_files(lib, from, model, item, |dir, input, cancel| {
+        blender::to_glb(blender, dir, input, max, cancel)
+    })
+}
+
+/// 모델을 규격의 방향마다 그려, 한 줄에 한 방향씩 놓은 시트를 새 에셋으로 만든다. `recipe`의 첫 처리가
+/// 그리기이고, 나머지는 그린 그림을 도트로 줄이는 처리다.
+pub fn render(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    recipe: &Recipe,
+    blender: &Blender,
+    item: &Item,
+) -> Result<String> {
+    let bad = |why: &str| AppError::new(ErrorCode::InvalidInput).with_detail(why);
+    let mut recipe = recipe.clone();
+    let mut rest = recipe.clone();
+    rest.nodes.remove(0);
+    if let Some(next) = rest.nodes.first_mut() {
+        next.inputs = recipe.nodes[0].inputs.clone();
+    }
+    let Op::ModelRender(mut spec) = recipe.nodes[0].op.clone() else {
+        return Err(bad("그리는 처리로 시작하지 않습니다"));
+    };
+    spec.blender = Some(tool::probe(ToolKind::Blender, &blender.exe)?);
+    recipe.nodes[0].op = Op::ModelRender(spec.clone());
+
+    let from = lib.read(|c| revision::get(c, revision_id))?;
+    let still = mesh::without_clips(&lib.read_blob(&from.hash)?)?;
+    // VRM도 내용은 GLB다. Blender는 이름을 보고 형식을 정한다.
+    let model = (format!("{}.glb", stem(&from.file_name)), still);
+    let limits = Limits::default();
+    let views = with_files(lib, &from, model, item, |dir, input, cancel| {
+        blender::render(blender, dir, input, &spec, limits.max_file_bytes, cancel)
+    })?;
+
+    let preset_id = recipe.preset_revision_id.as_deref();
+    let preset_id = preset_id.ok_or_else(|| bad("규격이 없습니다"))?;
+    let preset = lib.read(|c| preset::get(c, preset_id))?.spec;
+    let mut palettes = HashMap::new();
+    for id in recipe.palettes() {
+        palettes.insert(id.to_owned(), pipeline::load_palette(lib, id)?);
+    }
+    let want = (
+        spec.width * spec.supersample,
+        spec.height * spec.supersample,
+    );
+    let (mut frames, mut tags) = (vec![], vec![]);
+    for (view, direction) in views.iter().zip(&spec.directions) {
+        item.cancel.check()?;
+        let image = decode(&view.png, &limits)?.image;
+        if image.dimensions() != want {
+            return Err(AppError::new(ErrorCode::ToolFailed)
+                .with_detail("Blender가 만든 그림의 크기가 다릅니다"));
+        }
+        let name = format!("still_{}", direction.as_str());
+        let at = frames.len() as u32;
+        frames.push(Frame {
+            image: run_recipe(&rest, &image, &palettes, &item.cancel)?,
+            name: name.clone(),
+            duration_ms: 1000 / preset.animation.fps,
+        });
+        tags.push(SheetTag {
+            name,
+            from: at,
+            to: at,
+        });
+    }
+    let images: Vec<_> = frames.iter().map(|f| &f.image).collect();
+    let mut findings = pipeline::check_frames(lib, &images, preset_id)?;
+    findings.extend(clipped(&spec, &views, preset.pixel_size));
+    let layout = sheet::regular(frames.len() as u32, &tags);
+    let (image, meta) = atlas::pack(&frames, &tags, &layout)?;
+    let made = sheet::Made {
+        image: &image,
+        sheet: Some(&meta),
+        mask: None,
+        file_name: &format!("{} {}방향.png", stem(&from.file_name), frames.len()),
+    };
+    let from = (&[revision_id][..], &recipe);
+    sheet::save_as_asset(lib, project_id, from, &made, &findings, item)
+}
+
+/// 그림 밖으로 나간 모양. 자동으로 줄이면 캐릭터끼리 크기가 달라지므로, 얼마나 모자라는지만 알린다.
+fn clipped(spec: &ModelRender, views: &[View], dot: u32) -> Option<Finding> {
+    let (w, h) = (f64::from(spec.width), f64::from(spec.height));
+    let over = |b: &[f64; 4]| [-b[0], -b[1], b[2] - w, b[3] - h];
+    let most = views
+        .iter()
+        .map(|v| over(&v.bounds))
+        .fold([0.0; 4], |a, b| {
+            std::array::from_fn(|i| f64::max(a[i], b[i]))
+        });
+    // 도트 반 개보다 작으면 잘려도 보이지 않는다.
+    let short = most.map(|v| if v > 0.5 { v.ceil() as u32 * dot } else { 0 });
+    let said: Vec<_> = ["왼쪽", "위", "오른쪽", "아래"]
+        .iter()
+        .zip(short)
+        .filter(|(_, n)| *n > 0)
+        .map(|(side, n)| format!("{side} {n}픽셀"))
+        .collect();
+    (!said.is_empty()).then(|| Finding {
+        rule_id: "render.clipped".into(),
+        rule_version: 1,
+        severity: Severity::Error,
+        message: format!(
+            "모델이 그림 밖으로 나갑니다: {}. 규격에서 크기를 늘리거나 1m의 픽셀 수를 줄여 다시 그려 주세요",
+            said.join(", ")
+        ),
+        evidence: serde_json::json!({ "short": short }),
+    })
+}
+
+/// 함께 보관한 파일까지 작업 폴더에 펼쳐 놓고 `work`에 폴더와 모델의 이름을 준다. 끝나면 지운다.
+fn with_files<T>(
+    lib: &Library,
+    from: &Revision,
+    model: (String, Vec<u8>),
+    item: &Item,
+    work: impl FnOnce(&Path, &str, &Cancel) -> Result<T>,
+) -> Result<T> {
+    let mut files = vec![model];
     for (name, hash) in lib.read(|c| revision::sidecars(c, &from.id))? {
         files.push((name, lib.read_blob(&hash)?));
     }
@@ -120,11 +259,8 @@ fn through(
         }
     }
     let dir = lib.root().join("work").join(new_id());
-    let made = lay_out(&dir.join("in"), &files).and_then(|()| {
-        let input = format!("in/{}", from.file_name);
-        let max = Limits::default().max_file_bytes;
-        blender::to_glb(blender, &dir, &input, max, &item.cancel)
-    });
+    let made = lay_out(&dir.join("in"), &files)
+        .and_then(|()| work(&dir, &format!("in/{}", files[0].0), &item.cancel));
     let _ = fs::remove_dir_all(&dir);
     made
 }
@@ -213,8 +349,8 @@ mod tests {
     use crate::{bundle, import::import_file, jobs::JobSpec, review, testing::Env};
     use std::path::PathBuf;
     use studio_core::{
-        Category, Decision, DecisionRequest, ImportOptions, RevisionState, SourceOrigin, ToolInfo,
-        recipe::UpAxis,
+        Category, Decision, DecisionRequest, Direction, ImportOptions, Projection, RevisionState,
+        SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
     };
 
     const KEEP: ModelNormalize = ModelNormalize {
@@ -367,16 +503,231 @@ mod tests {
         assert_eq!(spec(&picture).unwrap_err().code, ErrorCode::InvalidInput);
     }
 
+    /// 지금 프로젝트의 규격으로 그린 시트.
+    fn draw(env: &Env, id: &str, blender: &Blender) -> Revision {
+        let tool = ToolInfo {
+            kind: ToolKind::Blender,
+            path: Some(blender.exe.to_string_lossy().into_owned()),
+            version: None,
+            problem: None,
+        };
+        let spec = JobSpec::render(&env.lib, &env.project, id, tool, &blender.script).unwrap();
+        let JobSpec::Render { recipe, .. } = spec else {
+            panic!("다른 작업이다");
+        };
+        let made = render(&env.lib, &env.project, id, &recipe, blender, &env.item()).unwrap();
+        get(env, &made)
+    }
+
+    fn found(env: &Env, r: &Revision) -> Vec<Finding> {
+        env.lib.read(|c| revision::findings(c, &r.id)).unwrap()
+    }
+
+    fn change_preset(env: &Env, change: impl FnOnce(&mut StylePreset)) {
+        let mut spec = env.use_preset().spec;
+        change(&mut spec);
+        env.lib
+            .write(|tx| {
+                let p = preset::save(tx, "바꾼 규격", &spec)?;
+                project::set_preset(tx, &env.project, Some(&p.id))
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn tc_m10_02_a_model_becomes_a_sheet_with_one_row_per_direction() {
+        let env = Env::new();
+        env.use_preset();
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (asset, model) = env.import("로봇.glb", &robot("robot.glb"), mine);
+        let made = draw(&env, &model, &blender(&env));
+        assert_ne!(made.asset_id, asset, "모델과 따로 승인하고 내보낸다");
+        assert_eq!(made.file_name, "로봇 8방향.png");
+        let opened = env.lib.read(|c| asset::detail(c, &made.asset_id)).unwrap();
+        assert_eq!(opened.row.name, "로봇 8방향");
+        assert_eq!((made.width, made.height), (Some(128), Some(128 * 8)));
+        let (frames, meta) = sheet::load(&env.lib, &made.id).unwrap();
+        let names: Vec<_> = meta.unwrap().tags.into_iter().map(|t| t.name).collect();
+        assert_eq!(
+            (names[0].as_str(), names[2].as_str()),
+            ("still_S", "still_E")
+        );
+        assert!(frames.iter().all(|f| f.duration_ms == 83));
+        assert_eq!(found(&env, &made), []);
+        assert!(work_is_empty(&env));
+
+        // 무엇으로 어떻게 그렸는지 남는다. (TC-M10-03)
+        let recipe = made.recipe.unwrap();
+        let Op::ModelRender(r) = &recipe.nodes[0].op else {
+            panic!("다른 처리다");
+        };
+        assert_eq!(r.blender.as_deref(), Some("5.2.6 LTS"));
+        assert_eq!((r.elevation_deg, r.anchor), (35.264, [64.0, 116.0]));
+        assert_eq!(
+            (r.engine.as_str(), r.light.as_str()),
+            ("eevee", "top_left_soft")
+        );
+    }
+
+    #[test]
+    fn a_model_that_does_not_fit_says_how_much_is_missing() {
+        let env = Env::new();
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (_, model) = env.import("로봇.glb", &robot("robot.glb"), mine);
+        change_preset(&env, |p| {
+            p.pixel_size = 2;
+            p.camera.pixels_per_meter = 300.0;
+            p.directions = vec![Direction::S];
+        });
+        let made = draw(&env, &model, &blender(&env));
+        assert_eq!((made.width, made.height), (Some(128), Some(128)));
+        let found = found(&env, &made);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            (&*found[0].rule_id, found[0].severity),
+            ("render.clipped", Severity::Error)
+        );
+        // 도트 4.5개가 넘쳤고, 도트 하나는 2픽셀이다.
+        assert!(
+            found[0].message.contains("위 10픽셀."),
+            "{}",
+            found[0].message
+        );
+    }
+
+    #[test]
+    fn only_a_standard_glb_with_a_preset_is_drawn() {
+        let env = Env::new();
+        let mine = || Env::source(SourceOrigin::SelfMade);
+        let (_, glb) = env.import("robot.glb", &robot("robot.glb"), mine());
+        let (_, fbx) = env.import("robot.fbx", &robot("robot.fbx"), mine());
+        let tool = |problem| ToolInfo {
+            kind: ToolKind::Blender,
+            path: Some("blender.exe".into()),
+            version: None,
+            problem,
+        };
+        let why = |id: &str, problem| {
+            let script = Path::new("run.py");
+            JobSpec::render(&env.lib, &env.project, id, tool(problem), script).unwrap_err()
+        };
+        assert!(why(&glb, None).detail.unwrap().contains("규격을 먼저"));
+        env.use_preset();
+        assert!(why(&fbx, None).detail.unwrap().contains("GLB에서만"));
+        let gone = why(&glb, Some(ErrorCode::ToolMissing.into()));
+        assert_eq!(gone.code, ErrorCode::ToolMissing);
+        change_preset(&env, |p| p.canvas.width = 2049);
+        assert!(why(&glb, None).detail.unwrap().contains("2048"));
+        change_preset(&env, |p| p.camera.projection = Projection::Perspective);
+        assert!(why(&glb, None).detail.unwrap().contains("원근"));
+    }
+
+    /// 면마다 색이 다른 상자를 실제 Blender로 그린다. 실행 방법은 아래 시험과 같다.
+    #[test]
+    #[ignore = "Blender가 깔린 PC에서만 실행한다"]
+    fn tc_m10_02_real_blender_draws_the_right_side_in_every_direction() {
+        let env = Env::new();
+        change_preset(&env, |p| {
+            p.palette_revision_id = None;
+            p.camera.elevation_deg = 0.0;
+            p.directions = Direction::ALL.to_vec();
+        });
+        let mine = || Env::source(SourceOrigin::SelfMade);
+        let (_, model) = env.import("표식.glb", &robot("marker.glb"), mine());
+        let made = draw(&env, &model, &real());
+        assert_eq!(found(&env, &made), [], "반투명과 잘림이 없다");
+        let (frames, _) = sheet::load(&env.lib, &made.id).unwrap();
+        assert_eq!(frames.len(), 16);
+        // 그림에서 왼쪽 끝과 오른쪽 끝에 보이는 면의 색.
+        let sides = |i: usize| {
+            let im = &frames[i].image;
+            assert_eq!(im.get_pixel(64, 60).0[3], 255);
+            let seen: Vec<_> = (0..128).filter(|x| im.get_pixel(*x, 60).0[3] > 0).collect();
+            [seen[1], seen[seen.len() - 2]].map(|x| {
+                let on = im.get_pixel(x, 60).0.map(|v| v > 120);
+                match [on[0], on[1], on[2]] {
+                    [true, false, false] => "앞",
+                    [false, true, false] => "뒤",
+                    [false, false, true] => "왼쪽",
+                    [true, true, false] => "오른쪽",
+                    _ => panic!("{i}번 방향에 모르는 색"),
+                }
+            })
+        };
+        let quarter = [
+            ("앞", "앞"),
+            ("오른쪽", "오른쪽"),
+            ("뒤", "뒤"),
+            ("왼쪽", "왼쪽"),
+        ];
+        for (i, (a, b)) in quarter.iter().enumerate() {
+            assert_eq!(sides(i * 4), [*a, *b], "{i}");
+            // 사이의 방향에서는 다음 면이 왼쪽에 보인다.
+            for between in 1..4 {
+                let next = quarter[(i + 1) % 4].0;
+                assert_eq!(sides(i * 4 + between), [next, *a], "{i} {between}");
+            }
+        }
+        // 바닥은 모든 방향에서 기준점의 높이에 있고, 가운데는 기준점의 가로 위치에 있다.
+        for f in &frames {
+            let filled = |x: u32, y: u32| f.image.get_pixel(x, y).0[3] > 0;
+            assert!(filled(64, 115) && !filled(64, 116), "{}", f.name);
+            let row: Vec<_> = (0..128).filter(|x| filled(*x, 60)).collect();
+            assert!(
+                (row[0] + row[row.len() - 1] + 1).abs_diff(128) <= 1,
+                "{}",
+                f.name
+            );
+        }
+
+        // 기록한 그대로 다시 그리면 크기와 자리가 같다. (TC-M10-03)
+        let recipe = made.recipe.clone().unwrap();
+        let again = render(
+            &env.lib,
+            &env.project,
+            &model,
+            &recipe,
+            &real(),
+            &env.item(),
+        )
+        .unwrap();
+        let again = get(&env, &again);
+        assert_eq!(again.recipe, made.recipe);
+        let old = sheet::meta(&env.lib, &made.id).unwrap();
+        assert_eq!(sheet::meta(&env.lib, &again.id).unwrap(), old);
+
+        // 동작이 든 모델도 기본 자세로 그린다.
+        let mut bent = robot("robot.glb");
+        let len = u32::from_le_bytes(*bent[12..].first_chunk().unwrap()) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&bent[20..20 + len]).unwrap();
+        for clip in json["animations"].as_array().unwrap() {
+            let keys = &json["accessors"][clip["samplers"][0]["output"].as_u64().unwrap() as usize];
+            let view = &json["bufferViews"][keys["bufferView"].as_u64().unwrap() as usize];
+            let at = 28 + len + view["byteOffset"].as_u64().unwrap() as usize;
+            for (i, v) in [0.0f32, 0.0, 0.6, 0.8].iter().enumerate() {
+                bent[at + i * 4..][..4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        let (_, straight) = env.import("곧은.glb", &robot("robot.glb"), mine());
+        let (_, bent) = env.import("굽은.glb", &bent, mine());
+        let [a, b] = [straight, bent].map(|id| draw(&env, &id, &real()).hash);
+        assert_eq!(a, b);
+    }
+
+    fn real() -> Blender {
+        let exe = std::env::var_os("STUDIO_BLENDER").expect("STUDIO_BLENDER가 필요합니다");
+        Blender {
+            exe: exe.into(),
+            script: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/blender/run.py"),
+        }
+    }
+
     /// 같은 로봇의 네 형식을 실제 Blender로 바꾼다. 실행: `STUDIO_BLENDER`에 blender.exe의 경로를 적고
     /// `cargo test -p studio-workflow real_blender -- --ignored`.
     #[test]
     #[ignore = "Blender가 깔린 PC에서만 실행한다"]
     fn tc_m07_01_real_blender_reads_and_writes_the_same_robot() {
-        let exe = std::env::var_os("STUDIO_BLENDER").expect("STUDIO_BLENDER가 필요합니다");
-        let blender = Blender {
-            exe: exe.into(),
-            script: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/blender/run.py"),
-        };
+        let blender = real();
         let with = [
             ("robot.gltf", &["robot.bin", "robot.png"][..]),
             ("robot.fbx", &["robot.png"]),

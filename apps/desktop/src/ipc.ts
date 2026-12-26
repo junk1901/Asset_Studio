@@ -166,6 +166,8 @@ export const ipc = {
     revisionId: string,
     options: ModelNormalize,
   ) => call<string>("model_normalize", { projectId, revisionId, options }),
+  modelRender: (projectId: string, revisionId: string) =>
+    call<string>("model_render", { projectId, revisionId }),
   soundOgg: (projectId: string, revisionIds: string[], quality: number) =>
     call<string>("sound_ogg", { projectId, revisionIds, quality }),
   svgRaster: (projectId: string, revisionId: string, side: number) =>

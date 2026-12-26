@@ -93,17 +93,21 @@ export function useAction() {
 }
 
 /** 결과 하나를 만드는 작업을 시작하고, 저장되면 `onSaved`에 새 리비전을 알린다. */
-export function useRevisionJob(onSaved: (revisionId: string) => void) {
+export function useRevisionJob(
+  onSaved: (revisionId: string, assetId: string | null) => void,
+) {
   const [jobId, setJobId] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   const item = useItems(jobId).data?.[0];
-  const saved =
+  const output =
     item?.state === "succeeded" && item.output?.kind === "revision"
-      ? item.output.revision_id
+      ? item.output
       : null;
+  const saved = output?.revision_id;
+  const asset = output?.asset_id ?? null;
   useEffect(() => {
-    if (saved) onSaved(saved);
-  }, [saved, onSaved]);
+    if (saved) onSaved(saved, asset);
+  }, [saved, asset, onSaved]);
   const failed = item?.state === "failed";
   return {
     working: busy || (jobId !== null && !saved && !failed),

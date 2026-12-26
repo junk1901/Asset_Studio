@@ -2,13 +2,50 @@
 
 use std::{
     env, fs,
+    io::Write,
     os::windows::fs::OpenOptionsExt,
     process::{Command, exit},
     thread::sleep,
     time::Duration,
 };
 
+use flate2::{Compression, Crc, write::ZlibEncoder};
+use serde_json::Value;
+
 const LONG: Duration = Duration::from_secs(60);
+
+/// 가장자리가 투명하고 가운데가 번호마다 다른 색인 PNG.
+fn picture(w: u32, h: u32, i: u8) -> Vec<u8> {
+    let mut rows = vec![];
+    for y in 0..h {
+        rows.push(0);
+        for x in 0..w {
+            let edge = x < w / 4 || x >= w - w / 4 || y < h / 8 || y >= h - h / 8;
+            rows.extend(if edge {
+                [0; 4]
+            } else {
+                [250 - i * 12, 60, i * 12, 255]
+            });
+        }
+    }
+    let mut zip = ZlibEncoder::new(vec![], Compression::fast());
+    zip.write_all(&rows).expect("압축");
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let head = [&w.to_be_bytes()[..], &h.to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+    for (kind, data) in [
+        ("IHDR", head),
+        ("IDAT", zip.finish().expect("압축")),
+        ("IEND", vec![]),
+    ] {
+        let part = [kind.as_bytes(), &data].concat();
+        let mut crc = Crc::new();
+        crc.update(&part);
+        png.extend((data.len() as u32).to_be_bytes());
+        png.extend(part);
+        png.extend(crc.sum().to_be_bytes());
+    }
+    png
+}
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -26,18 +63,34 @@ fn main() {
         }
         // 받은 모델과 상관없이 정해진 GLB를 만든다. 모델에 든 낱말을 보고 실패하기도 한다.
         Some("-b") if args[1] == "--factory-startup" => {
-            let job = fs::read_to_string(after("--").expect("--")).expect("job.json");
-            let value = |key: &str| {
-                let at = job.find(&format!("\"{key}\":\"")).expect("값") + key.len() + 4;
-                job[at..].split('"').next().expect("값")
-            };
+            let job = fs::read(after("--").expect("--")).expect("job.json");
+            let job: Value = serde_json::from_slice(&job).expect("job.json");
+            let value = |key: &str| job[key].as_str().expect("값");
             let input = fs::read(value("input")).expect("입력");
             let has = |word: &str| input.windows(word.len()).any(|w| w == word.as_bytes());
             if has("broken") {
                 fs::write("result.json", r#"{"error":"까닭"}"#).expect("결과");
                 exit(1);
             }
-            if !has("silent") {
+            if has("silent") {
+                return;
+            }
+            if value("kind") == "render_views" {
+                let number = |key: &str| job[key].as_u64().expect("값") as u32;
+                let [w, h, times] = ["width", "height", "supersample"].map(number);
+                let turns = job["azimuths_deg"].as_array().expect("각도").len();
+                fs::create_dir_all(value("output")).expect("폴더");
+                for i in 0..turns - usize::from(has("missing")) {
+                    let png = picture(w * times, h * times, i as u8);
+                    fs::write(format!("{}/{i:02}.png", value("output")), png).expect("그림");
+                }
+                // 1m를 크게 그리라고 하면 위쪽이 그림 밖으로 나간 척한다.
+                let over = job["pixels_per_meter"].as_f64().expect("값") > 100.0;
+                let top = if over { -4.5 } else { 1.0 };
+                let bounds = vec![[1.0, top, f64::from(w) - 1.0, f64::from(h) - 1.0]; turns];
+                let done = serde_json::json!({ "bounds": bounds }).to_string();
+                fs::write("result.json", done).expect("결과");
+            } else {
                 let glb = include_bytes!("../../../tests/fixtures/model/robot.glb");
                 fs::write(value("output"), glb).expect("GLB");
                 let seen = r#"{"seen":{"meshes":2,"vertices":16,"faces":12,"triangles":24,"materials":["나무","몸"],"bones":2,"clips":["idle","walk"]}}"#;
