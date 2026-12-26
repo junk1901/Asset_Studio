@@ -144,7 +144,7 @@
 |---|---|---|
 | Depth Anything V2 Small | Apache-2.0 | **기본.** ONNX 99MB, int8 27MB |
 | Depth Anything V2 Base 이상 | CC BY-NC 4.0 | 제외 |
-| Depth Anything 3 SMALL·BASE | Apache-2.0 | 여러 뷰와 카메라 자세까지 다룸. ONNX 변환이 확인되면 교체 후보 |
+| Depth Anything 3 SMALL·BASE | Apache-2.0 | 여러 뷰와 카메라 자세까지 다룸. ONNX 파일이 나와 교체 후보 |
 | DSINE | 비상업 | 제외 |
 | MoGe | 가중치 비상업 | 제외 |
 | StableNormal, Lotus, Marigold | 사용 가능 | 3.5GB 이상, CPU 우선 원칙에 맞지 않아 보류 |
@@ -197,7 +197,7 @@ GNM 소스에서 확인한 점은 다음과 같다. 계산은 `기준 형태 + �
 
 ## 13. 남은 의문
 
-1. 만화풍 그림에서 Depth Anything V2 Small의 품질
+1. 만화풍 그림에서 Depth Anything V2 Small의 품질 → [잰 결과](geometry-map-pipeline.md#품질)
 2. 780M에서 EEVEE 배경 렌더링과 ONNX GPU 가속의 속도
 3. 각 서비스의 `left`가 대상 기준인지 화면 기준인지
 4. 서비스별 상업 이용 약관

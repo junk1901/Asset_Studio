@@ -3,13 +3,14 @@
 use std::{fs, path::PathBuf, sync::Arc};
 
 use studio_core::{
-    Category, ImportOptions, JobKind, JobState, PresetRevision, Recipe, SourceInfo, SourceOrigin,
-    StylePreset,
+    Category, Decision, DecisionRequest, ExportItemRequest, ExportRequest, ExportUsage,
+    ImportOptions, JobKind, JobState, PresetRevision, Recipe, Revision, SourceInfo, SourceOrigin,
+    StylePreset, new_id,
 };
 use studio_processing::{Rgba, RgbaImage, encode_png};
 use studio_storage::{Library, asset, job, preset, project, revision};
 
-use crate::{Item, import::import_file, pipeline};
+use crate::{Item, export, import::import_file, pipeline, review};
 
 pub struct Env {
     pub dir: tempfile::TempDir,
@@ -222,4 +223,60 @@ pub fn fake_tool() -> PathBuf {
         .map(|d| d.join("examples/fake_tool.exe"))
         .find(|p| p.is_file())
         .expect("cargo build -p studio-adapters --example fake_tool")
+}
+
+/// Windows에 들어 있는 실행 라이브러리와, 세 색의 평균을 내는 작은 모델로 흐름만 확인한다.
+/// 진짜 모델은 사용자가 승인해야 받을 수 있다.
+pub fn tiny() -> Option<crate::matte::ModelFiles> {
+    let system = std::env::var_os("SystemRoot")?;
+    let library = std::path::Path::new(&system).join(r"System32\onnxruntime.dll");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    library.is_file().then(|| crate::matte::ModelFiles {
+        library,
+        model: root.join("../../tests/fixtures/onnx/mean.onnx"),
+        name: "평균".into(),
+        sha256: "493ad4fea5d2830c7b60bdac6807056757c1d9b01fb02e0d3770ffeeb8fb0b78".into(),
+    })
+}
+
+/// 승인하고 내보낸다. 목록에 적힌 것과 폴더를 돌려준다.
+pub fn export_one(env: &Env, made: &Revision) -> (serde_json::Value, PathBuf) {
+    let decision = DecisionRequest {
+        revision_id: made.id.clone(),
+        project_id: env.project.clone(),
+        decision: Decision::Approved,
+        note: String::new(),
+        waived_rules: vec![],
+    };
+    review::decide(&env.lib, &decision).unwrap();
+    let out = env.dir.path().join(new_id());
+    fs::create_dir(&out).unwrap();
+    let request = ExportRequest {
+        project_id: env.project.clone(),
+        target_dir: out.to_string_lossy().into_owned(),
+        usage: ExportUsage::Commercial,
+        items: vec![ExportItemRequest {
+            revision_id: made.id.clone(),
+            path: None,
+        }],
+    };
+    let hash = export::plan(&env.lib, &request).unwrap().plan_hash;
+    export::run(&env.lib, &request, &hash, false, &env.item()).unwrap();
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/verify_export.py"
+    );
+    let python = std::process::Command::new("python")
+        .args(["-I", script])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        python.status.success(),
+        "{}",
+        String::from_utf8_lossy(&python.stdout)
+    );
+    let manifest = fs::read(out.join("asset-studio-manifest.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    (manifest["items"][0].take(), out)
 }

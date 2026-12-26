@@ -324,12 +324,25 @@ fn write_item(
         return entry(lib, i, work, &bytes, ("audio", json!(audio)), None);
     }
     let image = load_image(lib, &i.revision_id)?;
-    // 모델에서 잰 참고 그림은 16비트 값을 지키도록 저장한 그대로 내보낸다.
-    let measured = match r.recipe.as_ref().map(|r| &r.nodes[0].op) {
-        Some(Op::ModelRender(view)) if view.look != RenderLook::Color => Some(view),
+    // 참고 그림은 16비트 값을 지키도록 저장한 그대로 내보낸다. 모델에서 잰 것과 그림에서 짐작한 것을 구분한다.
+    let nodes = r.recipe.as_ref().map_or(&[][..], |r| &r.nodes);
+    let measured = match nodes.first().map(|n| &n.op) {
+        Some(Op::ModelRender(view)) if view.look != RenderLook::Color => {
+            Some((view.look, json!({ "provenance": "rendered", "view": view })))
+        }
+        Some(Op::DepthEstimate(model)) => {
+            let look = match nodes.len() {
+                1 => RenderLook::Depth,
+                _ => RenderLook::Normal,
+            };
+            Some((
+                look,
+                json!({ "provenance": "estimated", "look": look, "depth_scale": "relative", "model": model }),
+            ))
+        }
         _ => None,
     };
-    let png = match measured {
+    let png = match &measured {
         Some(_) => lib.read_blob(&r.hash)?,
         None => encode_png(&image)?,
     };
@@ -354,14 +367,14 @@ fn write_item(
     };
     let anchor = lib.read(|c| anchor(c, &r, &request.project_id, size))?;
     // 깊이와 표면 방향은 색이 아니라 값이다.
-    let color_space = match measured.map(|view| view.look) {
+    let color_space = match measured.as_ref().map(|m| m.0) {
         Some(RenderLook::Depth | RenderLook::Normal) => "linear",
         _ => "srgb",
     };
     let about = json!({ "width": image.width(), "height": image.height(), "color_space": color_space, "alpha": "straight" });
     let mut entry = entry(lib, i, work, &png, ("image", about), anchor)?;
-    if let Some(view) = measured {
-        entry["geometry"] = json!({ "provenance": "rendered", "view": view });
+    if let Some((_, geometry)) = measured {
+        entry["geometry"] = geometry;
     }
     if let Some(meta) = &sheet {
         entry["sheet"] = json!({

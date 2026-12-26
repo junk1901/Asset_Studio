@@ -123,12 +123,13 @@ pub fn tool_reset(s: S, kind: ToolKind) -> Result<()> {
 
 /// 사용자가 목록을 보고 승인한 파일을 받는다.
 #[tauri::command(async)]
-pub fn background_download(s: S, approved: Vec<String>) -> Result<String> {
+pub fn model_download(s: S, approved: Vec<String>, depth: bool) -> Result<String> {
     let jobs = s.jobs()?;
     s.change_settings(|all| all.approve(approved))?;
     jobs.submit(&JobSpec::Download {
         folder: s.models(),
         approved: s.settings().approved,
+        depth,
     })
 }
 
@@ -526,8 +527,20 @@ pub fn svg_raster(s: S, project_id: String, revision_id: String, side: u32) -> R
 
 #[tauri::command(async)]
 pub fn background_remove(s: S, project_id: String, revision_ids: Vec<String>) -> Result<String> {
-    let files = ModelFiles::find(&s.models())?;
+    let files = ModelFiles::find(&s.models(), studio_adapters::model::background())?;
     let spec = JobSpec::remove_background(&*s.library()?, &project_id, &revision_ids, files)?;
+    s.jobs()?.submit(&spec)
+}
+
+#[tauri::command(async)]
+pub fn depth_estimate(
+    s: S,
+    project_id: String,
+    revision_id: String,
+    look: RenderLook,
+) -> Result<String> {
+    let files = ModelFiles::find(&s.models(), studio_adapters::model::depth())?;
+    let spec = JobSpec::estimate(&*s.library()?, &project_id, &revision_id, look, files)?;
     s.jobs()?.submit(&spec)
 }
 

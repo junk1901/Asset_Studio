@@ -69,6 +69,8 @@ pub enum Op {
     SheetAseprite(SheetAseprite),
     SvgRaster(SvgRaster),
     BackgroundRemove(BackgroundRemove),
+    DepthEstimate(DepthEstimate),
+    NormalFromDepth(NormalFromDepth),
     ReferenceAlign(ReferenceAlign),
     OggEncode(OggEncode),
     ModelNormalize(ModelNormalize),
@@ -117,6 +119,10 @@ params! {
     SvgRaster { side: u32 }
     /// 모델로 배경을 투명하게 한다. 어떤 모델이었는지 파일의 해시로 남긴다.
     BackgroundRemove { model: String, sha256: String }
+    /// 모델이 그림 한 장에서 짐작한 깊이. 가까울수록 크고, 실제 거리는 모른다.
+    DepthEstimate { model: String, sha256: String }
+    /// 짐작한 깊이의 기울기로 구한 면의 방향. `strength`는 대상의 긴 변에 견준 두께로 친 값이다.
+    NormalFromDepth { strength: f64 }
     /// 묶음의 다른 그림과 키, 발 위치, 캔버스를 맞춘다. 원본의 점 `(x, y)`는 한 변이 `side`인 그림의
     /// `(left + x·scale, top + y·scale)`로 간다. `scale`이 1보다 크면 키운 것이다. `cut`이면 단색 배경을 지웠다.
     ReferenceAlign { side: u32, scale: f64, left: f64, top: f64, cut: bool }
@@ -200,6 +206,9 @@ const INPUT: &str = "$input";
 /// 참고 그림 한 장의 긴 변(픽셀).
 const REFERENCE_SIDE: u32 = 1024;
 
+/// 캐릭터 모델에서 잰 면의 방향과 견주어 가장 가까웠던 값.
+const NORMAL_STRENGTH: f64 = 0.15;
+
 fn clean(p: &StylePreset) -> Op {
     Op::AlphaClean(AlphaClean {
         threshold: p.alpha.threshold,
@@ -231,6 +240,26 @@ impl Recipe {
             }],
             tools: vec![Tool::native()],
         }
+    }
+
+    /// 그림에서 짐작한 깊이나 면의 방향. 다른 `look`은 짐작할 수 없다.
+    pub fn estimate(look: RenderLook, model: &str, sha256: &str) -> Result<Self> {
+        let depth = Op::DepthEstimate(DepthEstimate {
+            model: model.into(),
+            sha256: sha256.into(),
+        });
+        let normal = Op::NormalFromDepth(NormalFromDepth {
+            strength: NORMAL_STRENGTH,
+        });
+        let ops = match look {
+            RenderLook::Depth => vec![("depth", depth)],
+            RenderLook::Normal => vec![("depth", depth), ("normal", normal)],
+            RenderLook::Color | RenderLook::Clay => {
+                return Err(AppError::new(ErrorCode::InvalidInput)
+                    .with_detail("그림에서는 깊이와 표면 방향만 뽑을 수 있습니다"));
+            }
+        };
+        Ok(Self::chain(None, ops))
     }
 
     /// 프리셋 규격에 맞추는 기본 변환(P01).
@@ -283,7 +312,7 @@ impl Recipe {
                 ),
             ));
         }
-        Self::chain(preset_revision_id, ops)
+        Self::chain(Some(preset_revision_id), ops)
     }
 
     /// 규격과 같은 각도와 자리에서 크게 그린 참고 그림. 도트로 줄이지 않는다.
@@ -292,7 +321,7 @@ impl Recipe {
         render.look = look;
         render.supersample = (REFERENCE_SIDE / render.width.max(render.height)).max(1);
         Self::chain(
-            preset_revision_id,
+            Some(preset_revision_id),
             vec![("render", Op::ModelRender(render))],
         )
     }
@@ -341,11 +370,11 @@ impl Recipe {
             let big = resize(p.canvas.width, p.canvas.height, p.scale.method);
             ops.push(("dots", big));
         }
-        Self::chain(preset_revision_id, ops)
+        Self::chain(Some(preset_revision_id), ops)
     }
 
     /// 앞의 결과를 다음 처리에 차례로 넘긴다.
-    fn chain(preset_revision_id: &str, ops: Vec<(&str, Op)>) -> Self {
+    fn chain(preset_revision_id: Option<&str>, ops: Vec<(&str, Op)>) -> Self {
         let mut from = INPUT.to_owned();
         let nodes = ops
             .into_iter()
@@ -361,7 +390,7 @@ impl Recipe {
             .collect();
         Self {
             schema_version: 1,
-            preset_revision_id: Some(preset_revision_id.into()),
+            preset_revision_id: preset_revision_id.map(Into::into),
             nodes,
             tools: vec![Tool::native()],
         }
@@ -490,7 +519,7 @@ mod tests {
             right: 1,
             bottom: 1,
         };
-        let whole = |ops| Recipe::chain("p", ops).whole_dot();
+        let whole = |ops| Recipe::chain(Some("p"), ops).whole_dot();
         assert_eq!(whole(vec![("scale", resize(384, 256))]), Some(1));
         assert_eq!(
             whole(vec![

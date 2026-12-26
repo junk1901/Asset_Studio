@@ -228,7 +228,8 @@ const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.cr
        r.seq, r.id, r.state, b.format, b.size, m.width, m.height,
        (SELECT id FROM revision o WHERE o.asset_id = a.id AND o.deleted_at IS NULL
           AND (o.recipe_json IS NULL OR o.recipe_json ->> '$.nodes[0].type' LIKE 'sheet!_%' ESCAPE '!'
-               OR o.recipe_json ->> '$.nodes[0].type' IN ('svg_raster', 'background_remove', 'model_render'))
+               OR o.recipe_json ->> '$.nodes[0].type' IN ('svg_raster', 'background_remove', 'model_render',
+                                                            'depth_estimate'))
         ORDER BY o.seq DESC LIMIT 1),
        (SELECT json_group_array(g.name ORDER BY g.name) FROM asset_tag t
           JOIN tag g ON g.id = t.tag_id WHERE t.asset_id = a.id)

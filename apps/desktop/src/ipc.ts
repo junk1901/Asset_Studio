@@ -37,6 +37,7 @@ import type { ReferenceCheck } from "./bindings/ReferenceCheck";
 import type { ReferencePlace } from "./bindings/ReferencePlace";
 import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { RenderChoice } from "./bindings/RenderChoice";
+import type { RenderLook } from "./bindings/RenderLook";
 import type { ResourceLimits } from "./bindings/ResourceLimits";
 import type { Revision } from "./bindings/Revision";
 import type { Rights } from "./bindings/Rights";
@@ -126,8 +127,10 @@ export const ipc = {
   settingsGet: () => call<SettingsView>("settings_get"),
   settingsLimits: (limits: ResourceLimits) =>
     call<null>("settings_limits", { limits }),
-  backgroundDownload: (approved: string[]) =>
-    call<string>("background_download", { approved }),
+  modelDownload: (approved: string[], depth: boolean) =>
+    call<string>("model_download", { approved, depth }),
+  depthEstimate: (projectId: string, revisionId: string, look: RenderLook) =>
+    call<string>("depth_estimate", { projectId, revisionId, look }),
   backgroundRemove: (projectId: string, revisionIds: string[]) =>
     call<string>("background_remove", { projectId, revisionIds }),
   serviceList: () => call<ServiceInfo[]>("service_list"),

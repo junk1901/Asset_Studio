@@ -477,18 +477,17 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
 mod tests {
     use super::*;
     use crate::{
-        bundle, export,
+        bundle,
         import::import_file,
         jobs::{JobSpec, Jobs},
         license, review,
-        testing::Env,
+        testing::{Env, export_one},
     };
     use std::{path::PathBuf, sync::mpsc, time::Duration};
     use studio_core::{
-        Canvas, Category, ClipChoice, Decision, DecisionRequest, Direction, ExportItemRequest,
-        ExportRequest, ExportUsage, ImportOptions, JobItem, JobOutput, JobState, NodeState,
-        Projection, RenderChoice, RevisionState, SourceInfo, SourceOrigin, StylePreset, ToolInfo,
-        recipe::UpAxis,
+        Canvas, Category, ClipChoice, Decision, DecisionRequest, Direction, ImportOptions, JobItem,
+        JobOutput, JobState, NodeState, Projection, RenderChoice, RevisionState, SourceInfo,
+        SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
     };
 
     use studio_storage::rusqlite::Connection;
@@ -857,48 +856,6 @@ mod tests {
         let sql = "SELECT input_revision_id FROM revision_input WHERE revision_id = ?1 LIMIT 1";
         let one = |c: &Connection| Ok(c.query_row(sql, [&sheet.id], |r| r.get(0))?);
         env.lib.read(one).unwrap()
-    }
-
-    /// 승인하고 내보낸다. 목록에 적힌 것과 폴더를 돌려준다.
-    fn export_one(env: &Env, made: &Revision) -> (serde_json::Value, PathBuf) {
-        let decision = DecisionRequest {
-            revision_id: made.id.clone(),
-            project_id: env.project.clone(),
-            decision: Decision::Approved,
-            note: String::new(),
-            waived_rules: vec![],
-        };
-        review::decide(&env.lib, &decision).unwrap();
-        let out = env.dir.path().join(new_id());
-        fs::create_dir(&out).unwrap();
-        let request = ExportRequest {
-            project_id: env.project.clone(),
-            target_dir: out.to_string_lossy().into_owned(),
-            usage: ExportUsage::Commercial,
-            items: vec![ExportItemRequest {
-                revision_id: made.id.clone(),
-                path: None,
-            }],
-        };
-        let hash = export::plan(&env.lib, &request).unwrap().plan_hash;
-        export::run(&env.lib, &request, &hash, false, &env.item()).unwrap();
-        let script = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../scripts/verify_export.py"
-        );
-        let python = std::process::Command::new("python")
-            .args(["-I", script])
-            .arg(&out)
-            .output()
-            .unwrap();
-        assert!(
-            python.status.success(),
-            "{}",
-            String::from_utf8_lossy(&python.stdout)
-        );
-        let manifest = fs::read(out.join("asset-studio-manifest.json")).unwrap();
-        let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
-        (manifest["items"][0].take(), out)
     }
 
     #[test]

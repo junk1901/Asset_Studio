@@ -65,6 +65,7 @@ import { ALPHA, PresetDialog, SCALE } from "./preset";
 import {
   AsepritePanel,
   BackgroundPanel,
+  DepthPanel,
   Player,
   SheetPanel,
   useSheet,
@@ -332,6 +333,16 @@ function Detail(
           project={project}
           revision={right}
           onSaved={pick}
+        />
+      )}
+      {image && right.format !== "svg" && (
+        <DepthPanel
+          key={`depth${right.id}`}
+          project={project}
+          revision={right}
+          onMade={(id) =>
+            go({ at: "asset", ids: [id], index: 0, review: false })
+          }
         />
       )}
       {image && (

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Project } from "./bindings/Project";
+import type { RenderLook } from "./bindings/RenderLook";
 import type { Revision } from "./bindings/Revision";
 import type { SheetMeta } from "./bindings/SheetMeta";
 import { useAction, useRevisionJob } from "./data";
@@ -266,6 +267,55 @@ export function BackgroundPanel(props: {
       >
         배경 지우기
       </button>
+    </section>
+  );
+}
+
+/** 그림 한 장에서 앞뒤를 짐작한 참고 그림을 새 에셋으로 만든다. */
+export function DepthPanel(props: {
+  project: Project;
+  revision: Revision;
+  /** 새 에셋을 연다. */
+  onMade: (assetId: string) => void;
+}) {
+  const { project, revision, onMade } = props;
+  const { working, error, start } = useRevisionJob((_, asset) => {
+    if (asset) onMade(asset);
+  });
+  const { data } = useQuery({
+    queryKey: ["settings"],
+    queryFn: ipc.settingsGet,
+  });
+  const sheet = useSheet(revision.id);
+  const ready = data?.depth.every((f) => f.ready) ?? false;
+  if (sheet.data !== null) return null;
+  const make = (look: RenderLook, name: string) => (
+    <button
+      type="button"
+      className="btn"
+      disabled={working || !ready}
+      onClick={() =>
+        start(() => ipc.depthEstimate(project.id, revision.id, look))
+      }
+    >
+      {name}
+    </button>
+  );
+  return (
+    <section className="panel space-y-2">
+      <h2>깊이 뽑기</h2>
+      <p>
+        {!ready
+          ? "쓰려면 설정에서 깊이 뽑기에 쓸 AI 모델을 먼저 받아 주세요."
+          : working
+            ? "AI가 앞뒤를 짐작하고 있습니다. 몇 초 걸립니다."
+            : "AI가 가깝고 먼 곳을 짐작해 참고 그림을 새로 만듭니다. 배경을 먼저 지우면 더 잘 나옵니다."}
+      </p>
+      <ErrorBox error={error} />
+      <div className="flex flex-wrap gap-2">
+        {make("depth", "깊이 그림 만들기")}
+        {make("normal", "표면 방향 그림 만들기")}
+      </div>
     </section>
   );
 }

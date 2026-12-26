@@ -25,7 +25,7 @@ use studio_storage::{Library, asset, job, paid, preset, project, revision};
 use crate::{
     Item, Report,
     bundle::Unit,
-    export, generate,
+    depth, export, generate,
     graph::{self, Graph, PixelNodes},
     import::{self, import_file},
     matte::{self, ModelFiles},
@@ -112,6 +112,13 @@ pub enum JobSpec {
         /// 이 PC에서 찾은 파일. 화면에서 받지 않는다.
         files: ModelFiles,
     },
+    /// 그림에서 깊이나 면의 방향을 짐작한다.
+    Estimate {
+        project_id: String,
+        input: PipelineInput,
+        look: RenderLook,
+        files: ModelFiles,
+    },
     /// 묶음의 그림을 모두 같은 키와 발 위치로 맞춘다.
     Align {
         project_id: String,
@@ -127,10 +134,13 @@ pub enum JobSpec {
         /// 사용자가 보고 승인한 금액. 이보다 비싸면 보내지 않는다.
         approved_micros: u64,
     },
-    /// 배경 제거에 필요한 파일을 받는다. 승인한 해시가 아니면 요청하지 않는다.
+    /// 배경 제거나 깊이에 필요한 파일을 받는다. 승인한 해시가 아니면 요청하지 않는다.
     Download {
         folder: PathBuf,
         approved: BTreeSet<String>,
+        /// 배경 제거가 아니라 깊이에 쓸 파일.
+        #[serde(default)]
+        depth: bool,
     },
     Graph {
         project_id: String,
@@ -364,6 +374,22 @@ impl JobSpec {
         })
     }
 
+    /// 그림 한 장에서 깊이나 면의 방향을 짐작하는 작업.
+    pub fn estimate(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        look: RenderLook,
+        files: ModelFiles,
+    ) -> Result<Self> {
+        Ok(Self::Estimate {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            look,
+            files,
+        })
+    }
+
     /// 묶음의 그림을 맞추는 작업. 전에 맞춘 그림이 아니라 그 바탕에서 다시 시작한다.
     pub fn align(lib: &Library, set_id: &str) -> Result<Self> {
         lib.read(|c| {
@@ -423,6 +449,7 @@ impl JobSpec {
             | Self::Model { .. }
             | Self::Render { .. }
             | Self::Align { .. }
+            | Self::Estimate { .. }
             | Self::RemoveBackground { .. } => JobKind::Pipeline,
             Self::Download { .. } => JobKind::Maintenance,
             Self::Generate { .. } => JobKind::Generate,
@@ -446,6 +473,7 @@ impl JobSpec {
             | Self::Model { project_id, .. }
             | Self::Render { project_id, .. }
             | Self::Align { project_id, .. }
+            | Self::Estimate { project_id, .. }
             | Self::RemoveBackground { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         })
@@ -459,7 +487,7 @@ impl JobSpec {
             | Self::RemoveBackground { inputs, .. } => {
                 inputs.iter().map(|i| i.label.clone()).collect()
             }
-            Self::Download { .. } => model::background().map(|f| f.name.to_owned()).into(),
+            Self::Download { depth, .. } => remote(*depth).map(|f| f.name.to_owned()).into(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
             Self::Generate { request, .. } => vec![generate::title(&request.prompt, "생성한 그림")],
             Self::SheetPack { name, .. } | Self::Align { name, .. } => vec![name.clone()],
@@ -468,7 +496,8 @@ impl JobSpec {
             | Self::SheetAseprite { input, .. }
             | Self::SvgRaster { input, .. }
             | Self::Model { input, .. }
-            | Self::Render { input, .. } => {
+            | Self::Render { input, .. }
+            | Self::Estimate { input, .. } => {
                 vec![input.label.clone()]
             }
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
@@ -496,6 +525,9 @@ impl JobSpec {
                 need
             }
             Self::RemoveBackground { .. } => matte::need(),
+            Self::Estimate { input, .. } => lib
+                .read(|c| revision::get(c, &input.revision_id))
+                .map_or(Amounts::memory(0), |r| depth::need(lib, &r.hash)),
             Self::Align { views, .. } => reference::need(lib, views),
             Self::Download { .. } | Self::Generate { .. } => Amounts {
                 network: 1,
@@ -581,6 +613,12 @@ impl JobSpec {
                 inputs,
                 files,
             } => matte::remove(lib, project_id, &inputs[index].revision_id, files, item).map(drop),
+            Self::Estimate {
+                project_id,
+                input,
+                look,
+                files,
+            } => depth::estimate(lib, project_id, &input.revision_id, *look, files, item).map(drop),
             Self::Align { set_id, views, .. } => {
                 reference::align(lib, set_id, views, item).map(drop)
             }
@@ -593,8 +631,12 @@ impl JobSpec {
                 let provider = services.connect(request.service)?;
                 generate::run(lib, &*provider, (project_id, *category), request, item).map(drop)
             }
-            Self::Download { folder, approved } => {
-                let file = &model::background()[index];
+            Self::Download {
+                folder,
+                approved,
+                depth,
+            } => {
+                let file = &remote(*depth)[index];
                 file.approved(approved)?.fetch(folder, &item.cancel)?;
                 let output = JobOutput::Model {
                     name: file.name.to_owned(),
@@ -604,6 +646,15 @@ impl JobSpec {
             Self::Graph { .. } => Err(AppError::new(ErrorCode::Internal)
                 .with_detail("그래프는 항목으로 나눠 실행하지 않습니다")),
         }
+    }
+}
+
+/// 받을 파일. 깊이 모델이거나 배경 제거 모델이다.
+fn remote(depth: bool) -> [model::Remote; 2] {
+    if depth {
+        model::depth()
+    } else {
+        model::background()
     }
 }
 
@@ -1097,6 +1148,7 @@ mod tests {
         let spec = JobSpec::Download {
             folder: folder.clone(),
             approved: BTreeSet::new(),
+            depth: true,
         };
         let id = jobs.submit(&spec).unwrap();
         assert_eq!(wait(&rx).state, JobState::Failed);

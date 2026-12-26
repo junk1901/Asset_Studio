@@ -250,17 +250,23 @@ export const LOOK_USE: Record<RenderLook, string> = {
   normal: "면이 보는 쪽을 색으로 적은 참고 그림입니다.",
 };
 
-/** 모델에서 잰 참고 그림이면 그 뜻. 다른 그림이면 null이다. */
+const FACING =
+  "색이 그 면이 보는 쪽입니다. 빨강이 셀수록 오른쪽, 초록이 셀수록 위, 파랑이 셀수록 앞을 봅니다.";
+
+/** 모델에서 잰 참고 그림이거나 그림에서 짐작한 것이면 그 뜻. 다른 그림이면 null이다. */
 export function measuredText(recipe: Recipe | null): string | null {
   const node = recipe?.nodes[0];
+  if (node?.type === "depth_estimate") {
+    const what = recipe?.nodes[1] ? FACING : "밝을수록 가깝습니다.";
+    return `${what} AI가 그림 한 장을 보고 짐작한 것이고, 실제로 잰 값이 아닙니다.`;
+  }
   if (node?.type !== "model_render") return null;
   const { look, depth_m } = node.params;
   if (look === "color") return null;
   const what = {
     clay: "모델을 회색 점토처럼 그렸습니다. 색 없이 모양과 명암만 봅니다.",
     depth: `밝을수록 카메라에 가깝습니다.${depth_m ? ` 가장 밝은 곳과 가장 어두운 곳은 앞뒤로 ${(depth_m[1] - depth_m[0]).toFixed(2)}m 떨어져 있습니다.` : ""}`,
-    normal:
-      "색이 그 면이 보는 쪽입니다. 빨강이 셀수록 오른쪽, 초록이 셀수록 위, 파랑이 셀수록 앞을 봅니다.",
+    normal: FACING,
   }[look];
   return `${what} 실제 모델에서 잰 것이고, AI가 짐작한 것이 아닙니다.`;
 }

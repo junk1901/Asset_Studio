@@ -318,27 +318,11 @@ CREATE TABLE workflow_revision (
 ) STRICT;
 ```
 
-### 5.2 3B단계 — 지오메트리 맵·턴테이블
+### 5.2 3B단계 — 턴테이블
 
-레퍼런스 묶음은 5.5절에 있다. 아래 표는 아직 만들지 않았고, 뷰는 그림의 리비전으로 가리킨다.
+레퍼런스 묶음은 5.5절에 있다. 깊이와 노멀은 표를 만들지 않고 레시피의 첫 처리로 구분한다(phase3.md의 172). 아래 표는 아직 만들지 않았고, 뷰는 그림의 리비전으로 가리킨다.
 
 ```sql
-CREATE TABLE geometry_map (
-  id TEXT PRIMARY KEY, source_revision_id TEXT NOT NULL REFERENCES revision(id),
-  revision_id TEXT NOT NULL REFERENCES revision(id),
-  kind TEXT NOT NULL CHECK (kind IN ('depth','normal')),
-  provenance TEXT NOT NULL CHECK (provenance IN ('generated_image','estimated','rendered')),
-  depth_scale TEXT CHECK (depth_scale IN ('relative','metric')),
-  unit_scale REAL, camera_json TEXT CHECK (camera_json IS NULL OR json_valid(camera_json)),
-  normal_space TEXT CHECK (normal_space IN ('camera','world','tangent')),
-  normal_y TEXT CHECK (normal_y IN ('opengl','directx')),
-  model_hash TEXT,                           -- 쓴 모델 파일의 SHA-256. 목록은 코드에 있다
-  CHECK (provenance = 'rendered' OR depth_scale IS NOT 'metric'),   -- 실제 렌더링만 실측 단위를 가진다
-  CHECK (provenance <> 'rendered'  OR camera_json IS NOT NULL),
-  CHECK (provenance <> 'estimated' OR model_id IS NOT NULL),
-  CHECK (kind <> 'normal' OR (normal_space IS NOT NULL AND normal_y IS NOT NULL)),
-  CHECK (kind <> 'depth'  OR depth_scale IS NOT NULL)
-) STRICT;
 CREATE TABLE turntable_frame (
   video_revision_id TEXT NOT NULL REFERENCES revision(id), frame_index INTEGER NOT NULL,
   time_ms INTEGER NOT NULL, azimuth_deg REAL,
@@ -544,7 +528,7 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
 - SHA-256을 함께 넣는 이유는 BLAKE3 도구가 없는 환경에서도 검증할 수 있게 하기 위해서다. [verify_export.py](../scripts/verify_export.py)가 앱 코드 없이 다시 계산한다.
 - `anchor`는 이미지 크기가 프리셋과 같을 때만 있고, 아니면 `null`이다.
 - 비상업용으로 내보내면 `rights.problems`에 권리가 확인되지 않은 에셋과 빠진 항목이 남는다.
-- 이미지는 sRGB 8비트 RGBA PNG로 나간다. 모델에서 잰 깊이와 노멀만 16비트 값 그대로(`"color_space": "linear"`) 나가고, 모델에서 그린 참고 그림에는 `"geometry": { "provenance": "rendered", "view": { … } }`가 있다. 소리는 OGG(Vorbis)만 나가고, `image` 대신 `"audio": { "duration_ms": 1200, "channels": 2, "sample_rate": 44100 }`이 있다.
+- 이미지는 sRGB 8비트 RGBA PNG로 나간다. 깊이와 노멀만 16비트 값 그대로(`"color_space": "linear"`) 나간다. 모델에서 그린 참고 그림에는 `"geometry": { "provenance": "rendered", "view": { … } }`가, 그림에서 짐작한 것에는 `"geometry": { "provenance": "estimated", "look": "depth", "depth_scale": "relative", "model": { … } }`가 있다. 소리는 OGG(Vorbis)만 나가고, `image` 대신 `"audio": { "duration_ms": 1200, "channels": 2, "sample_rate": 44100 }`이 있다.
 
 ### 7.4 좌표와 방향 규약
 
