@@ -11,6 +11,7 @@ import {
   audioText,
   baseOf,
   cellGuess,
+  directions,
   drawable,
   errorAt,
   fitted,
@@ -309,6 +310,14 @@ describe("스프라이트 시트", () => {
     expect(parseRows("")).toEqual([]);
     expect(parseRows("walk 북쪽 8")).toContain("walk 북쪽 8");
     expect(parseRows("walk N 8 9")).toContain("읽을 수 없습니다");
+  });
+  test("방향은 앞에서 시작해 고르게 나눈다", () => {
+    expect(directions(4)).toEqual(["S", "E", "N", "W"]);
+    expect(directions(8)[1]).toBe("SE");
+    expect(directions(16).slice(0, 3)).toEqual(["S", "SSE", "SE"]);
+    expect(parseRows("walk sse 8")).toEqual([
+      { action: "walk", direction: "SSE", frames: 8 },
+    ]);
   });
   test("변환은 원본이나 나눈 시트에서 시작한다", () => {
     const make = (id: string, parent: string | null, type?: string) =>

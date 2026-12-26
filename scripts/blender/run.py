@@ -6,11 +6,13 @@ blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-cod
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 
 import bpy
 import numpy
+from mathutils import Matrix
 
 SCHEMA = "asset-studio/blender-job@1"
 FPS = (24, 25, 30, 50, 60, 120)
@@ -18,7 +20,7 @@ FPS = (24, 25, 30, 50, 60, 120)
 
 def load(path):
     name, kind = str(path), path.suffix.lower()
-    if kind == ".gltf":
+    if kind in (".gltf", ".glb"):
         done = bpy.ops.import_scene.gltf(filepath=name, disable_bone_shape=True)
     elif kind == ".fbx":
         done = bpy.ops.wm.fbx_import(filepath=name, anim_offset=0)
@@ -96,8 +98,133 @@ def convert(folder, input, output):
     return {"seen": seen}
 
 
+def points():
+    """보이는 자세 그대로의 모든 정점."""
+    graph, found = bpy.context.evaluated_depsgraph_get(), []
+    for shape in bpy.context.scene.objects:
+        if shape.type != "MESH":
+            continue
+        shape = shape.evaluated_get(graph)
+        mesh = shape.to_mesh()
+        at = numpy.empty(len(mesh.vertices) * 3, numpy.float32)
+        mesh.vertices.foreach_get("co", at)
+        found.append(place(shape.matrix_world, at.reshape(-1, 3)))
+        shape.to_mesh_clear()
+    return numpy.concatenate(found) if found else numpy.empty((0, 3))
+
+
+def place(matrix, at):
+    return at @ numpy.array(matrix.to_3x3()).T + numpy.array(matrix.translation)
+
+
+def add(name, data):
+    new = bpy.data.objects.new(name, data)
+    bpy.context.scene.collection.objects.link(new)
+    return new
+
+
+def top_left_soft(camera):
+    """그림의 왼쪽 위 앞에서 비추는 해와, 어디에서나 같은 밝기. 가장 밝은 곳이 재질의 색이 된다."""
+    sun = add("sun", bpy.data.lights.new("sun", "SUN"))
+    sun.data.energy = math.pi / 2
+    sun.data.angle = 0
+    sun.parent = camera
+    tilt = math.radians(-35)
+    sun.matrix_local = Matrix.Rotation(tilt, 4, "Y") @ Matrix.Rotation(tilt, 4, "X")
+    world = bpy.context.scene.world = bpy.data.worlds.new("world")
+    world.use_nodes = True
+    background = world.node_tree.nodes["Background"].inputs
+    background["Color"].default_value = (1, 1, 1, 1)
+    background["Strength"].default_value = 0.5
+
+
+LIGHTS = {"top_left_soft": top_left_soft}
+ENGINES = {"eevee": "BLENDER_EEVEE"}
+
+
+def render_views(
+    folder,
+    input,
+    output,
+    azimuths_deg,
+    elevation_deg,
+    pixels_per_meter,
+    width,
+    height,
+    anchor,
+    supersample,
+    light,
+    engine,
+):
+    """원점이 언제나 `anchor`에 오게 하고, 카메라를 돌려 가며 그린다. 모양이 차지하는 자리를 함께 알린다."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    load(folder / input)
+    for lamp in list(bpy.data.lights):
+        bpy.data.lights.remove(lamp)
+    at = points()
+    if not len(at):
+        raise ValueError("그릴 모양이 없습니다")
+    far = float(numpy.linalg.norm(at, axis=1).max()) + 1
+
+    scene = bpy.context.scene
+    camera = scene.camera = add("camera", bpy.data.cameras.new("camera"))
+    camera.data.type = "ORTHO"
+    camera.data.sensor_fit = "HORIZONTAL"
+    camera.data.ortho_scale = width / pixels_per_meter
+    camera.data.clip_start = far / 1000
+    camera.data.clip_end = far * 2
+    LIGHTS[light](camera)
+
+    render = scene.render
+    render.engine = ENGINES[engine]
+    render.resolution_x = width * supersample
+    render.resolution_y = height * supersample
+    render.resolution_percentage = 100
+    render.film_transparent = True
+    # 가장자리를 섞지 않는다. 섞는 일은 앱이 도트로 줄이면서 한다.
+    render.filter_size = 0.01
+    scene.eevee.taa_render_samples = 1
+    render.dither_intensity = 0
+    render.image_settings.file_format = "PNG"
+    render.image_settings.color_mode = "RGBA"
+    render.image_settings.color_depth = "8"
+    scene.view_settings.view_transform = "Standard"
+
+    x, y = anchor
+    aim = Matrix.Rotation(math.radians(90 - elevation_deg), 4, "X") @ Matrix.Translation(
+        ((width / 2 - x) / pixels_per_meter, (y - height / 2) / pixels_per_meter, far)
+    )
+    bounds = []
+    for i, azimuth in enumerate(azimuths_deg):
+        camera.matrix_world = Matrix.Rotation(math.radians(azimuth), 4, "Z") @ aim
+        render.filepath = str(folder / output / f"{i:02}.png")
+        bpy.ops.render.render(write_still=True)
+        seen = place(camera.matrix_world.inverted(), at) * pixels_per_meter
+        across, down = seen[:, 0] + width / 2, height / 2 - seen[:, 1]
+        bounds.append([float(v) for v in (across.min(), down.min(), across.max(), down.max())])
+    return {"bounds": bounds}
+
+
 # 할 수 있는 일과, 그 일이 받는 값.
-KINDS = {"convert": (convert, {"input", "output"})}
+KINDS = {
+    "convert": (convert, {"input", "output"}),
+    "render_views": (
+        render_views,
+        {
+            "input",
+            "output",
+            "azimuths_deg",
+            "elevation_deg",
+            "pixels_per_meter",
+            "width",
+            "height",
+            "anchor",
+            "supersample",
+            "light",
+            "engine",
+        },
+    ),
+}
 
 
 def main(path):
@@ -110,7 +237,7 @@ def main(path):
     work, names = KINDS[kind]
     if set(job) != names:
         raise ValueError(f"모르거나 빠진 값이 있습니다: {sorted(set(job) ^ names)}")
-    for name in job.values():
+    for name in (job["input"], job["output"]):
         if not (path.parent / name).resolve().is_relative_to(path.parent):
             raise ValueError(f"작업 폴더 밖을 가리킵니다: {name}")
     return work(path.parent, **job)

@@ -5,4 +5,8 @@ import type { PortValue } from "./PortValue";
 /**
  * 성공한 항목이 만든 것.
  */
-export type JobOutput = { "kind": "import" } & ImportReport | { "kind": "revision", revision_id: string, } | { "kind": "export", export_id: string, } | { "kind": "model", name: string, } | { "kind": "node", outputs: { [key in string]: PortValue }, };
+export type JobOutput = { "kind": "import" } & ImportReport | { "kind": "revision", revision_id: string, 
+/**
+ * 예전 작업의 기록에는 없다.
+ */
+asset_id: string | null, } | { "kind": "export", export_id: string, } | { "kind": "model", name: string, } | { "kind": "node", outputs: { [key in string]: PortValue }, };

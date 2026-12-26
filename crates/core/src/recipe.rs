@@ -71,6 +71,7 @@ pub enum Op {
     BackgroundRemove(BackgroundRemove),
     OggEncode(OggEncode),
     ModelNormalize(ModelNormalize),
+    ModelRender(ModelRender),
 }
 
 macro_rules! params {
@@ -121,6 +122,13 @@ params! {
     /// 세운 다음 위에서 보아 시계 반대 방향으로 `turn`도 돌린다. `center`면 바닥의 가운데를 원점으로 옮긴다.
     /// `blender`는 GLB로 바꿀 때 쓴 버전이고, 처음부터 GLB였으면 없다.
     ModelNormalize { scale: f64, up: UpAxis, turn: u16, center: bool, #[serde(default)] blender: Option<String> }
+    /// 표준 좌표의 모델을 방향마다 직교 카메라로 그린다. 한 장은 `width`×`height`의 `supersample`배이고,
+    /// 1m가 `pixels_per_meter`픽셀이며, 모델의 원점이 `anchor`에 온다(셋 다 배율을 곱하기 전의 값).
+    /// 조명은 카메라를 따라 돌므로 어느 방향에서나 같은 쪽에서 비친다. `blender`는 그때 쓴 버전이다.
+    ModelRender {
+        directions: Vec<Direction>, elevation_deg: f64, pixels_per_meter: f64, width: u32, height: u32,
+        anchor: [f64; 2], supersample: u32, light: String, engine: String, blender: Option<String>,
+    }
     /// 시트의 한 줄. `frames`는 앞에서부터 쓰는 칸의 수이고, 없으면 줄 전체를 쓴다.
     SheetRow { action: String, direction: Option<Direction>, frames: Option<u32> }
 }
@@ -137,6 +145,23 @@ crate::types::str_enum!(
 crate::types::str_enum!(ColorSpace { Oklab = "oklab" });
 
 const INPUT: &str = "$input";
+
+fn clean(p: &StylePreset) -> Op {
+    Op::AlphaClean(AlphaClean {
+        threshold: p.alpha.threshold,
+        mode: p.alpha.mode,
+    })
+}
+
+/// 규격에 팔레트가 있으면 색을 맞춘다.
+fn palette(p: &StylePreset) -> Option<(&'static str, Op)> {
+    let map = PaletteMap {
+        space: ColorSpace::Oklab,
+        palette_revision_id: p.palette_revision_id.clone()?,
+        dither: 0,
+    };
+    Some(("palette", Op::PaletteMap(map)))
+}
 
 impl Recipe {
     /// 처리 하나로 된 레시피.
@@ -178,13 +203,7 @@ impl Recipe {
             })
         };
         let mut ops = vec![
-            (
-                "alpha",
-                Op::AlphaClean(AlphaClean {
-                    threshold: p.alpha.threshold,
-                    mode: p.alpha.mode,
-                }),
-            ),
+            ("alpha", clean(p)),
             ("trim", Op::CropTrim(CropTrim {})),
             ("scale", resize(area.0, area.1, Fit::Contain, align)),
         ];
@@ -198,14 +217,7 @@ impl Recipe {
             };
             ops.push(("pad", Op::Pad(pad)));
         }
-        if let Some(id) = &p.palette_revision_id {
-            let map = PaletteMap {
-                space: ColorSpace::Oklab,
-                palette_revision_id: id.clone(),
-                dither: 0,
-            };
-            ops.push(("palette", Op::PaletteMap(map)));
-        }
+        ops.extend(palette(p));
         if dot > 1 {
             ops.push((
                 "dots",
@@ -217,6 +229,50 @@ impl Recipe {
                 ),
             ));
         }
+        Self::chain(preset_revision_id, ops)
+    }
+
+    /// 모델을 규격의 방향마다 그려 도트로 줄이는 변환. 도트보다 네 배 크게 그린 다음 줄인다.
+    pub fn from_model(preset_revision_id: &str, p: &StylePreset) -> Self {
+        let dot = p.pixel_size;
+        let (width, height) = (p.canvas.width / dot, p.canvas.height / dot);
+        let per_dot = |v: f64| v / f64::from(dot);
+        let resize = |width, height, method| {
+            Op::PixelResize(PixelResize {
+                method,
+                width,
+                height,
+                fit: Fit::Stretch,
+                align: VerticalAlign::Center,
+            })
+        };
+        let render = ModelRender {
+            directions: p.directions.clone(),
+            elevation_deg: p.camera.elevation_deg,
+            pixels_per_meter: per_dot(p.camera.pixels_per_meter),
+            width,
+            height,
+            anchor: [p.anchor.x, p.anchor.y].map(|v| per_dot(v.into())),
+            supersample: 4,
+            light: "top_left_soft".into(),
+            engine: "eevee".into(),
+            blender: None,
+        };
+        let mut ops = vec![
+            ("render", Op::ModelRender(render)),
+            ("alpha", clean(p)),
+            ("scale", resize(width, height, p.scale.method)),
+        ];
+        ops.extend(palette(p));
+        if dot > 1 {
+            let big = resize(p.canvas.width, p.canvas.height, p.scale.method);
+            ops.push(("dots", big));
+        }
+        Self::chain(preset_revision_id, ops)
+    }
+
+    /// 앞의 결과를 다음 처리에 차례로 넘긴다.
+    fn chain(preset_revision_id: &str, ops: Vec<(&str, Op)>) -> Self {
         let mut from = INPUT.to_owned();
         let nodes = ops
             .into_iter()
@@ -324,6 +380,29 @@ mod tests {
             })
             .collect();
         assert_eq!(sizes, [(32, 29), (128, 128)]);
+    }
+
+    #[test]
+    fn a_model_is_drawn_in_dots_and_enlarged_last() {
+        let mut spec = StylePreset {
+            pixel_size: 2,
+            palette_revision_id: Some("색".into()),
+            ..Default::default()
+        };
+        let made = Recipe::from_model("p", &spec);
+        made.validate().unwrap();
+        let keys: Vec<_> = made.nodes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(keys, ["render", "alpha", "scale", "palette", "dots"]);
+        let Op::ModelRender(r) = &made.nodes[0].op else {
+            panic!("먼저 그려야 한다");
+        };
+        assert_eq!((r.width, r.height, r.anchor), (64, 64, [32.0, 58.0]));
+        assert_eq!((r.pixels_per_meter, r.elevation_deg), (32.0, 35.264));
+        assert_eq!(r.directions, spec.directions);
+
+        spec.pixel_size = 1;
+        spec.palette_revision_id = None;
+        assert_eq!(Recipe::from_model("p", &spec).nodes.len(), 3);
     }
 
     #[test]

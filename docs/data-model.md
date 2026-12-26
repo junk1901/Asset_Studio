@@ -454,6 +454,8 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
 }
 ```
 
+`directions`에는 16방향의 이름을 쓸 수 있다: S, SSE, SE, ESE, E, ENE, NE, NNE, N, NNW, NW, WNW, W, WSW, SW, SSW.
+
 ### 7.2 레시피
 
 ```json
@@ -469,6 +471,14 @@ DB에 등록된 blob은 반드시 파일로 존재한다. 반대로 파일만 �
   ],
   "tools": [{ "kind": "native", "version": "0.1.0" }]
 }
+```
+
+3D 모델을 그린 시트는 첫 처리가 `model_render`다. 카메라, 조명, 렌더러, Blender 버전, 기준점이 여기에 남는다.
+
+```json
+{ "key": "render", "type": "model_render", "version": 1, "inputs": { "image": "$input" }, "params": {
+  "directions": ["S", "E", "N", "W"], "elevation_deg": 35.264, "pixels_per_meter": 64, "width": 128, "height": 128,
+  "anchor": [64, 116], "supersample": 4, "light": "top_left_soft", "engine": "eevee", "blender": "5.2.6 LTS" } }
 ```
 
 2단계 그래프도 같은 노드 형식을 쓴다. 갈래를 만들 수 있고, 밖에서 넣는 값을 `inputs`에 적는다.

@@ -189,7 +189,9 @@ function Items({ job, go }: { job: Job; go: (r: Route) => void }) {
 function ItemNote({ item, go }: { item: JobItem; go: (r: Route) => void }) {
   if (item.state !== "succeeded" && item.error)
     return `${item.error.message}. ${hints(item.error)}`;
-  const id = item.output?.kind === "import" ? item.output.asset_id : null;
+  const made = item.output;
+  const id =
+    made?.kind === "import" || made?.kind === "revision" ? made.asset_id : null;
   if (!id) return item.reused ? "저장된 결과를 다시 썼습니다." : null;
   return (
     <button

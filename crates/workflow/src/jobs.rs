@@ -15,12 +15,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 use studio_adapters::{blender::Blender, model, provider::Services};
 use studio_core::{
-    AppError, Cancel, Category, ErrorCode, ExportRequest, GenerateRequest, ImportOptions, Job,
-    JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState, Recipe, Result,
-    SheetPack, SheetSplit, ToolInfo,
+    AppError, Cancel, Canvas, Category, ErrorCode, ExportRequest, GenerateRequest, ImportOptions,
+    Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState, Projection,
+    Recipe, Result, SheetPack, SheetSplit, ToolInfo,
 };
 use studio_processing::{Limits, image_memory};
-use studio_storage::{Library, job, paid, revision};
+use studio_storage::{Library, job, paid, preset, project, revision};
 
 use crate::{
     Item,
@@ -97,6 +97,12 @@ pub enum JobSpec {
         /// 설정에서 찾은 프로그램. 화면에서 받지 않는다.
         blender: Option<Blender>,
     },
+    Render {
+        project_id: String,
+        input: PipelineInput,
+        recipe: Recipe,
+        blender: Blender,
+    },
     RemoveBackground {
         project_id: String,
         inputs: Vec<PipelineInput>,
@@ -126,6 +132,17 @@ pub enum JobSpec {
 pub struct PipelineInput {
     pub revision_id: String,
     pub label: String,
+}
+
+/// 설정에서 찾은 Blender와 앱의 스크립트. 쓸 수 없으면 그 까닭을 알린다.
+fn blender(tool: ToolInfo, script: &Path) -> Result<Blender> {
+    match tool.problem {
+        Some(problem) => Err(problem),
+        None => Ok(Blender {
+            exe: tool.path.unwrap_or_default().into(),
+            script: script.into(),
+        }),
+    }
 }
 
 impl JobSpec {
@@ -245,16 +262,7 @@ impl JobSpec {
         }
         let blender = match file.format.as_str() {
             "glb" => None,
-            _ => {
-                let tool = tool();
-                if let Some(problem) = tool.problem {
-                    return Err(problem);
-                }
-                Some(Blender {
-                    exe: tool.path.unwrap_or_default().into(),
-                    script: script.into(),
-                })
-            }
+            _ => Some(blender(tool(), script)?),
         };
         Ok(Self::Model {
             project_id: project_id.to_owned(),
@@ -264,6 +272,43 @@ impl JobSpec {
                 ..options
             },
             blender,
+        })
+    }
+
+    /// 모델을 지금 프로젝트 규격의 방향마다 그리는 작업.
+    pub fn render(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        tool: ToolInfo,
+        script: &Path,
+    ) -> Result<Self> {
+        let bad = |why: &str| Err(AppError::new(ErrorCode::InvalidInput).with_detail(why));
+        let (file, preset) = lib.read(|c| {
+            let id = project::get(c, project_id)?.preset_revision_id;
+            let preset = id.map(|id| preset::get(c, &id)).transpose()?;
+            Ok((revision::get(c, revision_id)?, preset))
+        })?;
+        // 앞이 어디이고 1이 몇 m인지는 표준 좌표로 맞춘 GLB에서만 믿을 수 있다.
+        if file.format != "glb" || file.model.is_none() {
+            return bad("표준 좌표로 맞춘 GLB에서만 그릴 수 있습니다");
+        }
+        let Some(preset) = preset else {
+            return bad("프로젝트 규격을 먼저 정해야 합니다");
+        };
+        if preset.spec.camera.projection != Projection::Orthographic {
+            return bad("원근 투영은 방향마다 크기가 달라져 그리지 않습니다");
+        }
+        // 네 배로 그린 그림이 그래픽카드가 한 번에 그릴 수 있는 크기를 넘지 않게 한다.
+        let Canvas { width, height } = preset.spec.canvas;
+        if width.max(height) / preset.spec.pixel_size > 2048 {
+            return bad("한 변이 도트 2048개를 넘는 그림은 그리지 않습니다");
+        }
+        Ok(Self::Render {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            recipe: Recipe::from_model(&preset.id, &preset.spec),
+            blender: blender(tool, script)?,
         })
     }
 
@@ -312,6 +357,7 @@ impl JobSpec {
             | Self::SvgRaster { .. }
             | Self::Ogg { .. }
             | Self::Model { .. }
+            | Self::Render { .. }
             | Self::RemoveBackground { .. } => JobKind::Pipeline,
             Self::Download { .. } => JobKind::Maintenance,
             Self::Generate { .. } => JobKind::Generate,
@@ -333,6 +379,7 @@ impl JobSpec {
             | Self::Generate { project_id, .. }
             | Self::Ogg { project_id, .. }
             | Self::Model { project_id, .. }
+            | Self::Render { project_id, .. }
             | Self::RemoveBackground { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         })
@@ -354,7 +401,8 @@ impl JobSpec {
             | Self::SheetUnfold { input, .. }
             | Self::SheetAseprite { input, .. }
             | Self::SvgRaster { input, .. }
-            | Self::Model { input, .. } => {
+            | Self::Model { input, .. }
+            | Self::Render { input, .. } => {
                 vec![input.label.clone()]
             }
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
@@ -376,6 +424,11 @@ impl JobSpec {
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
             Self::Model { input, .. } => crate::model::need(lib, &input.revision_id),
+            Self::Render { input, recipe, .. } => {
+                let mut need = crate::model::need(lib, &input.revision_id);
+                need.memory += crate::model::picture_need(recipe);
+                need
+            }
             Self::RemoveBackground { .. } => matte::need(),
             Self::Download { .. } | Self::Generate { .. } => Amounts {
                 network: 1,
@@ -439,6 +492,13 @@ impl JobSpec {
                 blender,
                 ..
             } => crate::model::normalize(lib, &input.revision_id, options, blender.as_ref(), item)
+                .map(drop),
+            Self::Render {
+                project_id,
+                input,
+                recipe,
+                blender,
+            } => crate::model::render(lib, project_id, &input.revision_id, recipe, blender, item)
                 .map(drop),
             Self::RemoveBackground {
                 project_id,
@@ -1038,10 +1098,15 @@ mod tests {
         assert_eq!(env.count("revision"), before + 3);
         let item = jobs.items(&id).unwrap().remove(2);
         assert_eq!(item.label, "2.png");
-        let Some(JobOutput::Revision { revision_id }) = item.output else {
+        let Some(JobOutput::Revision {
+            revision_id,
+            asset_id,
+        }) = item.output
+        else {
             panic!("만든 리비전을 알 수 있어야 한다");
         };
         let made = env.lib.read(|c| revision::get(c, &revision_id)).unwrap();
+        assert_eq!(asset_id.as_ref(), Some(&made.asset_id));
         assert_eq!(made.parent_id.as_ref(), Some(&ids[2]));
         let e = JobSpec::pipeline(&env.lib, &env.project, &["없음".into()], recipe).unwrap_err();
         assert_eq!(e.code, ErrorCode::NotFound);

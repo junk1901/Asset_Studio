@@ -143,6 +143,9 @@ pub enum JobOutput {
     Import(ImportReport),
     Revision {
         revision_id: String,
+        /// 예전 작업의 기록에는 없다.
+        #[serde(default)]
+        asset_id: Option<String>,
     },
     Export {
         export_id: String,

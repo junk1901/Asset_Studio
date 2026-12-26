@@ -414,13 +414,38 @@ pub fn model_normalize(
     revision_id: String,
     options: ModelNormalize,
 ) -> Result<String> {
-    let script = app
-        .path()
-        .resolve("blender/run.py", BaseDirectory::Resource)?;
     let tool = || s.settings().tool(ToolKind::Blender);
     let library = s.library()?;
-    let spec = JobSpec::model(&library, &project_id, &revision_id, options, tool, &script)?;
+    let spec = JobSpec::model(
+        &library,
+        &project_id,
+        &revision_id,
+        options,
+        tool,
+        &script(&app)?,
+    )?;
     s.jobs()?.submit(&spec)
+}
+
+/// 모델을 지금 프로젝트 규격의 방향마다 그린다.
+#[tauri::command(async)]
+pub fn model_render(
+    app: AppHandle,
+    s: S,
+    project_id: String,
+    revision_id: String,
+) -> Result<String> {
+    let tool = s.settings().tool(ToolKind::Blender);
+    let library = s.library()?;
+    let spec = JobSpec::render(&library, &project_id, &revision_id, tool, &script(&app)?)?;
+    s.jobs()?.submit(&spec)
+}
+
+/// Blender가 실행하는 스크립트.
+fn script(app: &AppHandle) -> Result<std::path::PathBuf> {
+    Ok(app
+        .path()
+        .resolve("blender/run.py", BaseDirectory::Resource)?)
 }
 
 #[tauri::command(async)]

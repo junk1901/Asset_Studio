@@ -100,10 +100,46 @@ def gltf(image):
     root["images"] = [{"bufferView": len(views) - 1, "mimeType": "image/png"}]
     data += image + b"\0" * (-len(image) % 4)
     root["buffers"] = [{"byteLength": len(data)}]
-    text = dump(root)
+    glb("robot.glb", root, data)
+
+
+def glb(name, root, data):
+    text = json.dumps(root, ensure_ascii=False, separators=(",", ":")).encode()
     text += b" " * (-len(text) % 4)
     body = struct.pack("<I4s", len(text), b"JSON") + text + struct.pack("<I4s", len(data), b"BIN\0") + bytes(data)
-    (HERE / "robot.glb").write_bytes(struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body)
+    (HERE / name).write_bytes(struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body)
+
+
+def marker():
+    """면마다 색이 다른 상자. 앞(+Z) 빨강, 뒤 초록, 왼쪽(+X) 파랑, 오른쪽 노랑, 위 하양, 아래 검정."""
+    colors = [(1, 1, 0), (0, 0, 1), (0, 0, 0), (1, 1, 1), (0, 1, 0), (1, 0, 0)]  # NORMALS의 순서
+    at = corners(("", "", (-0.4, 0, -0.4), (0.4, 1.2, 0.4)))
+    data, views, accessors, parts = b"", [], [], []
+    for quad, normal in zip(QUADS, NORMALS):
+        pos = [at[i] for i in quad]
+        span = {"min": [min(p[a] for p in pos) for a in range(3)], "max": [max(p[a] for p in pos) for a in range(3)]}
+        for rows, more in ((pos, span), ([normal] * 4, {})):
+            views.append({"buffer": 0, "byteOffset": len(data), "byteLength": 48})
+            accessors.append({"bufferView": len(views) - 1, "componentType": 5126, "count": 4, "type": "VEC3", **more})
+            data += b"".join(struct.pack("<3f", *r) for r in rows)
+        n = len(accessors)
+        parts.append({"attributes": {"POSITION": n - 2, "NORMAL": n - 1}, "indices": 12, "material": len(parts)})
+    views.append({"buffer": 0, "byteOffset": len(data), "byteLength": 12})
+    accessors.append({"bufferView": 12, "componentType": 5123, "count": 6, "type": "SCALAR"})
+    data += struct.pack("<6H", 0, 1, 2, 0, 2, 3)
+    look = lambda c: {"pbrMetallicRoughness": {"baseColorFactor": [*c, 1], "metallicFactor": 0, "roughnessFactor": 1}}
+    root = {
+        "asset": {"version": "2.0", "generator": "make.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "표식", "mesh": 0}],
+        "meshes": [{"primitives": parts}],
+        "materials": [look(c) for c in colors],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(data)}],
+    }
+    glb("marker.glb", root, data)
 
 
 def obj():
@@ -249,6 +285,7 @@ if __name__ == "__main__":
     image = png()
     (HERE / "robot.png").write_bytes(image)
     gltf(image)
+    marker()
     obj()
     tree = fbx_tree()
     (HERE / "robot.fbx").write_bytes(fbx_binary(tree))

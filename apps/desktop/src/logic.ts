@@ -492,7 +492,13 @@ export function gridSize(
   return columns && lines ? { columns, lines } : null;
 }
 
-const DIRECTIONS: Direction[] = ["S", "SE", "E", "NE", "N", "NW", "W", "SW"];
+const DIRECTIONS = "S SSE SE ESE E ENE NE NNE N NNW NW WNW W WSW SW SSW".split(
+  " ",
+) as Direction[];
+/** 앞을 보는 S에서 시작해 `count`개로 고르게 나눈 방향. */
+export const directions = (count: 4 | 8 | 16): Direction[] =>
+  DIRECTIONS.filter((_, i) => i % (16 / count) === 0);
+
 /** `동작 방향 프레임수`를 한 줄에 하나씩 읽는다. 잘못되면 이유를 돌려준다. */
 export function parseRows(text: string): SheetRow[] | string {
   const rows: SheetRow[] = [];

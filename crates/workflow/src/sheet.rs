@@ -131,6 +131,7 @@ pub(crate) fn store(
         revision::set_findings(tx, &id, findings)?;
         let output = JobOutput::Revision {
             revision_id: id.clone(),
+            asset_id: Some(revision::get(tx, &id)?.asset_id),
         };
         item.succeed(tx, &output)?;
         Ok(id)
@@ -214,15 +215,27 @@ pub fn pack(
         mask: None,
         file_name: &format!("{name}.png"),
     };
-    save(lib, &made, &findings, item, |tx, saved| {
+    save_as_asset(lib, project_id, (&ids, &recipe), &made, &findings, item)
+}
+
+/// 새 에셋으로 저장한다. 분류는 첫 재료를 따른다.
+pub(crate) fn save_as_asset(
+    lib: &Library,
+    project_id: &str,
+    (ids, recipe): (&[&str], &Recipe),
+    made: &Made<'_>,
+    findings: &[studio_core::Finding],
+    item: &Item,
+) -> Result<String> {
+    save(lib, made, findings, item, |tx, saved| {
         let first = revision::get(tx, ids[0])?;
         let category = asset::label(tx, &first.asset_id)?.1;
         asset::insert_derived(tx, project_id, category, saved.file_name, |asset_id| {
             let new = revision::NewDerived {
                 asset_id,
                 parent_id: None,
-                inputs: &ids,
-                recipe: &recipe,
+                inputs: ids,
+                recipe,
                 node_run_id: saved.node_run_id,
                 file_name: saved.file_name,
                 hash: saved.hash,
