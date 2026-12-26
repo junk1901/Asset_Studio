@@ -49,12 +49,30 @@ export const useItems = (jobId: string | null) =>
     queryFn: () => ipc.jobItems(jobId ?? ""),
     enabled: jobId !== null,
   });
+export const useAsset = (id: string | null) =>
+  useQuery({
+    queryKey: ["asset", id],
+    queryFn: () => ipc.assetGet(id ?? ""),
+    enabled: id !== null,
+  });
 /** 조건에 맞는 첫 쪽. 개수만 필요할 때도 쓴다. */
 export const useAssets = (filter: AssetFilter) =>
   useQuery({
     queryKey: ["assets", "first", filter],
     queryFn: () => ipc.assetList(filter, null),
   });
+
+/** 조건에 맞는 에셋 ID 전부. */
+export async function allIds(filter: AssetFilter): Promise<string[]> {
+  const ids: string[] = [];
+  let after: string | null = null;
+  do {
+    const page = await ipc.assetList(filter, after);
+    ids.push(...page.rows.map((r) => r.id));
+    after = page.next;
+  } while (after);
+  return ids;
+}
 
 /** 작업 진행을 받는다. 실행 중에는 목록을 0.5초에 한 번만 다시 읽는다. */
 export function listenToJobs() {

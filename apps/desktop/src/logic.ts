@@ -56,10 +56,10 @@ export const ORIGIN: Record<SourceOrigin, string> = {
 };
 export const STATE: Record<RevisionState, string> = {
   draft: "원본",
-  in_review: "검토 대기",
-  approved: "승인됨",
-  rejected: "반려됨",
-  superseded: "이전 승인본",
+  in_review: "확인 전",
+  approved: "쓰기로 함",
+  rejected: "쓰지 않기로 함",
+  superseded: "전에 쓰던 것",
 };
 export const RIGHTS: Record<RightsState, string> = {
   cleared: "확인됨",
@@ -237,10 +237,16 @@ export function quickFit(
 }
 
 export const LOOKS: Record<RenderLook, string> = {
-  color: "게임에 쓸 도트 그림 (기본)",
-  clay: "참고 그림: 회색 점토",
-  depth: "참고 그림: 깊이",
-  normal: "참고 그림: 표면 방향",
+  color: "도트 그림",
+  clay: "회색 점토",
+  depth: "깊이",
+  normal: "표면 방향",
+};
+export const LOOK_USE: Record<RenderLook, string> = {
+  color: "게임에 바로 쓰는 그림입니다.",
+  clay: "모양과 명암만 보는 참고 그림입니다.",
+  depth: "가까울수록 밝게 그린 참고 그림입니다.",
+  normal: "면이 보는 쪽을 색으로 적은 참고 그림입니다.",
 };
 
 /** 모델에서 잰 참고 그림이면 그 뜻. 다른 그림이면 null이다. */
@@ -296,13 +302,57 @@ export function audioText(a: AudioInfo): string {
   return `${length}, ${channels}, ${a.sample_rate.toLocaleString()}Hz`;
 }
 
+/** 위쪽 순서 메뉴의 네 단계. */
+export type Step = "import" | "make" | "check" | "export";
+/** 화면 `at`이 어느 순서인가. `state`는 보고 있는 에셋이나 거른 목록의 상태다. */
+export function stepAt(at: string, state: RevisionState | null): Step | null {
+  if (at === "import" || at === "export") return at;
+  if (at === "generate") return "make";
+  if (at !== "asset" && at !== "library") return null;
+  if (state === "draft") return "make";
+  return state === "in_review" || (state && at === "asset") ? "check" : null;
+}
+
+type Kind = Pick<AssetRow, "format" | "width" | "revision_count">;
+export function kindOf(r: Kind): "2D" | "3D" | "소리" | "색" | "파일" {
+  if (isImage(r)) return "2D";
+  if (isModel(r.format)) return "3D";
+  if (isPalette(r.format)) return "색";
+  return isSound(r.format) || r.format === "ogg" ? "소리" : "파일";
+}
+/** 그림이나 OGG로 만들 수 있는 원본인가. */
+export const makeable = (r: AssetRow) =>
+  isImage(r) || isModel(r.format) || isSoundRow(r);
+
+const SIDE: Partial<Record<string, string>> = {
+  S: "앞",
+  SE: "앞 오른쪽",
+  E: "오른쪽",
+  NE: "뒤 오른쪽",
+  N: "뒤",
+  NW: "뒤 왼쪽",
+  W: "왼쪽",
+  SW: "앞 왼쪽",
+};
+/** 시트 구간의 이름을 읽기 쉽게. 동작이 하나뿐이면 방향만 적는다. */
+export function tagNames(tags: string[]): string[] {
+  const parts = tags.map((name) => {
+    const [, action = "", way = ""] = /^(?:(.*)_)?([A-Z]+)$/.exec(name) ?? [];
+    return { name, action, side: SIDE[way] };
+  });
+  const actions = new Set(parts.map((p) => p.action));
+  return parts.map(({ name, action, side }) =>
+    side ? (actions.size > 1 ? `${action} ${side}`.trim() : side) : name,
+  );
+}
+
 export function rowStatus(r: AssetRow): string {
   if (isPalette(r.format)) return "팔레트";
   const model = isModel(r.format);
   if (model && r.state === "draft") return "3D 모델";
   if (!model && !isImage(r) && !isSoundRow(r)) return "보관만";
   if (r.state !== "approved" || r.rights === "cleared") return STATE[r.state];
-  const rights = r.rights === "restricted" ? "사용 제한" : "권리 확인 필요";
+  const rights = r.rights === "restricted" ? "사용 제한" : "출처 확인 필요";
   return `${STATE.approved}, ${rights}`;
 }
 
@@ -424,7 +474,7 @@ export function findingSummary(findings: Finding[]): string {
   return `${usable ? "쓸 수 있음" : "고칠 것이 있음"}. ${counts.join(", ")}`;
 }
 
-/** 지금 승인할 수 없는 이유. 마지막 확인은 Rust가 다시 한다. */
+/** 지금 쓰기로 정할 수 없는 이유. 마지막 확인은 Rust가 다시 한다. */
 export function approvalProblem(
   findings: Finding[],
   waived: string[],
@@ -432,7 +482,7 @@ export function approvalProblem(
 ): string | null {
   const errors = openErrors(findings);
   if (errors.some((f) => !waived.includes(f.rule_id)))
-    return "오류를 고치거나 예외로 허용해야 승인할 수 있습니다";
+    return "오류를 고치거나 예외로 허용해야 쓸 수 있습니다";
   if (errors.length > 0 && !note.trim())
     return "예외로 허용하는 사유를 적어 주세요";
   return null;
@@ -444,7 +494,7 @@ const STEPS = [
   ...["stabilize", "palette", "despeckle", "outline", "dots"],
 ];
 
-type Step = Node extends infer N
+type Part = Node extends infer N
   ? N extends { type: string; params: unknown }
     ? Pick<N, "type" | "params">
     : never
@@ -454,7 +504,7 @@ type Step = Node extends infer N
 export function withStep(
   recipe: Recipe,
   key: string,
-  step: Step | null,
+  step: Part | null,
 ): Recipe {
   const nodes: Node[] = recipe.nodes.filter((n) => n.key !== key);
   if (step) {
@@ -623,7 +673,7 @@ export function resized(
 
 /** 지운 뒤의 알림. 알림을 닫은 뒤에 되살릴 곳도 알려 준다. */
 export const deletedText = (count: number) =>
-  `에셋 ${count}개를 지웠습니다. 라이브러리의 상태에서 '지운 것'을 고르면 언제든 되살릴 수 있습니다.`;
+  `에셋 ${count}개를 지웠습니다. 모든 에셋의 상태에서 '지운 것'을 고르면 언제든 되살릴 수 있습니다.`;
 
 /** 변환을 시작할 리비전. 원본이거나, 프레임으로 나눈 시트거나, SVG를 그리거나 배경을 지운 그림이다. */
 export function baseOf(revisions: Revision[], from: Revision): Revision {
@@ -632,6 +682,26 @@ export function baseOf(revisions: Revision[], from: Revision): Revision {
   if (!type || type.startsWith("sheet_") || starts.includes(type)) return from;
   const parent = revisions.find((r) => r.id === from.parent_id);
   return parent ? baseOf(revisions, parent) : from;
+}
+
+const PREPARED = [
+  "svg_raster",
+  "background_remove",
+  "sheet_split",
+  "sheet_unfold",
+  "sheet_aseprite",
+];
+/** 에셋을 열면 먼저 물을 것. 이어서 만들 원본인지, 쓸지 정할 결과인지 가린다. */
+/** 에셋 화면이 묻는 것. 무엇을 만들지, 쓸지. */
+export type Ask = "make" | "decide";
+export function firstAsk(r: Revision, review: boolean): Ask {
+  if (r.format === "ogg") return "decide";
+  if (r.state !== "draft" && (review || r.state !== "in_review"))
+    return "decide";
+  const type = r.recipe?.nodes[0]?.type ?? "";
+  return r.origin === "original" || isModel(r.format) || PREPARED.includes(type)
+    ? "make"
+    : "decide";
 }
 
 /** 묶기 전에 알릴 점. 번호가 빠졌거나 크기가 다르면 움직임이 어긋난다. */

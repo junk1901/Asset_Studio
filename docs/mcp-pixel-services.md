@@ -1,6 +1,6 @@
 # PixelLab·Retro Diffusion을 MCP로 쓰기
 
-Claude Code나 Codex 같은 AI 도구에서 두 서비스를 직접 부르고, 만든 파일을 Asset Studio로 가져오는 방법이다. 2026-12-25에 공식 문서를 읽고 적었다. **실제로 연결하거나 그림을 만들어 보지는 않았다.**
+Claude Code나 Codex 같은 AI 도구에서 두 서비스를 직접 부르고, 만든 파일을 ATLAS STUDIO로 가져오는 방법이다. 2026-12-25에 공식 문서를 읽고 적었다. **실제로 연결하거나 그림을 만들어 보지는 않았다.**
 
 ## 먼저 알아둘 것
 
@@ -61,7 +61,7 @@ default_tools_approval_mode = "prompt"
 ## 만든 파일을 가져오기
 
 1. AI 도구에 "PNG로 `C:\Users\<이름>\Pictures\pixel` 폴더에 저장해 줘"처럼 저장할 곳을 정해 준다. 저장소 밖의 폴더가 좋다. Retro Diffusion의 결과는 24시간 뒤에 서비스에서 지워진다.
-2. Asset Studio에서 "가져오기"를 누르고 파일이나 폴더를 고른다.
+2. ATLAS STUDIO에서 "가져오기"를 누르고 파일이나 폴더를 고른다.
 3. **PixelLab에서 만든 그림**이나 **Retro Diffusion에서 만든 그림**을 누르면 아래 칸이 채워진다. 모델이나 버전만 직접 적는다.
 
    | 칸 | 적을 것 | 예 |

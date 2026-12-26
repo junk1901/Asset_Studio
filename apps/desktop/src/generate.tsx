@@ -42,7 +42,7 @@ export function GenerateScreen({ project, go, notify }: Screen) {
     run(async () => {
       const jobId = await ipc.generateStart(project.id, category, form, micros);
       go({ at: "jobs", jobId });
-      notify("그림을 만들고 있습니다. 끝나면 라이브러리에 들어갑니다");
+      notify("그림을 만들고 있습니다. 끝나면 모든 에셋에 들어갑니다");
     });
 
   return (
@@ -53,9 +53,9 @@ export function GenerateScreen({ project, go, notify }: Screen) {
         run(async () => setPrice(await ipc.generatePrice(form)));
       }}
     >
-      <h1>그림 생성</h1>
+      <h1>AI로 그림 만들기</h1>
       <p>
-        유료 서비스에 부탁해 한 장을 만듭니다. 비용을 보고 승인하기 전에는
+        유료 서비스에 부탁해 한 장을 만듭니다. 비용을 보고 허락하기 전에는
         요금이 나가지 않습니다.
       </p>
       {ready === false && (

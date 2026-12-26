@@ -1,10 +1,16 @@
 // 두 그림을 같은 배율로 나란히, 겹쳐서, 또는 차이만 본다.
-import { type UIEvent, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type UIEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Anchor } from "./bindings/Anchor";
 import type { Comparison } from "./bindings/Comparison";
 import { previewUrl } from "./ipc";
 import { fitZoom, ZOOMS } from "./logic";
-import { CheckBox, Choice, useSize } from "./ui";
+import { CheckBox, Choice, StageChips, useSize } from "./ui";
 
 export type Shown = {
   url: string;
@@ -26,6 +32,8 @@ export function Compare(props: {
   anchor: Anchor | null;
   dot: number;
   spot: Spot | null;
+  /** 위쪽에 함께 두는 단추. */
+  children: ReactNode;
 }) {
   const { left, right, diff, anchor, dot, spot } = props;
   const [mode, setMode] = useState<Mode>("side");
@@ -80,7 +88,7 @@ export function Compare(props: {
     <>
       {grid && zoom * dot >= 4 && (
         <span
-          className="pointer-events-none absolute inset-0 opacity-40"
+          className="pointer-events-none absolute inset-0 opacity-40 mix-blend-difference"
           style={{
             backgroundImage:
               "linear-gradient(to right, var(--color-ink) 1px, transparent 1px), linear-gradient(to bottom, var(--color-ink) 1px, transparent 1px)",
@@ -91,7 +99,7 @@ export function Compare(props: {
       {anchor && base === right && (
         <span
           title={`기준점 (${anchor.x}, ${anchor.y})`}
-          className="pointer-events-none absolute -translate-1/2 text-2xl leading-none text-key"
+          className="pointer-events-none absolute -translate-1/2 text-2xl leading-none text-key mix-blend-difference"
           style={{ left: anchor.x * zoom, top: anchor.y * zoom }}
         >
           +
@@ -111,9 +119,9 @@ export function Compare(props: {
       )}
     </>
   );
-  const pane = (index: number, label: string, content: React.ReactNode) => (
+  const pane = (index: number, label: string, content: ReactNode) => (
     <div key={index} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <p className="truncate px-2 py-1 text-soft">{label}</p>
+      <p className="truncate px-2 py-1 text-center opacity-70">{label}</p>
       <section
         ref={(el) => {
           panes.current[index] = el;
@@ -132,8 +140,8 @@ export function Compare(props: {
   );
 
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-h-0 flex-1 flex-col pb-14">
+      <div className="flex flex-wrap items-center gap-2 p-3 text-ink">
         {left &&
           (
             [
@@ -160,14 +168,15 @@ export function Compare(props: {
           options={Object.fromEntries(ZOOMS.map((z) => [z, `${z}배`]))}
           onChange={(z) => setZoom(Number(z))}
         />
-        <CheckBox checked={grid} onChange={setGrid}>
-          격자
-        </CheckBox>
+        <span className="float">
+          <CheckBox checked={grid} onChange={setGrid}>
+            격자
+          </CheckBox>
+        </span>
+        <StageChips />
+        {props.children}
       </div>
-      <div
-        ref={area}
-        className="flex h-[26rem] divide-x divide-line rounded-sm border border-line bg-panel"
-      >
+      <div ref={area} className="flex min-h-0 flex-1 divide-x divide-line">
         {two && pane(0, left.label, picture(left, false))}
         {view === "side" &&
           pane(
@@ -208,7 +217,7 @@ export function Compare(props: {
           )}
       </div>
       {left && view === "over" && (
-        <label className="flex items-center gap-3">
+        <label className="float mx-3 mt-2 flex items-center gap-3">
           {left.label}
           <input
             type="range"
@@ -221,7 +230,7 @@ export function Compare(props: {
         </label>
       )}
       {view === "diff" && diff && (
-        <p data-changed={diff.stats.changed}>
+        <p className="mt-2 text-center" data-changed={diff.stats.changed}>
           {diff.stats.changed === 0
             ? "두 그림이 같습니다."
             : `${diff.stats.total.toLocaleString()}픽셀 가운데 ${diff.stats.changed.toLocaleString()}픽셀이 다릅니다.`}
@@ -242,8 +251,7 @@ function Picture(props: {
   if (broken)
     return (
       <p className="absolute inset-0 grid place-items-center bg-panel p-2 text-center text-bad">
-        파일을 읽을 수 없습니다. 라이브러리에서 파일이 없어졌거나
-        손상되었습니다.
+        파일을 읽을 수 없습니다. 보관하던 파일이 없어졌거나 손상되었습니다.
       </p>
     );
   return (

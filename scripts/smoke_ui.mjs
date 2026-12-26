@@ -38,15 +38,15 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   };
 
   // 홈
-  await run(`await fill("프로젝트", "시험"); await see("검토 대기 2개")`);
-  check("홈에 검토할 개수가 보인다", true);
+  await run(`await fill("프로젝트", "시험"); await see("마음에 드는지 봐 주세요, 2개")`);
+  check("처음 화면에 확인할 개수가 보인다", true);
   await shot("home");
 
   // 1만 건 목록 (TC-M03-01). 예제는 네 개 가운데 하나를 타일로 만든다.
-  await run(`await fill("프로젝트", "대량 목록"); await see("권리 확인 필요 10,000개"); await press("확인 안 됨 10,000개 보기"); await heading("에셋 10,000개"); await see("조건 지우기"); await press("조건 지우기")`);
+  await run(`await fill("프로젝트", "대량 목록"); await see("출처를 확인할 에셋"); await press("확인 안 됨 10,000개 보기"); await heading("에셋 10,000개"); await see("조건 지우기"); await press("조건 지우기")`);
   check("1만 건 목록이 열린다", true);
   check("보이는 줄만 그린다", (await run(`await tile("대량"); return all('[role="option"]').length`)) < 200);
-  await run(`await fill("분류", "타일"); await heading("에셋 2,500개")`);
+  await run(`await press("타일"); await heading("에셋 2,500개")`);
   check("TC-M03-01 필터 결과 수가 맞다", true);
   await run(`await fill("이름이나 태그 찾기", "대량 0123"); await heading("에셋 2개"); await see("대량 01232"); await fill("이름이나 태그 찾기", ""); await heading("에셋 2,500개")`);
   check("1만 건에서 글자로 찾는다", true);
@@ -62,19 +62,19 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await heading("대량 00000"); await press("목록"); await heading("에셋 2,500개"); await tile("대량 00000")`);
   check("상세에서 돌아오면 필터와 자리가 그대로다", true);
   await run(`await press("조건 지우기"); await heading("에셋 10,000개")`);
-  await run(`(await tile("대량")).click(); await see("1개 선택")`);
+  await run(`await mark("대량"); await see("1개 선택")`);
   await shot("library-10000");
 
   // 여러 에셋의 출처를 한 번에. 예제에는 제작자가 없어 상업용으로 쓸 수 없다.
-  await run(`await fill("프로젝트", "시험"); await press("라이브러리"); await openTile("예제 2"); await see("상업용으로 내보낼 수 없음"); await press("팔레트"); await heading("팔레트"); await press("목록")`);
+  await run(`await fill("프로젝트", "시험"); await press("모든 에셋"); await openTile("예제 2"); await openSide("정보와 출처"); await see("상업용으로 내보낼 수 없음"); await press("팔레트"); await heading("팔레트"); await press("목록")`);
   check("권리를 막는 다른 에셋으로 갈 수 있다", true);
-  await run(`await tile("예제 0"); const tiles = all('[role="option"]'); tiles[0].click();
+  await run(`await tile("예제 0"); const tiles = all('[role="option"]'); tiles[0].querySelector("[data-pick]").click();
     tiles.at(-1).dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
-    await see("4개 선택"); await press("출처와 라이선스 지정"); await tick("고른 4개"); await fill("얻은 방법", "직접 제작"); await fill("제작자", "시험하는 사람"); await press("저장"); await see("에셋 4개의 출처와 권리를 저장했습니다")`);
+    await see("4개 선택"); await press("출처 적기"); await tick("고른 4개"); await fill("얻은 방법", "직접 제작"); await fill("제작자", "시험하는 사람"); await press("저장"); await see("에셋 4개의 출처와 권리를 저장했습니다")`);
   check("고른 에셋의 출처를 한 번에 바꾼다", true);
 
   // 상세 (TC-M03-03)
-  await run(`await openTile("예제 2"); await heading("예제 2")`);
+  await run(`await openTile("예제 2"); await heading("예제 2"); await openSide("정보와 출처"); `);
   const row = await run(`
     const project = (await cmd("project_list")).find((p) => p.name === "시험");
     const page = await cmd("asset_list", { filter: { project_id: project.id, category: null, rights: null, state: null }, after: null });
@@ -99,35 +99,38 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("나란히")`);
 
   // 가짜 도트 격자 맞추기 (REQ-M06-03). 예제는 격자가 없는 그림이라 칸 크기를 직접 적어야 한다.
-  await run(`await tick("가짜 도트"); await press("미리보기"); await see("격자를 뚜렷하게 찾지 못했습니다"); await see("후보 없음")`);
+  await run(`await press("고치기"); await openSide("자세한 설정"); await tick("가짜 도트"); await press("미리보기"); await see("격자를 뚜렷하게 찾지 못했습니다"); await see("후보 없음")`);
   check("격자가 없으면 이유를 보여 준다", true);
   await shot("snap");
-  await run(`await fill("칸 크기 (비우면 자동)", "2.5"); await press("미리보기"); await see("미리보기(저장 안 됨)"); await tick("가짜 도트")`);
+  // 미리보기를 켜 두면 설정을 바꿀 때마다 다시 그린다.
+  await run(`const src = () => document.querySelector('img[alt^="미리보기(저장 안 됨)"]')?.src;
+    window.renewed = async (act) => { const old = src(); await act(); await wait("새 미리보기", () => src() && src() !== old); };
+    await fill("칸 크기 (비우면 자동)", "2.5"); await press("미리보기"); await see("미리보기(저장 안 됨)"); await renewed(() => tick("가짜 도트"))`);
   check("칸 크기를 직접 적으면 맞춘다", true);
-  await run(`await fill("줄이는 방법", "가장 많은 색 (점이 덜 남음)"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
+  await run(`await renewed(() => fill("줄이는 방법", "가장 많은 색 (점이 덜 남음)"))`);
   check("가장 많은 색으로 줄인 미리보기가 보인다", true);
   await shot("mode");
-  await run(`await fill("줄이는 방법", "얼굴용 (눈과 입이 덜 사라짐)"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
+  await run(`await renewed(() => fill("줄이는 방법", "얼굴용 (눈과 입이 덜 사라짐)"))`);
   check("얼굴용으로 줄인 미리보기가 보인다", true);
   await shot("face");
-  await run(`await fill("줄이는 방법", "대비 살리기 (가는 윤곽선 유지)"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
+  await run(`await renewed(() => fill("줄이는 방법", "대비 살리기 (가는 윤곽선 유지)"))`);
   check("대비를 살려 줄인 미리보기가 보인다", true);
   await shot("contrast");
-  await run(`await fill("줄이는 방법", "가장 가까운 픽셀 (빠름)")`);
+  await run(`await renewed(() => fill("줄이는 방법", "가장 가까운 픽셀 (빠름)"))`);
 
   // 미리보기와 새 결과
-  await run(`await fill("투명도 임계값", "200"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
+  await run(`await renewed(() => fill("투명도 임계값", "200"))`);
   check("미리보기는 리비전을 만들지 않는다", (await run(`return (await cmd("asset_get", { id: "${row.row.id}" })).revisions.length`)) === 2);
-  await run(`await press("도트로 바꾸기"); await see("3번 결과"); await wait("새 결과 선택", () => all('[aria-label="리비전"] button[aria-pressed]').at(-1).ariaPressed === "true")`);
+  await run(`await press("도트 그림 만들기"); await see("3번 결과"); await wait("새 결과 선택", () => all('[aria-label="만든 결과"] button[aria-pressed]').at(-1).ariaPressed === "true")`);
   check("새 결과가 저장되고 바로 보인다", true);
 
-  // 검토와 승인. 검토할 것은 예제 1의 결과와 예제 2의 새 결과다.
-  await run(`await press("홈"); await press("검토 시작"); await see("검토 1 / 2")`);
+  // 확인하고 쓰기로 정한다. 확인할 것은 예제 1의 결과와 예제 2의 새 결과다.
+  await run(`await press("처음으로"); await press("하나씩 확인하기"); await see("확인 1 / 2"); await see("이 그림을 쓸까요?")`);
   await shot("review");
   await run(`const first = document.querySelector("h1").textContent;
-    await press("승인"); await see("검토 2 / 2"); await see("승인했습니다");
-    await press("승인"); await heading("지금 할 일"); await see("검토하거나 고칠 것이 없습니다")`);
-  check("승인하면 다음 에셋으로 넘어가고 끝나면 홈으로 간다", true);
+    await press("이 그림 쓰기"); await see("확인 2 / 2"); await see("쓰기로 했습니다");
+    await press("이 그림 쓰기"); await heading("지금 할 일"); await see("게임으로 보낼 준비가 됐어요, 2개"); await wait("확인할 것이 없음", () => !document.body.textContent.includes("마음에 드는지 봐 주세요"))`);
+  check("쓰기로 하면 다음 에셋으로 넘어가고 끝나면 처음 화면으로 간다", true);
 
   // 내보내기
   const out = join(temp, "내보낸 곳");
@@ -141,7 +144,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("고친 이름으로 파일이 생긴다", existsSync(join(out, "영웅", "걷기.png")), files);
   const manifest = files.find((f) => f.endsWith(".json"));
   check("manifest가 함께 생긴다", manifest && readFileSync(join(out, manifest), "utf8").includes("걷기.png"), files);
-  await run(`await press("홈"); await press("내보내기"); await press("내보낼 폴더 고르기"); await fill("예제 1 파일 이름", "영웅/걷기.png"); await see("기존 파일")`);
+  await run(`await see("저장함"); await press("처음으로"); await press("내보내기"); await see("폴더 바꾸기"); await fill("예제 1 파일 이름", "영웅/걷기.png"); await see("기존 파일")`);
   await run(`await wait("덮어쓰기 확인", () => all("label").some((l) => l.innerText.startsWith("기존 파일")))`);
   check("있는 파일은 확인해야 바꾼다", await run(`return !button("2개 내보내기")`));
   await shot("export");
@@ -152,7 +155,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const file = (name, bytes) => (writeFileSync(join(temp, name), bytes), join(temp, name));
   const picture = png(200);
   pick(file("새 그림.png", picture), file("같은 그림.png", picture), file("깨짐.png", picture.subarray(0, 300)), file("색.hex", "ff0000\n00ff00\n"));
-  await run(`await press("가져오기"); await press("파일 고르기"); await heading("파일 4개"); await press("4개 가져오기"); await press("라이브러리에서 보기")`).catch(async (e) => {
+  await run(`await press("가져오기"); await press("파일 고르기"); await heading("파일 4개"); await press("4개 가져오기"); await press("모든 에셋 보기")`).catch(async (e) => {
     await shot("import-error");
     throw e;
   });
@@ -165,25 +168,25 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("jobs");
 
   // 출처가 없는 에셋: 승인은 되지만 상업용으로 못 내보낸다. 출처를 채우면 풀린다.
-  await run(`await press("라이브러리"); (await tile("새 그림")).click(); await press("프리셋으로 변환"); await see("1개를 변환합니다");
-    await wait("변환 끝", async () => all('[role="option"]').some((t) => t.innerText.includes("새 그림") && t.innerText.includes("검토 대기")));
+  await run(`await press("모든 에셋"); await mark("새 그림"); await press("도트로 바꾸기"); await see("1개를 도트로 바꿉니다");
+    await wait("변환 끝", async () => all('[role="option"]').some((t) => t.innerText.includes("새 그림") && t.innerText.includes("확인 전")));
     await openTile("새 그림"); await heading("새 그림")`);
-  await run(`await press("승인"); await see("지금 상태: 승인됨"); await press("목록"); (await tile("새 그림")).click(); await press("내보내기")`);
+  await run(`await press("이 그림 쓰기"); await see("이 그림을 쓰기로 했습니다"); await press("목록"); await mark("새 그림"); await press("1개 내보내기"); await see("새 그림")`);
   pick(out);
-  await run(`await press("홈"); await press("내보내기"); await press("내보낼 폴더 고르기"); await see("이 게임으로 돈을 버나요?")`);
+  await run(`await press("처음으로"); await press("내보내기"); await see("이 게임으로 돈을 버나요?")`);
   await shot("export-blocked");
   check("권리를 모르는 에셋은 상업용으로 못 내보낸다", await run(`return !button("3개 내보내기")`));
-  await run(`await press("아니요, 취미나 연습입니다"); await wait("풀림", () => button("3개 내보내기") || (!document.body.textContent.includes("돈을 버나요") && document.body.textContent.includes("기존 파일 2개를 바꿉니다"))); await press("홈"); await press("내보내기"); await wait("기억한 용도", async () => (await control("용도")).value === "non_commercial")`);
+  await run(`await press("아니요, 취미나 연습입니다"); await wait("풀림", () => button("3개 내보내기") || (!document.body.textContent.includes("돈을 버나요") && document.body.textContent.includes("기존 파일 2개를 바꿉니다"))); await press("처음으로"); await press("내보내기"); await wait("기억한 용도", async () => (await control("용도")).value === "non_commercial")`);
   check("취미라고 답하면 바로 내보낼 수 있고 다음에도 기억한다", true);
-  await run(`await press("내보낼 폴더 고르기"); await fill("용도", "상업용"); await press("네, 출처를 채우겠습니다"); await fill("얻은 방법", "직접 제작"); await fill("제작자", "시험하는 사람")`);
+  await run(`await fill("용도", "상업용"); await press("네, 출처를 채우겠습니다"); await fill("얻은 방법", "직접 제작"); await fill("제작자", "시험하는 사람")`);
   await shot("source-dialog");
-  await run(`await press("저장"); await wait("풀림", () => button("3개 내보내기") || (!document.body.textContent.includes("돈을 버나요") && document.body.textContent.includes("기존 파일 2개를 바꿉니다"))); await press("라이브러리"); await openTile("새 그림"); await heading("새 그림"); await see("상업용으로 쓸 수 있음")`);
+  await run(`await press("저장"); await wait("풀림", () => button("3개 내보내기") || (!document.body.textContent.includes("돈을 버나요") && document.body.textContent.includes("기존 파일 2개를 바꿉니다"))); await press("모든 에셋"); await openTile("새 그림"); await heading("새 그림"); await openSide("정보와 출처"); await see("상업용으로 쓸 수 있음")`);
   check("출처를 채우면 권리가 확인된다", true);
 
   // 시트로 묶기 (REQ-M12-01)
-  await run(`await press("목록"); await press("선택 해제"); (await tile("예제 1")).click(); (await tile("예제 2")).click(); await press("시트로 묶기"); await fill("새 에셋 이름", "예제 모음"); await fill("한 줄의 칸 수", "2")`);
+  await run(`await press("목록"); await press("모든 에셋"); await mark("예제 1"); await mark("예제 2"); await press("시트로 묶기"); await fill("새 에셋 이름", "예제 모음"); await fill("한 줄의 칸 수", "2")`);
   await shot("sheet-pack");
-  await run(`await press("시트 만들기"); await see("시트로 묶습니다"); await openTile("예제 모음"); await heading("예제 모음"); await see("2개, 한 프레임 128 × 128")`);
+  await run(`await press("시트 만들기"); await see("시트로 묶습니다"); await openTile("예제 모음"); await heading("예제 모음"); await see("이 그림을 쓸까요?"); await press("고치기"); await openSide("자세한 설정"); await see("2개, 한 프레임 128 × 128")`);
   check("고른 그림을 시트 한 장으로 묶는다", true);
   await shot("sheet");
   // 다시 나누기 (REQ-M12-02)
@@ -191,15 +194,15 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("sheet-split");
   await run(`await press("나누기"); await see("walk_N: 1~2번")`);
   check("줄마다 이름을 붙여 프레임으로 나눈다", true);
-  await run(`await press("도트로 바꾸기"); await see("3번 결과"); await see("256 × 128"); await see("walk_N: 1~2번")`);
+  await run(`await press("도트 그림 만들기"); await see("3번 결과"); await see("이 그림을 쓸까요?"); await see("walk_N: 1~2번"); await press("시트 전체 보기"); await see("3번 결과 256 × 128")`);
   check("시트를 변환해도 프레임이 남는다", true);
 
   // 움직이는 그림 (REQ-M12-04)
   pick(join(process.cwd(), "tests/fixtures/anim/blink.gif"));
   // MCP로 만든 파일처럼 서비스 버튼으로 출처를 채워 가져온다 (TC-M18-12).
-  await run(`await press("가져오기"); await press("PixelLab에서 만든 그림"); await fill("모델이나 버전", "create_character (MCP)"); await press("파일 고르기"); await press("1개 가져오기"); await heading("blink"); await press("라이브러리")`);
+  await run(`await press("가져오기"); await press("PixelLab에서 만든 그림"); await fill("모델이나 버전", "create_character (MCP)"); await press("파일 고르기"); await press("1개 가져오기"); await heading("blink"); await press("모든 에셋")`);
   check("파일 하나만 가져오면 바로 열린다", true);
-  await run(`await openTile("blink"); await heading("blink"); await see("PixelLab, create_character (MCP)"); await see("https://www.pixellab.ai"); await press("모든 프레임 펼치기"); await see("3개, 한 프레임 128 × 128"); await press("멈춤"); await see("다음 프레임")`);
+  await run(`await openTile("blink"); await heading("blink"); await openSide("정보와 출처"); await see("PixelLab, create_character (MCP)"); await see("https://www.pixellab.ai"); await openSide("자세한 설정"); await press("모든 프레임 펼치기"); await see("3개, 한 프레임 128 × 128"); await press("멈춤"); await see("다음 프레임")`);
   const frame = async () => {
     const box = await run(`const c = document.querySelector("canvas[aria-label]"); c.scrollIntoView({ block: "center" }); await new Promise((r) => setTimeout(r, 300)); const { x, y, width, height } = c.getBoundingClientRect(); return { x: x + scrollX, y: y + scrollY, width, height }`);
     return (await send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 } })).data;
@@ -224,19 +227,19 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("움직이는 그림을 펼치고 프레임을 넘겨 본다", before !== (await frame()));
   await shot("anim");
   // 다듬기 (REQ-M06-05, 06)
-  await run(`await tick("외곽선 두르기"); await tick("혼자 있는 픽셀 없애기"); await tick("프레임 사이의 깜빡임 줄이기"); await press("미리보기")`);
+  await run(`await openSide("자세한 설정"); await tick("외곽선 두르기"); await tick("혼자 있는 픽셀 없애기"); await tick("프레임 사이의 깜빡임 줄이기"); await press("미리보기")`);
   await sleep(1500);
   await shot("finish");
-  await run(`await press("도트로 바꾸기"); await see("3번 결과")`);
+  await run(`await press("도트 그림 만들기"); await see("3번 결과")`);
   check("다듬는 단계를 켜고 저장한다", true);
 
   // ASE, PSD, SVG (REQ-M02-08, REQ-M05-05)
   const add = async (file, note) => {
     pick(join(process.cwd(), "tests/fixtures/layered", file));
-    await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); ${note ? `await see("${note}"); await press("라이브러리에서 보기")` : `await heading("${file.split(".")[0]}"); await press("라이브러리")`}`);
+    await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); ${note ? `await see("${note}"); await press("모든 에셋 보기")` : `await heading("${file.split(".")[0]}"); await press("모든 에셋")`}`);
   };
   await add("slime.aseprite");
-  await run(`await openTile("slime"); await heading("slime"); await press("모든 프레임 펼치기"); await see("4개, 한 프레임 64 × 64"); await see("walk: 3~4번")`);
+  await run(`await openTile("slime"); await heading("slime"); await openSide("자세한 설정"); await press("모든 프레임 펼치기"); await see("4개, 한 프레임 64 × 64"); await see("walk: 3~4번")`);
   await shot("ase");
   check("ASE의 프레임과 태그를 시트로 펼친다", true);
   await add("ball.psd");
@@ -245,16 +248,16 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("psd");
   check("PSD를 연다", true);
   await add("badge.svg", "never.png");
-  await run(`await openTile("badge"); await heading("badge"); await fill("긴 변(픽셀)", "300"); await press("이 크기로 그리기"); await see("300 × 300"); await see("SVG를 그린 그림에서")`);
+  await run(`await openTile("badge"); await heading("badge"); await openSide("자세한 설정"); await fill("긴 변(픽셀)", "300"); await press("이 크기로 그리기"); await see("300 × 300"); await see("SVG를 그린 그림에서")`);
   await sleep(800);
   await shot("svg");
   check("SVG를 고른 크기로 그린다", true);
 
   // 태그와 검색 (REQ-M03-02)
-  await run(`await press("목록"); (await tile("slime")).click(); (await tile("ball")).click(); await see("2개 선택"); await press("태그"); await fill("붙일 태그", "한복, 밤 풍경"); await press("저장"); await see("에셋 2개의 태그를 바꿨습니다")`);
+  await run(`await press("목록"); await mark("slime"); await mark("ball"); await see("2개 선택"); await press("태그"); await fill("붙일 태그", "한복, 밤 풍경"); await press("저장"); await see("에셋 2개의 태그를 바꿨습니다")`);
   await run(`await fill("이름이나 태그 찾기", "한복"); await heading("에셋 2개")`);
   await shot("search");
-  await run(`await openTile("slime"); await heading("slime"); await see("밤 풍경, 한복"); await press("목록"); await press("조건 지우기")`);
+  await run(`await openTile("slime"); await heading("slime"); await openSide("정보와 출처"); await see("밤 풍경, 한복"); await press("목록"); await press("조건 지우기")`);
   check("태그를 붙이고 두 글자로 찾는다", true);
 
   // 설정과 외부 프로그램 (REQ-M18-01, REQ-M24-03). Aseprite 대신 시험용 실행 파일을 쓴다.
@@ -262,7 +265,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const broken = join(temp, "tiles.aseprite");
   writeFileSync(broken, "broken");
   pick(broken);
-  await run(`await press("가져오기"); await tick("읽지 못한 파일도 보관하기"); await press("파일 고르기"); await press("1개 가져오기"); await see("보관만"); await tick("읽지 못한 파일도 보관하기"); await press("라이브러리에서 보기"); await openTile("tiles"); await heading("tiles"); await see("Aseprite로 펼치기")`);
+  await run(`await press("가져오기"); await tick("읽지 못한 파일도 보관하기"); await press("파일 고르기"); await press("1개 가져오기"); await see("보관만"); await tick("읽지 못한 파일도 보관하기"); await press("모든 에셋 보기"); await openTile("tiles"); await heading("tiles"); await see("Aseprite로 펼치기")`);
   pick(join(process.cwd(), "Cargo.toml"));
   await run(`await press("설정"); await press("Aseprite 고르기"); await see("입력값이 올바르지 않습니다")`);
   pick(join(process.cwd(), "target/debug/examples/fake_tool.exe"));
@@ -280,35 +283,35 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   check("키가 화면과 파일에 남지 않는다", !(await run(`return document.documentElement.outerHTML.includes(${JSON.stringify(secret)})`)) && !all(temp).filter((p) => !p.includes("webview") && !p.endsWith("library.lock")).some(holds));
 
   // 유료 생성 (REQ-M18-04, REQ-M18-11). 시험용 서버로만 보낸다.
-  await run(`await press("그림 생성"); await heading("그림 생성"); await fill("설명", "blue knight"); await press("비용 확인하기"); await see("$0.05가 듭니다"); await see("남은 돈: $9.50")`);
+  await run(`await press("처음으로"); await press("AI로 그림 만들기"); await heading("AI로 그림 만들기"); await fill("설명", "blue knight"); await press("비용 확인하기"); await see("$0.05가 듭니다"); await see("남은 돈: $9.50")`);
   await shot("generate");
   await run(`await fill("너비", "64"); await wait("비용이 사라짐", () => !document.body.innerText.includes("$0.05"))`);
   check("비용을 보고 내용을 바꾸면 다시 확인해야 한다", orders.free === 1 && orders.paid === 0, orders);
-  await run(`await press("비용 확인하기"); await press("$0.05 쓰고 만들기"); await press("에셋 열기"); await heading("blue knight"); await see("Retro Diffusion, rd_lite"); await see("https://retrodiffusion.ai"); await see("설명: blue knight"); await see("비용: $0.05")`);
+  await run(`await press("비용 확인하기"); await press("$0.05 쓰고 만들기"); await press("에셋 열기"); await heading("blue knight"); await openSide("정보와 출처"); await see("Retro Diffusion, rd_lite"); await see("https://retrodiffusion.ai"); await see("설명: blue knight"); await see("비용: $0.05")`);
   await shot("generated");
-  check("승인한 뒤에 한 번만 보내고 비용을 남긴다", orders.paid === 1, orders);
+  check("허락한 뒤에 한 번만 보내고 비용을 남긴다", orders.paid === 1, orders);
   // 서비스 약관을 버튼으로 채우고 사본만 넣으면 상업용으로 쓸 수 있다.
-  await run(`await see("상업용으로 내보낼 수 없음"); await press("고치기"); await fill("라이선스 추가", "새 라이선스 입력"); await press("Retro Diffusion 약관으로 채우기"); await see("PDF로 저장한 뒤"); await press("저장"); await see("증빙 파일 없음"); await see("상업용으로 내보낼 수 없음")`);
+  await run(`await see("상업용으로 내보낼 수 없음"); await press("출처 고치기"); await fill("라이선스 추가", "새 라이선스 입력"); await press("Retro Diffusion 약관으로 채우기"); await see("PDF로 저장한 뒤"); await press("저장"); await see("증빙 파일 없음"); await see("상업용으로 내보낼 수 없음")`);
   const proof = join(temp, "terms.pdf");
   writeFileSync(proof, "%PDF-1.7 terms");
   pick(proof);
-  await run(`await press("고치기"); await press("연결 끊기"); await fill("라이선스 추가", "새 라이선스 입력"); await press("Retro Diffusion 약관으로 채우기"); await press("증빙 파일 고르기"); await see("terms.pdf")`);
+  await run(`await press("출처 고치기"); await press("연결 끊기"); await fill("라이선스 추가", "새 라이선스 입력"); await press("Retro Diffusion 약관으로 채우기"); await press("증빙 파일 고르기"); await see("terms.pdf")`);
   await shot("service-terms");
   await run(`await press("저장"); await see("상업용으로 쓸 수 있음"); await see("(증빙 있음)")`);
   check("서비스 약관은 사본을 넣어야 확인된다", true);
-  await run(`await press("설정"); await fill("PixelLab API 키", ${JSON.stringify(secret)}); await press("PixelLab 키 저장"); await see("PixelLab: 키를 저장했습니다"); await press("그림 생성"); await fill("서비스", "PixelLab"); await fill("설명", "red knight"); await press("비용 확인하기"); await see("많아야 약 $0.01가 듭니다"); await see("가격표로 어림했습니다"); await see("남은 횟수: 40번")`);
+  await run(`await press("설정"); await fill("PixelLab API 키", ${JSON.stringify(secret)}); await press("PixelLab 키 저장"); await see("PixelLab: 키를 저장했습니다"); await press("처음으로"); await press("AI로 그림 만들기"); await fill("서비스", "PixelLab"); await fill("설명", "red knight"); await press("비용 확인하기"); await see("많아야 약 $0.01가 듭니다"); await see("가격표로 어림했습니다"); await see("남은 횟수: 40번")`);
   await shot("generate-pixellab");
-  await run(`await press("$0.01 쓰고 만들기"); await press("에셋 열기"); await heading("red knight"); await see("PixelLab, pixflux"); await see("https://www.pixellab.ai"); await see("비용: $0.00 (무료나 구독 횟수를 씀)")`);
+  await run(`await press("$0.01 쓰고 만들기"); await press("에셋 열기"); await heading("red knight"); await openSide("정보와 출처"); await see("PixelLab, pixflux"); await see("https://www.pixellab.ai"); await see("비용: $0.00 (무료나 구독 횟수를 씀)")`);
   check("견적이 없는 서비스는 어림한 금액이라고 알린다", orders.pixellab === 1 && orders.paid === 1, orders);
-  await run(`await press("설정"); await press("PixelLab 키 지우기"); await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키"); await press("그림 생성"); await see("API 키가 필요합니다"); await press("설정에서 넣기")`);
+  await run(`await press("설정"); await press("PixelLab 키 지우기"); await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키"); await press("처음으로"); await press("AI로 그림 만들기"); await see("API 키가 필요합니다"); await press("설정에서 넣기")`);
 
   // 배경 제거 (REQ-M18-09). 목록만 보고 닫는다. 승인하지 않았으므로 아무것도 받지 않아야 한다.
   await run(`await press("받을 파일 보기"); await see("BiRefNet lite"); await see("라이선스 MIT"); await see("huggingface.co")`);
   await shot("models");
-  await run(`await press("닫기"); await press("라이브러리"); await openTile("예제 0"); await heading("예제 0"); await see("설정에서 모델을 먼저 받아 주세요")`);
+  await run(`await press("닫기"); await press("모든 에셋"); await openTile("예제 0"); await heading("예제 0"); await openSide("자세한 설정"); await see("설정에서 모델을 먼저 받아 주세요")`);
   check("승인하기 전에는 모델을 받지 않는다", (await run(`return !button("배경 지우기")`)) && !existsSync(join(temp, "models")));
 
-  await run(`await press("라이브러리"); await openTile("tiles"); await heading("tiles"); await press("Aseprite로 펼치기"); await see("시트에서 다시 변환합니다")`);
+  await run(`await press("모든 에셋"); await openTile("tiles"); await heading("tiles"); await press("Aseprite로 펼치기"); await see("프레임으로 나눈 시트에서 바꿉니다")`);
   await shot("aseprite");
   check("앱이 읽지 못한 파일을 외부 프로그램으로 펼친다", true);
 
@@ -324,22 +327,22 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const plays = `await wait("소리를 읽음", () => document.querySelector("audio")?.readyState >= 1); const a = document.querySelector("audio"); a.muted = true; a.currentTime = 0.2; await a.play(); return [a.src.split("/").pop(), a.duration, a.currentTime]`;
   const [first, length, at] = await run(plays);
   check("소리를 들어 볼 수 있고 자리를 옮긴다", Math.abs(length - 0.5) < 0.1 && at >= 0.2, [length, at]);
-  await run(`await fill("품질", "좋은 음질"); await press("OGG로 바꾸기"); await see("지금 상태: 검토 대기")`);
+  await run(`await fill("품질", "좋은 음질"); await press("OGG로 바꾸기"); await see("이 소리를 쓸까요?")`);
   await shot("sound");
   const [second] = await run(plays);
-  check("OGG로 바꾼 결과를 듣고 승인한다", second !== first && (await run(`await press("승인"); await see("지금 상태: 승인됨"); return true`)));
-  await run(`await press("목록"); (await tile("tone")).click(); await see("1개 선택"); await press("소리 1개를 OGG로"); await see("소리 1개의 원본에서")`);
+  check("OGG로 바꾼 결과를 듣고 쓰기로 한다", second !== first && (await run(`await press("이 소리 쓰기"); await see("이 소리를 쓰기로 했습니다"); return true`)));
+  await run(`await press("목록"); await mark("tone"); await see("1개 선택"); await press("소리 1개를 OGG로"); await see("소리 1개의 원본에서")`);
   await shot("sound-many");
   await run(`await press("닫기"); await press("선택 해제")`);
   check("목록에서 고른 소리를 한꺼번에 바꿀 수 있다", true);
 
   // 폴더와 ZIP (REQ-M02-06, 07)
   pick(join(process.cwd(), "tests/fixtures/bundle"));
-  await run(`await press("가져오기"); await press("폴더 고르기"); await see("bundle/maps/town.tmx 외 2개"); await press("2개 가져오기"); await see("보관만"); await see("변환 가능"); await press("라이브러리에서 보기")`);
-  await run(`await openTile("town"); await heading("town"); await see("함께 보관한 파일 2개"); document.querySelector("details").open = true; await see("tiles/town.tsx")`);
+  await run(`await press("가져오기"); await press("폴더 고르기"); await see("bundle/maps/town.tmx 외 2개"); await press("2개 가져오기"); await see("보관만"); await see("변환 가능"); await press("모든 에셋 보기")`);
+  await run(`await openTile("town"); await heading("town"); await openSide("정보와 출처"); await unfold("함께 보관한 파일 2개"); await see("tiles/town.tsx")`);
   await shot("bundle");
   check("폴더의 지도와 타일 그림이 한 에셋이 된다", true);
-  await run(`await press("목록"); await openTile("hero"); await heading("hero"); await see("4개, 한 프레임 32 × 32"); await see("walk: 1~4번")`);
+  await run(`await press("목록"); await openTile("hero"); await heading("hero"); await openSide("자세한 설정"); await see("4개, 한 프레임 32 × 32"); await see("walk: 1~4번")`);
   check("시트 옆의 JSON에서 프레임을 읽는다", true);
   pick(join(process.cwd(), "tests/fixtures/escape.zip"));
   await run(`await press("가져오기"); await press("파일 고르기"); await press("1개 가져오기"); await see("바깥을 가리키는 이름")`);
@@ -348,7 +351,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
 
   // 3D 모델 (REQ-M07-01)
   pick(...["robot.gltf", "robot.bin", "robot.png"].map((f) => join(process.cwd(), "tests/fixtures/model", f)));
-  await run(`await press("가져오기"); await press("파일 고르기"); await see("robot.gltf 외 2개"); await press("1개 가져오기"); await heading("robot"); await see("가로 1m, 높이 1.7m, 깊이 1m"); await see("walk 1.2초"); await see("문제가 없습니다.")`);
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("robot.gltf 외 2개"); await press("1개 가져오기"); await heading("robot"); await see("무엇을 만들까요?"); await openSide("정보와 출처"); await see("가로 1m, 높이 1.7m, 깊이 1m"); await see("walk 1.2초"); await see("문제가 없습니다.")`);
   await shot("model");
   check("3D 모델의 크기와 애니메이션을 보여 준다", true);
   // 동작이 든 모델은 열면 움직이고, 멈추거나 처음 자세로 되돌릴 수 있다. (TC-M07-12)
@@ -362,11 +365,12 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
 
   // 모델을 돌려 본다. (TC-M07-09)
   const drawn = `const view = () => document.querySelector("[data-size]");
-    // 지금 그려진 그림을 256칸 너비로 줄인 것
+    // 지금 그려진 그림의 가운데를 128칸 높이로 줄인 것. 옆 칸을 여닫아 너비가 달라져도 같다.
     const look = () => {
-      const from = view().querySelector("canvas"), to = new OffscreenCanvas(256, 128).getContext("2d");
-      to.drawImage(from, 0, 0, 256, 128);
-      return to.getImageData(0, 0, 256, 128).data;
+      const from = view().querySelector("canvas"), to = new OffscreenCanvas(128, 128).getContext("2d");
+      const side = Math.min(from.width, from.height);
+      to.drawImage(from, (from.width - side) / 2, (from.height - side) / 2, side, side, 0, 0, 128, 128);
+      return to.getImageData(0, 0, 128, 128).data;
     };
     // 빈 곳인지 아닌지가 다른 칸의 비율
     const apart = (a, b) => { let n = 0; for (let i = 3; i < a.length; i += 4) n += (a[i] > 127) !== (b[i] > 127); return n / (a.length / 4); };
@@ -402,8 +406,8 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   pick(join(process.cwd(), "tests/fixtures/pixeloe/town.png"));
   await run(`await press("가져오기"); await fill("분류", "배경"); await press("파일 고르기"); await press("1개 가져오기"); await heading("town"); await see("원본 크기 그대로 (384 × 256)")`);
   await shot("whole");
-  await run(`await press("도트로 바꾸기"); await see("2번 결과 384 × 256"); await see("문제가 없습니다.")`);
-  check("배경은 원본 크기 그대로 도트가 된다", await run(`return (await control("결과 크기")).value === "whole" && (await control("도트 크기")).value === "2"`));
+  await run(`await press("도트 그림 만들기"); await see("2번 결과 384 × 256"); await see("바로 쓸 수 있습니다.")`);
+  check("배경은 원본 크기 그대로 도트가 된다", await run(`await press("고치기"); return (await control("결과 크기")).value === "whole" && (await control("도트 크기")).value === "2"`));
   await shot("whole-made");
 
   // 지우고 되살린다. (TC-M21-06, TC-M03-07)
@@ -411,43 +415,43 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await shot("result-deleted");
   await run(`await press("되돌리기"); await see("2번 결과 384 × 256")`);
   check("결과 하나만 지우고 되돌린다", true);
-  const newest = `await wait("새 목록", () => /^town\\s+검토 대기/.test(all('[role="option"]')[0]?.innerText.trim()))`;
+  const newest = `await wait("새 목록", () => /^2D\\s+town\\s+확인 전/.test(all('[role="option"]')[0]?.innerText.trim()))`;
   const total = `Number(document.querySelector("h1").textContent.replace(/\\D/g, ""))`;
-  const gone = await run(`await press("목록"); ${newest}; const before = ${total}; (await tile("town")).click(); await see("1개 선택"); await openTile("town"); await heading("town"); await press("에셋 지우기"); await see("에셋 1개를 지웠습니다."); await wait("줄어듦", () => ${total} === before - 1); await wait("선택에서 빠짐", () => !document.body.innerText.includes("개 선택"));
+  const gone = await run(`await press("목록"); ${newest}; const before = ${total}; await mark("town"); await see("1개 선택"); document.querySelector('[role="listbox"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await heading("town"); await openSide("정보와 출처"); await press("에셋 지우기"); await see("에셋 1개를 지웠습니다."); await wait("줄어듦", () => ${total} === before - 1); await wait("선택에서 빠짐", () => !document.body.innerText.includes("개 선택"));
     await fill("상태", "지운 것"); await see("지운 에셋 1개"); return before`);
   await shot("library-deleted");
   await run(`await openTile("town"); await see("지운 에셋입니다."); await press("되살리기"); await see("에셋을 되살렸습니다"); await press("목록"); await see("지운 에셋 0개"); await press("조건 지우기"); await wait("돌아옴", () => ${total} === ${gone}); ${newest}`);
   check("에셋을 지우면 목록에서 빠지고 지운 것에서 되살린다", true);
-  await run(`(await tile("town")).click(); (await tile("robot")).click(); await see("2개 선택"); await press("지우기"); await see("에셋 2개를 지웠습니다."); await wait("줄어듦", () => ${total} === ${gone} - 2); await press("되돌리기"); await see("되돌렸습니다"); await wait("돌아옴", () => ${total} === ${gone}); ${newest}; await openTile("town"); await heading("town"); await see("2번 결과 384 × 256")`);
+  await run(`await mark("town"); await mark("robot"); await see("2개 선택"); await press("지우기"); await see("에셋 2개를 지웠습니다."); await wait("줄어듦", () => ${total} === ${gone} - 2); await press("되돌리기"); await see("되돌렸습니다"); await wait("돌아옴", () => ${total} === ${gone}); ${newest}; await openTile("town"); await heading("town"); await see("2번 결과 384 × 256")`);
   check("고른 에셋을 한꺼번에 지우고 되돌린다", true);
 
-  await run(`await fill("결과 크기", "규격에 맞추기 (128 × 128)"); await press("미리보기"); await see("미리보기(저장 안 됨) 128 × 128"); await press("가져오기"); await fill("분류", "캐릭터")`);
+  await run(`await press("고치기"); await fill("결과 크기", "규격에 맞추기 (128 × 128)"); await press("미리보기"); await see("미리보기(저장 안 됨) 128 × 128"); await press("가져오기"); await fill("분류", "캐릭터")`);
 
   // 규격
-  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "직접 정하기"); await fill("너비", "0"); await fill("너비", "3"); await fill("너비", "384")`);
+  await run(`await press("처음으로"); await press("규격 바꾸기"); await fill("규격", "직접 정하기"); await fill("너비", "0"); await fill("너비", "3"); await fill("너비", "384")`);
   check("너비를 지웠다 다시 써도 기준점이 가운데다", await run(`return (await control("가로 위치")).value === "192"`), await run(`return (await control("가로 위치")).value`));
   await shot("preset-own");
-  await run(`document.querySelector("dialog[open] button").click(); await wait("창 닫힘", () => !document.querySelector("dialog")); await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "옆모습 캐릭터 128"); await see("옆으로 걷고 뛰는 게임에 맞습니다")`);
+  await run(`document.querySelector("dialog[open] button").click(); await wait("창 닫힘", () => !document.querySelector("dialog")); await press("처음으로"); await press("규격 바꾸기"); await fill("규격", "옆모습 캐릭터 128"); await see("옆으로 걷고 뛰는 게임에 맞습니다")`);
   await shot("preset-ready");
   await run(`await press("이 규격 쓰기"); await see("옆모습 캐릭터 128: 128 × 128")`);
   check("준비된 규격을 이름만 보고 고른다", true);
-  await run(`await press("규격 바꾸기"); await fill("프리셋", "직접 정하기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64"); await fill("3D 삼각형 상한", "20"); await fill("3D 카메라 각도", "30도 (2:1 쿼터뷰)"); await fill("3D 방향 수", "4방향"); await fill("1m의 픽셀 수", "24")`);
+  await run(`await press("규격 바꾸기"); await fill("규격", "직접 정하기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64"); await fill("3D 삼각형 상한", "20"); await fill("3D 카메라 각도", "30도 (2:1 쿼터뷰)"); await fill("3D 방향 수", "4방향"); await fill("1m의 픽셀 수", "24")`);
   await shot("preset-dialog");
   await run(`await press("이 규격 쓰기"); await see("작은 캐릭터: 64 × 64")`);
   check("새 규격을 만들어 쓴다", true);
 
-  // 규격을 어긴 3D 모델은 예외 사유가 있어야 승인된다. (REQ-M07-02, REQ-M20-06)
-  await run(`await press("라이브러리"); await openTile("robot"); await heading("robot"); await see("고칠 것이 있음. 오류 1개"); await see("오류: 삼각형이 24개로 상한 20개보다 많습니다"); await see("오류를 고치거나 예외로 허용해야 승인할 수 있습니다.")`);
+  // 규격을 어긴 3D 모델은 예외 사유가 있어야 쓸 수 있다. (REQ-M07-02, REQ-M20-06)
+  await run(`await press("모든 에셋"); await openTile("robot"); await heading("robot"); await openSide("정보와 출처"); await see("고칠 것이 있음. 오류 1개"); await see("오류: 삼각형이 24개로 상한 20개보다 많습니다")`);
   await shot("model-check");
-  await run(`await unfold("원본을 그대로 쓰기")`);
-  check("규격을 어긴 모델은 승인할 수 없다", await run(`return !button("승인")`));
+  await run(`await openSide("자세한 설정"); await press("그대로 쓸지 정하기"); await see("오류를 고치거나 예외로 허용해야 쓸 수 있습니다.")`);
+  check("규격을 어긴 모델은 쓰기로 정할 수 없다", await run(`return !button("이 모델 쓰기")`));
 
-  // 규격에 맞지 않는 원본은 예외 사유가 있어야 승인된다.
-  await run(`await press("라이브러리"); await openTile("예제 0"); await heading("예제 0"); await unfold("원본을 그대로 쓰기"); await press("승인"); await see("예외로 허용")`);
-  check("검사 오류가 있으면 승인할 수 없다", await run(`return !button("승인")`));
+  // 규격에 맞지 않는 원본은 예외 사유가 있어야 쓸 수 있다.
+  await run(`await press("모든 에셋"); await openTile("예제 0"); await heading("예제 0"); await openSide("자세한 설정"); await press("그대로 쓸지 정하기"); await see("누르면 검사합니다"); await press("이 그림 쓰기"); await see("예외로 허용")`);
+  check("검사 오류가 있으면 쓰기로 정할 수 없다", await run(`return !button("이 그림 쓰기")`));
   await run(`all("label input[type=checkbox]").filter((c) => c.labels[0].innerText.includes("예외로 허용")).forEach((c) => c.click());
-    await fill("사유", "참고용 원본"); await press("승인"); await see("지금 상태: 승인됨")`);
-  check("예외와 사유를 적으면 승인된다", true);
+    await fill("사유", "참고용 원본"); await press("이 그림 쓰기"); await see("이 그림을 쓰기로 했습니다")`);
+  check("예외와 사유를 적으면 쓸 수 있다", true);
 
   // 같은 로봇이면 형식이 달라도 같은 크기와 방향으로 보인다. FBX는 cm 단위에 Z축이 위다.
   const models = join(process.cwd(), "tests/fixtures/model");
@@ -480,47 +484,45 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   pick(blender);
   await run(`await press("설정"); await press("Blender 고르기"); await see(${JSON.stringify(blender)}); await see("버전 5.2.6 LTS")`);
   await shot("settings-blender");
-  await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await press("맞춘 GLB 만들기"); await see("지금 상태: 검토 대기"); await see("GLB, ")`);
+  await run(`await press("모든 에셋"); await openTile("robot fbx"); await heading("robot fbx"); await openSide("자세한 설정"); await press("맞춘 GLB 만들기"); await see("2번 결과"); await openSide("정보와 출처"); await see("GLB, ")`);
   const rebuilt = await run(`${drawn} return { size: view().dataset.size, apart: apart(first, look()) }`);
   check("FBX를 Blender로 바꾼 GLB가 같은 모양으로 보인다", rebuilt.size === "1.000 1.700 1.000" && rebuilt.apart < 0.01, rebuilt);
-  await run(`await press("라이브러리"); await openTile("robot glb"); await heading("robot glb"); await press("맞춘 GLB 만들기"); await see("이미 표준 좌표에 맞습니다")`);
-  await run(`await fill("파일의 1이 뜻하는 길이", "키를 정해서 맞추기"); await fill("키(m)", "0"); await see("키는 0보다 커야 합니다."); if (button("맞춘 GLB 만들기")) throw new Error("키가 0인데 누를 수 있다"); await fill("키(m)", "0.85"); await see("맞춘 뒤: 가로 50cm, 높이 85cm, 깊이 50cm"); await press("맞춘 GLB 만들기"); await see("지금 상태: 검토 대기")`);
+  await run(`await press("모든 에셋"); await openTile("robot glb"); await heading("robot glb"); await openSide("자세한 설정"); await press("맞춘 GLB 만들기"); await see("이미 표준 좌표에 맞습니다")`);
+  await run(`await fill("파일의 1이 뜻하는 길이", "키를 정해서 맞추기"); await fill("키(m)", "0"); await see("키는 0보다 커야 합니다."); if (button("맞춘 GLB 만들기")) throw new Error("키가 0인데 누를 수 있다"); await fill("키(m)", "0.85"); await see("맞춘 뒤: 가로 50cm, 높이 85cm, 깊이 50cm"); await press("맞춘 GLB 만들기"); await see("2번 결과")`);
   await run(`all("h2").find((h) => h.textContent === "표준 좌표로 맞추기").scrollIntoView()`);
   await shot("model-normalize");
   const small = await run(`${drawn} return view().dataset.size`);
   check("TC-M07-03 GLB의 키를 정해 맞춘다", small === "0.500 0.850 0.500", small);
   // 방향마다 그려 시트로 만든다 (REQ-M10-02).
-  await run(`await see("4방향, 카메라 각도 30도, 1m에 24픽셀, 한 장 64 × 64"); await see("멈춘 자세를 그립니다"); await press("방향별 그림 만들기"); await heading("robot glb 4방향"); await see("still_W")`);
+  await run(`await see("4방향, 카메라 각도 30도, 1m에 24픽셀, 한 장 64 × 64"); await see("멈춘 자세를 그립니다"); await press("도트 그림 만들기"); await heading("robot glb 4방향"); await see("왼쪽")`);
   await shot("model-render");
-  check("TC-M10-02 모델을 규격의 네 방향으로 그린 시트가 새 에셋이 된다", await run(`return document.body.textContent.includes("64 × 256")`));
+  check("TC-M10-02 모델을 규격의 네 방향으로 그린 시트가 새 에셋이 된다", await run(`await press("시트 전체 보기"); await see("64 × 256"); return true`));
   // 동작을 골라 프레임으로 나눈다 (REQ-M10-04). 1.2초를 초당 12장으로 나누면 14장이다.
-  await run(`await press("라이브러리"); await openTile("robot glb"); await heading("robot glb"); await see("지금 보이는 동작(idle 0.5초)"); await fill("동작", "walk 1.2초"); await see("지금 보이는 동작(walk 1.2초)을 그립니다. 초당 12장으로 나누어")`);
-  await run(`all("h2").find((h) => h.textContent === "방향별 그림 만들기").scrollIntoView()`);
+  await run(`await press("모든 에셋"); await openTile("robot glb"); await heading("robot glb"); await see("지금 보이는 동작(idle 0.5초)"); await fill("동작", "walk 1.2초"); await see("지금 보이는 동작(walk 1.2초)을 4방향으로 그립니다."); await openSide("자세한 설정"); await see("초당 12장으로 나누어")`);
   await shot("model-motion");
-  await run(`await press("방향별 그림 만들기"); await heading("robot glb walk 4방향"); await see("walk_W")`);
+  await run(`await press("도트 그림 만들기"); await heading("robot glb walk 4방향"); await see("왼쪽")`);
   await shot("model-motion-made");
-  check("고른 동작이 방향마다 한 줄에 놓인 시트가 새 에셋이 된다", await run(`return document.body.textContent.includes("896 × 256")`));
+  check("고른 동작이 방향마다 한 줄에 놓인 시트가 새 에셋이 된다", await run(`await press("시트 전체 보기"); await see("896 × 256"); return true`));
   // 동작이 없는 모델에는 없다고 적는다 (REQ-M09-04).
   pick(join(models, "marker.glb"));
   await run(`await press("가져오기"); await press("파일 고르기"); await see("marker"); await press("1개 가져오기"); await heading("marker"); await see("파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.")`);
   check("동작이 없는 모델에서는 동작을 고를 수 없다", await run(`return !document.querySelector('[aria-label="동작"]')`));
   // 참고 그림은 크게 그려 값과 뜻을 함께 보이고, 도트로 바꾸는 칸은 없다 (REQ-M10-06).
-  await run(`await fill("무엇을 그릴까요", "참고 그림: 깊이"); await see("참고 그림은 멈춘 자세만 그립니다."); all("h2").find((h) => h.textContent === "방향별 그림 만들기").scrollIntoView()`);
+  await run(`await press("깊이"); await see("참고 그림은 멈춘 자세만 그립니다.");`);
   await shot("model-look");
-  await run(`await press("참고 그림 만들기"); await heading("marker 깊이 4방향"); await see("앞뒤로 1.00m 떨어져"); await see("AI가 짐작한 것이 아닙니다"); await see("depth_W")`);
+  await run(`await press("참고 그림 만들기"); await heading("marker 깊이 4방향"); await see("앞뒤로 1.00m 떨어져"); await see("AI가 짐작한 것이 아닙니다"); await see("왼쪽")`);
   await shot("model-depth");
-  check("TC-M10-06 참고 그림은 무엇을 잰 것인지 적고 도트로 바꾸지 않는다", await run(`return document.body.textContent.includes("1024 × 4096") && !all("button").some((b) => b.textContent === "도트로 바꾸기")`));
+  check("TC-M10-06 참고 그림은 무엇을 잰 것인지 적고 도트로 바꾸지 않는다", await run(`await press("시트 전체 보기"); await see("1024 × 4096"); return !button("도트 그림 만들기") && !button("고치기")`));
   // FBX도 한 번 눌러 시트까지 만든다. 맞춘 GLB는 원래 에셋에 남는다 (REQ-M10-05).
-  await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await press("원본"); await see("그리기 전에 GLB로 맞추고"); await fill("동작", "walk 1.2초"); await fill("모델의 높이(m)", "0"); await see("높이는 0보다 커야 합니다."); if (button("방향별 그림 만들기")) throw new Error("높이가 0인데 누를 수 있다"); await fill("모델의 높이(m)", "0.85")`);
-  await run(`all("h2").find((h) => h.textContent === "방향별 그림 만들기").scrollIntoView()`);
+  await run(`await press("모든 에셋"); await openTile("robot fbx"); await heading("robot fbx"); await press("원본"); await openSide("자세한 설정");  await see("그리기 전에 GLB로 맞추고"); await fill("동작", "walk 1.2초"); await fill("모델의 높이(m)", "0"); await see("높이는 0보다 커야 합니다."); if (button("도트 그림 만들기")) throw new Error("높이가 0인데 누를 수 있다"); await fill("모델의 높이(m)", "0.85")`);
   await shot("model-at-once");
-  await run(`await press("방향별 그림 만들기"); await heading("robot fbx walk 4방향"); await see("walk_W")`);
-  const sheet = await run(`return document.body.textContent.includes("896 × 256")`);
-  const kept = await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await see("3번 결과"); ${drawn} return view().dataset.size`);
+  await run(`await press("도트 그림 만들기"); await heading("robot fbx walk 4방향"); await see("왼쪽"); await press("시트 전체 보기"); await see("896 × 256")`);
+  const sheet = true;
+  const kept = await run(`await press("모든 에셋"); await openTile("robot fbx"); await heading("robot fbx"); await see("3번 결과"); ${drawn} return view().dataset.size`);
   check("TC-M10-05 FBX에서 시트까지 한 번에 만들고 맞춘 모델도 남긴다", sheet && kept === "0.500 0.850 0.500", { sheet, kept });
 
   pick(join(temp, "구멍.fbx"));
-  await run(`await press("가져오기"); await press("파일 고르기"); await see("구멍"); await press("1개 가져오기"); await see("함께 쓰는 파일이 없거나 열리지 않습니다"); await press("열기"); await heading("구멍"); await see("고칠 것이 있음. 오류 1개, 주의 1개"); await see("구멍이나 열린 가장자리 1개")`);
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("구멍"); await press("1개 가져오기"); await see("함께 쓰는 파일이 없거나 열리지 않습니다"); await press("열기"); await heading("구멍"); await openSide("정보와 출처"); await see("고칠 것이 있음. 오류 1개, 주의 1개"); await see("구멍이나 열린 가장자리 1개")`);
   const opened = await run(`return all("details").some((d) => d.open && d.textContent.startsWith("고칠 것이 있음"))`);
   const spots = await run(`${drawn} const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += Math.abs(a[i] - b[i]) > 20; return n; };
     const plain = look(); await press("모양에서 보기"); await wait("표시", () => button("표시 지우기")); await new Promise((r) => setTimeout(r, 100)); return differ(plain, look())`);
@@ -528,23 +530,40 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const cleared = await run(`${drawn} const with_ = look(); await press("표시 지우기"); await wait("지움", () => button("모양에서 보기")); await new Promise((r) => setTimeout(r, 100)); let n = 0; const b = look(); for (let i = 0; i < b.length; i++) n += Math.abs(b[i] - with_[i]) > 20; return n`);
   check("검사에서 찾은 구멍을 모양에서 짚어 준다", spots > 10 && cleared > 10, { spots, cleared });
   // 삼각형 상한이 없는 규격으로 바꾸면 주의만 남는다.
-  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "옆모습 캐릭터 128 (1판)"); await press("이 규격 쓰기"); await see("옆모습 캐릭터 128: "); await press("라이브러리"); await openTile("구멍"); await heading("구멍"); await see("쓸 수 있음. 주의 1개")`);
+  await run(`await press("처음으로"); await press("규격 바꾸기"); await fill("규격", "옆모습 캐릭터 128 (1판)"); await press("이 규격 쓰기"); await see("옆모습 캐릭터 128: "); await press("모든 에셋"); await openTile("구멍"); await heading("구멍"); await openSide("정보와 출처"); await see("쓸 수 있음. 주의 1개")`);
   const folded = await run(`const d = all("details").find((d) => d.textContent.startsWith("쓸 수 있음")); const before = d.open; d.querySelector("summary").click(); return [before, d.open]`);
   check("검사 결과는 고칠 것이 있을 때만 펼쳐 두고, 아니면 한 줄로 접는다", opened && !folded[0] && folded[1], { opened, folded });
   // 그림을 일부러 함께 넣지 않았다. 그림이 없어도 모양은 보인다.
   const lost = problems.findIndex((p) => p.includes("404") && p.endsWith("/robot.png"));
   check("그림이 빠진 모델도 새까맣지 않게 보인다", lost >= 0 && (await run(`${drawn} const p = look(); let blue = 0; for (let i = 0; i < p.length; i += 4) blue += p[i + 3] > 200 && p[i + 2] > 120; return blue`)) > 1000);
-  // 작은 그림을 그릴 때도 같은 그림을 찾는다.
-  problems.splice(0, problems.length, ...problems.filter((p) => !p.includes("404") || !p.endsWith("/robot.png")));
-  await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "작은 캐릭터 (1판)"); await press("이 규격 쓰기"); await see("작은 캐릭터: 64 × 64")`);
+  // 처음 화면과 목록이 작은 그림을 그릴 때도 같은 그림을 찾는다. 그 모델의 요청만 뺀다.
+  const known = problems[lost];
+  await run(`await press("처음으로"); await press("규격 바꾸기"); await fill("규격", "작은 캐릭터 (1판)"); await press("이 규격 쓰기"); await see("작은 캐릭터: 64 × 64")`);
 
-  for (const theme of ["light", "dark"]) {
-    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
-    await run(`await press("홈"); await heading("지금 할 일")`);
-    await shot(`home-${theme}`);
-    await run(`await press("라이브러리"); await openTile("예제 2"); await heading("예제 2"); await see("상업용으로")`);
-    await shot(`asset-${theme}`);
-  }
+  // Windows가 밝은 화면이어도 어둡게 보인다 (판단 147).
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+  await run(`await press("처음으로"); await heading("지금 할 일"); await see("마음에 드는지 봐 주세요")`);
+  check("Windows가 밝은 화면이어도 어두운 화면이다", (await run(`return getComputedStyle(document.body).backgroundColor`)) === "rgb(11, 13, 16)");
+  await shot("home-last");
+  // 위쪽의 순서는 보고 있는 에셋을 따라간다.
+  const step = () => run(`return wait("순서", () => document.querySelector('nav [aria-current="step"]')?.ariaLabel)`);
+  await run(`await press("모든 에셋"); await openTile("예제 2"); await heading("예제 2"); await see("이 그림을 쓰기로 했습니다")`);
+  const steps = [await step()];
+  await run(`await press("고치기"); await see("도트 그림으로 바꿀까요?")`);
+  steps.push(await step());
+  await shot("asset-last");
+  await run(`await press("만들기"); await see("하나를 열면 무엇을 만들지 물어봅니다")`);
+  steps.push(await step());
+  await shot("library-make");
+  await run(`await press("내보내기"); await see("게임으로 내보내기")`);
+  steps.push(await step());
+  check("위쪽 순서가 지금 하는 일을 짚는다", steps.join() === "확인하기,만들기,만들기,내보내기", steps);
+  // 바탕을 밝게 하면 어두운 그림이 드러난다. 다른 에셋을 열어도 그대로다.
+  await run(`await press("모든 에셋"); await openTile("예제 2"); await heading("예제 2"); await press("밝은 바탕"); await press("모든 에셋"); await openTile("robot"); await see("무엇을 만들까요?"); await wait("모양", () => document.querySelector("[data-size]")?.dataset.size)`);
+  check("고른 바탕이 다른 에셋에서도 그대로다", (await run(`return getComputedStyle(document.querySelector(".stage")).backgroundColor`)) === "rgb(228, 228, 231)");
+  await shot("stage-light");
+  await run(`await press("어두운 바탕"); await press("모든 에셋"); await openTile("예제 2"); await heading("예제 2")`);
   check("규격을 바꿔도 지난 결과의 기준점은 그대로다", await run(`return !!document.querySelector('[title="기준점 (64, 116)"]')`));
-  check("화면 오류와 막힌 요청이 없다", problems.length === 0, problems);
+  const unknown = problems.filter((p) => p !== known);
+  check("화면 오류와 막힌 요청이 없다", unknown.length === 0, unknown);
 }, { testServer: `http://127.0.0.1:${fake.address().port}` });

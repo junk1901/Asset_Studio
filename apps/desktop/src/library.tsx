@@ -1,20 +1,23 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { Check } from "lucide-react";
 import {
   type Dispatch,
   type KeyboardEvent,
+  type MouseEvent,
   type SetStateAction,
   useEffect,
   useRef,
   useState,
 } from "react";
-import type { Screen } from "./app";
+import type { PickFiles, Screen } from "./app";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Category } from "./bindings/Category";
 import type { RevisionState } from "./bindings/RevisionState";
 import type { RightsState } from "./bindings/RightsState";
 import { NO_FILTER, useAction } from "./data";
+import { checkAll } from "./home";
 import { ipc } from "./ipc";
 import {
   CATEGORY,
@@ -24,22 +27,23 @@ import {
   keepsSize,
   moveFocus,
   RIGHTS,
-  rowStatus,
   STATE,
+  stepAt,
 } from "./logic";
 import { PresetDialog } from "./preset";
 import { PackDialog } from "./sheet";
 import { OggDialog } from "./sound";
 import { SourceDialog } from "./source";
 import { TagDialog } from "./tags";
-import { Choice, ErrorBox, Status, Thumb, useSize } from "./ui";
+import { CardBody, Choice, ErrorBox, useSize } from "./ui";
 
-const TILE = 150;
-const GAP = 10;
+const TILE = 180;
+const GAP = 12;
 const CAPTION = 64;
 
 export function LibraryScreen(
   props: Screen & {
+    pick: PickFiles;
     filter: AssetFilter;
     setFilter: (f: AssetFilter) => void;
     selected: Map<string, AssetRow>;
@@ -71,6 +75,13 @@ export function LibraryScreen(
       filter.deleted ||
       filter.text?.trim(),
   );
+  const step = filter.deleted ? null : stepAt("library", filter.state);
+  const guide =
+    step === "make"
+      ? "하나를 열면 무엇을 만들지 물어봅니다."
+      : step === "check"
+        ? "마음에 드는지 보고 쓸 것을 고르세요."
+        : null;
   const change = (f: Partial<AssetFilter>) => {
     Object.assign(props.place, { scroll: 0, focus: 0 });
     // 지운 것과 아닌 것은 할 수 있는 일이 달라 함께 고르지 않는다.
@@ -80,7 +91,9 @@ export function LibraryScreen(
   const open = (index: number) =>
     go({ at: "asset", ids: rows.map((r) => r.id), index, review: false });
 
-  const picked = [...selected.values()];
+  // 고른 뒤에 상태가 바뀌었을 수 있어 목록의 최신 내용을 쓴다.
+  const fresh = new Map(rows.map((r) => [r.id, r]));
+  const picked = [...selected.values()].map((r) => fresh.get(r.id) ?? r);
   const images = picked.filter(isImage);
   const sounds = picked.filter(isSoundRow);
   const approved = picked.filter((r) => r.state === "approved");
@@ -107,7 +120,7 @@ export function LibraryScreen(
       clear();
       const large = images.some((r) => keepsSize(r.category));
       notify(
-        `${images.length}개를 변환합니다. 끝나면 검토 대기가 됩니다.${
+        `${images.length}개를 도트로 바꿉니다. 끝나면 확인하기에 모입니다.${
           large
             ? " 모두 규격 크기로 줄입니다. 배경이나 건물의 크기를 지키려면 하나씩 열어서 바꾸세요."
             : ""
@@ -129,13 +142,6 @@ export function LibraryScreen(
           placeholder="이름이나 태그 찾기"
           value={filter.text ?? ""}
           onChange={(e) => change({ text: e.target.value || null })}
-        />
-        <Choice
-          inline
-          label="분류"
-          value={filter.category ?? ""}
-          options={{ "": "전체", ...CATEGORY }}
-          onChange={(v) => change({ category: (v || null) as Category | null })}
         />
         <Choice
           inline
@@ -169,21 +175,60 @@ export function LibraryScreen(
         )}
       </div>
       <ErrorBox error={error ?? assets.error} />
-      {assets.data && total === 0 ? (
-        <p>
-          {filtered
-            ? "조건에 맞는 에셋이 없습니다. "
-            : "아직 에셋이 없습니다. "}
+      <div className="flex flex-wrap items-center gap-1">
+        {Object.entries({ "": "전체", ...CATEGORY }).map(([key, name]) => (
           <button
+            key={key}
             type="button"
-            className="link"
+            className={`btn min-h-8 px-3 py-1 ${(filter.category ?? "") === key ? "btn-on" : "btn-bare"}`}
+            aria-pressed={(filter.category ?? "") === key}
             onClick={() =>
-              filtered ? change(NO_FILTER) : go({ at: "import" })
+              change({ category: (key || null) as Category | null })
             }
           >
-            {filtered ? "조건 지우기" : "파일 가져오기"}
+            {name}
           </button>
-        </p>
+        ))}
+        {guide && <p className="ml-auto text-soft">{guide}</p>}
+        {step === "make" && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => go({ at: "generate" })}
+          >
+            AI로 그림 만들기
+          </button>
+        )}
+        {step === "check" && total > 0 && (
+          <button
+            type="button"
+            className="btn btn-go"
+            disabled={busy}
+            onClick={() => run(() => checkAll(project, go))}
+          >
+            하나씩 확인하기
+          </button>
+        )}
+      </div>
+      {assets.data && total === 0 ? (
+        <div className="grid place-items-center gap-3 py-20 text-center">
+          <p>
+            {step === "check"
+              ? "확인할 것이 없습니다. 그림을 만들면 여기에 모입니다."
+              : filtered
+                ? "조건에 맞는 에셋이 없습니다."
+                : "아직 에셋이 없습니다."}
+          </p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              filtered ? change(NO_FILTER) : run(() => props.pick(false))
+            }
+          >
+            {filtered ? "모두 보기" : "파일 가져오기"}
+          </button>
+        </div>
       ) : (
         <Grid
           // 조건이 바뀌면 새 목록이다. 자리와 초점을 처음부터 시작한다.
@@ -224,8 +269,8 @@ export function LibraryScreen(
             onClick={convert}
           >
             {images.length === picked.length
-              ? "프리셋으로 변환"
-              : `그림 ${images.length}개 변환`}
+              ? "도트로 바꾸기"
+              : `그림 ${images.length}개 도트로 바꾸기`}
           </button>
           <button
             type="button"
@@ -250,7 +295,7 @@ export function LibraryScreen(
             className="btn"
             onClick={() => setDialog("source")}
           >
-            출처와 라이선스 지정
+            출처 적기
           </button>
           <button
             type="button"
@@ -271,8 +316,10 @@ export function LibraryScreen(
             }
           >
             {approved.length === picked.length
-              ? "내보내기"
-              : `승인된 ${approved.length}개 내보내기`}
+              ? `${approved.length}개 내보내기`
+              : approved.length
+                ? `쓰기로 한 ${approved.length}개 내보내기`
+                : "내보내기"}
           </button>
           <button
             type="button"
@@ -330,7 +377,7 @@ export function LibraryScreen(
             setDialog(null);
             clear();
             notify(
-              `소리 ${sounds.length}개를 OGG로 바꿉니다. 끝나면 검토 대기가 됩니다.`,
+              `소리 ${sounds.length}개를 OGG로 바꿉니다. 끝나면 확인하기에 모입니다.`,
             );
           }}
         />
@@ -392,6 +439,12 @@ function Grid(props: {
     anchor.current = index;
     move(index);
   };
+  /** 하나라도 골랐으면 눌러서 더 고르고, 아니면 연다. */
+  const press = (index: number, e: MouseEvent) => {
+    box.current?.focus({ preventScroll: true });
+    if (selected.size || e.shiftKey || e.ctrlKey) toggle(index, e.shiftKey);
+    else open(index);
+  };
   const move = (index: number) => {
     place.focus = index;
     setFocus(index);
@@ -417,7 +470,7 @@ function Grid(props: {
       aria-label="에셋 목록"
       aria-multiselectable
       aria-activedescendant={rows[focus] && `asset-${rows[focus].id}`}
-      className="group min-h-0 flex-1 overflow-y-scroll"
+      className="group min-h-0 flex-1 overflow-y-scroll outline-none!"
       onKeyDown={onKey}
       onScroll={(e) => {
         place.scroll = e.currentTarget.scrollTop;
@@ -440,7 +493,7 @@ function Grid(props: {
                 return (
                   <div
                     key={index}
-                    className="absolute border border-line"
+                    className="absolute rounded-lg border border-line"
                     style={style}
                   />
                 );
@@ -455,32 +508,32 @@ function Grid(props: {
                   aria-selected={on}
                   aria-posinset={index + 1}
                   aria-setsize={total}
-                  className={`absolute cursor-pointer overflow-hidden border p-1.5 select-none ${
-                    on
-                      ? "border-transparent bg-key-soft"
-                      : "border-line bg-panel"
-                  } ${index === focus ? "group-focus-visible:border-ink" : ""}`}
+                  className={`card group/card absolute cursor-pointer select-none ${
+                    index === focus
+                      ? "group-focus-visible:outline-2 group-focus-visible:-outline-offset-2"
+                      : ""
+                  }`}
                   style={style}
-                  onClick={(e) => {
-                    box.current?.focus({ preventScroll: true });
-                    toggle(index, e.shiftKey);
-                  }}
-                  onDoubleClick={() => open(index)}
+                  onClick={(e) => press(index, e)}
                 >
-                  {on && (
-                    <span className="marquee pointer-events-none absolute inset-0 z-1" />
-                  )}
-                  <Thumb
-                    key={row.revision_id}
-                    revisionId={row.revision_id}
-                    file={row}
-                  />
-                  <span className="mt-1.5 block truncate font-medium">
-                    {row.name}
+                  <CardBody row={row} />
+                  {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: 키보드로는 스페이스 키로 고른다 */}
+                  <span
+                    data-pick
+                    title="고르기"
+                    className={`absolute top-2 right-2 grid size-6 place-items-center rounded-md border ${
+                      on
+                        ? "border-key bg-key text-ground"
+                        : `border-[#525866] bg-ground/80 hover:border-key ${selected.size ? "" : "opacity-0 group-hover/card:opacity-100"}`
+                    }`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      box.current?.focus({ preventScroll: true });
+                      toggle(index, e.shiftKey);
+                    }}
+                  >
+                    {on && <Check size={16} aria-hidden />}
                   </span>
-                  <Status state={row.state} rights={row.rights}>
-                    {rowStatus(row)}
-                  </Status>
                 </div>
               );
             }),

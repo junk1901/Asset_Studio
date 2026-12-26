@@ -441,7 +441,7 @@ impl AseSheet {
         Self {
             frames: frames.collect(),
             meta: AseMeta {
-                app: "Asset Studio".into(),
+                app: "ATLAS STUDIO".into(),
                 version: env!("CARGO_PKG_VERSION").into(),
                 image: image.into(),
                 format: "RGBA8888".into(),

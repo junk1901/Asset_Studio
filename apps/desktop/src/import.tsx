@@ -1,5 +1,5 @@
 import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
-import { addBatch, type Screen } from "./app";
+import type { PickFiles, Screen } from "./app";
 import type { Category } from "./bindings/Category";
 import type { ImportReport } from "./bindings/ImportReport";
 import type { JobItem } from "./bindings/JobItem";
@@ -28,6 +28,7 @@ export type Batch = { token: string; names: string[]; jobId: string | null };
 
 export function ImportScreen(
   props: Screen & {
+    pick: PickFiles;
     batches: Batch[];
     setBatches: Dispatch<SetStateAction<Batch[]>>;
   },
@@ -54,11 +55,7 @@ export function ImportScreen(
   const failed = mine.filter((j) => j.state === "failed");
   const finished = mine.length > 0 && !mine.some((j) => isActive(j.state));
 
-  const pick = (folder: boolean) =>
-    run(async () => {
-      const picked = await ipc.pickImport(folder);
-      if (picked) setBatches((old) => addBatch(old, picked));
-    });
+  const pick = (folder: boolean) => run(() => props.pick(folder));
   const start = () =>
     run(async () => {
       for (const batch of waiting) {
@@ -102,9 +99,9 @@ export function ImportScreen(
         </button>
       </div>
       <ErrorBox error={error} />
-      <div className="grid grid-cols-[minmax(0,1fr)_18rem] items-start gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-4">
         <div className="space-y-4">
-          <p className="rounded-sm border border-dashed border-soft p-4 text-soft">
+          <p className="rounded-lg border border-dashed border-[#525866] p-5 text-soft">
             창 어디에나 파일, 폴더, ZIP을 끌어다 놓을 수 있습니다. 지도와 타일
             그림처럼 함께 쓰는 파일은 한 에셋으로 묶습니다. 원본 파일은 바꾸지
             않습니다.
@@ -140,15 +137,15 @@ export function ImportScreen(
               <button
                 type="button"
                 className="btn"
-                onClick={() => go({ at: "library" })}
+                onClick={() => go({ at: "library", only: {} })}
               >
-                라이브러리에서 보기
+                모든 에셋 보기
               </button>
             </div>
           )}
         </div>
         <section className="panel space-y-4">
-          <h2>공통 정보</h2>
+          <h2>어떤 파일인가요?</h2>
           <Choice
             label="분류"
             value={category}

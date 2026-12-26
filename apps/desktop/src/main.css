@@ -1,27 +1,26 @@
 @import "tailwindcss";
 
-/* 그림의 색을 정확히 보려면 주변에 색이 없어야 한다. 그래서 바탕은 모두 무채색이고,
-   강조색은 스프라이트에서 투명 표시로 쓰던 마젠타 하나만 쓴다. */
+/* docs/design/atlas-studio.md의 색. 에셋이 돋보이도록 화면은 무채색이고, 순백 하나만 강조로 쓴다. */
 @theme {
   --color-*: initial;
-  --color-ground: light-dark(#dcdcdc, #1c1c1c);
-  --color-panel: light-dark(#f3f3f3, #292929);
-  --color-field: light-dark(#ffffff, #1f1f1f);
-  --color-ink: light-dark(#1a1a1a, #ececec);
-  --color-soft: light-dark(#575757, #ababab);
-  --color-line: light-dark(#c2c2c2, #474747);
-  --color-key: light-dark(#a8006d, #ff7ccb);
-  --color-on-key: light-dark(#ffffff, #1c1c1c);
-  --color-key-soft: light-dark(#f7dcec, #46273a);
-  --color-bad: light-dark(#a33300, #ff9d6b);
-  --color-good: light-dark(#1d6b2f, #82d394);
-  --font-sans:
-    "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", sans-serif;
+  --color-ground: #0b0d10;
+  --color-panel: #14171c;
+  --color-raised: #1a1e26;
+  --color-edge: #2a303c;
+  --color-line: #232830;
+  --color-ink: #f8fafc;
+  --color-mid: #c3cad3;
+  --color-soft: #8b949e;
+  --color-key: #ffffff;
+  --color-good: #34d399;
+  --color-warn: #fbbf24;
+  --color-bad: #f87171;
+  --font-sans: Pretendard, "Noto Sans KR", "Malgun Gothic", sans-serif;
 }
 
 @layer base {
   :root {
-    color-scheme: light dark;
+    color-scheme: dark;
   }
   html,
   body,
@@ -33,6 +32,7 @@
     font-variant-numeric: tabular-nums;
     word-break: keep-all;
     overflow-wrap: anywhere;
+    scrollbar-color: #3a414d transparent;
   }
   h1 {
     @apply text-xl font-semibold;
@@ -50,69 +50,169 @@
     outline-offset: 2px;
   }
   dialog::backdrop {
-    background: rgb(0 0 0 / 0.45);
+    background: rgb(0 0 0 / 0.6);
   }
 }
 
 @layer components {
   .btn {
-    @apply inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-soft bg-field px-3 py-1.5;
+    @apply inline-flex min-h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-edge bg-raised px-3.5 py-1.5;
     &:hover:not(:disabled) {
-      @apply border-ink;
+      background: #232834;
     }
     &:disabled {
-      @apply border-dashed border-line bg-transparent text-soft;
+      @apply border-dashed bg-transparent text-soft;
     }
   }
   .btn-go:not(:disabled) {
-    @apply border-key bg-key font-medium text-on-key;
+    @apply border-key bg-key font-semibold text-ground;
+    &:hover {
+      background: #e2e8f0;
+    }
   }
-  .btn-on {
-    @apply border-ink bg-ink text-panel;
+  .btn-big {
+    @apply min-h-11 px-5 text-base;
+  }
+  .btn-bare:not(:disabled) {
+    @apply border-transparent bg-transparent text-mid;
+    &:hover {
+      @apply bg-raised text-ink;
+    }
+  }
+  .btn-on:not(:disabled) {
+    @apply border-key;
   }
   .link {
-    @apply text-key underline underline-offset-2;
+    @apply text-ink underline underline-offset-3;
+    text-decoration-color: var(--color-soft);
+    &:hover {
+      text-decoration-color: currentColor;
+    }
   }
   .field {
-    @apply w-full min-w-0 rounded-sm border border-soft bg-field px-2 py-1.5;
+    @apply min-h-9 w-full min-w-0 rounded-md border border-edge bg-ground px-2.5 py-1.5;
   }
   .panel {
-    @apply rounded-sm border border-line bg-panel p-4;
+    @apply rounded-lg border border-line bg-panel p-4;
   }
   .table {
     @apply w-full border-collapse text-left;
     th {
-      @apply border-b border-soft px-2 py-1.5 font-medium text-soft;
+      @apply border-b border-edge px-2 py-1.5 font-medium text-soft;
     }
     td {
       @apply border-b border-line px-2 py-2 align-top;
       overflow-wrap: break-word;
     }
   }
-  /* 투명한 부분을 보여 주는 바둑판 */
+  .card {
+    @apply relative block overflow-hidden rounded-lg border border-transparent bg-panel text-left;
+    &:hover {
+      background: #1a1e25;
+      border-color: rgb(255 255 255 / 0.22);
+    }
+    &[aria-selected="true"] {
+      @apply border-key;
+    }
+  }
+  /* 고를 수 있는 칸. 고른 칸은 흰 테두리로 보인다. */
+  .tile {
+    @apply rounded-lg border border-line bg-ground;
+    &:hover {
+      border-color: rgb(255 255 255 / 0.35);
+    }
+    &[aria-pressed="true"] {
+      @apply border-key bg-raised;
+    }
+  }
+  .badge {
+    @apply rounded border px-1.5 text-[11px] leading-[18px];
+    border-color: #525866;
+    color: #d4d4d8;
+    background: rgb(11 13 16 / 0.72);
+    &[data-kind="3D"] {
+      @apply border-key font-bold text-ground;
+      background: #f4f4f5;
+    }
+  }
+
+  /* 에셋 화면: 왼쪽에 결과, 가운데 큰 그림, 오른쪽에 자세한 칸, 아래에 물음 하나. */
+  .work {
+    @apply grid min-h-0 flex-1;
+    grid-template:
+      "strip view side" minmax(0, 1fr)
+      "dock dock dock" auto / auto minmax(0, 1fr) auto;
+  }
+  .view {
+    grid-area: view;
+    @apply relative flex min-h-0 min-w-0 flex-col;
+  }
+  .side {
+    grid-area: side;
+    @apply w-80 overflow-y-auto border-l border-line bg-panel px-4 pb-4;
+    /* 여러 칸을 상자 없이 선으로만 나눈다. */
+    .panel {
+      @apply rounded-none border-0 border-b bg-transparent px-0 py-4;
+      &:last-child {
+        @apply border-b-0;
+      }
+    }
+  }
+  .dock {
+    grid-area: dock;
+    @apply grid min-h-30 items-center gap-6 border-t border-line bg-panel px-5 py-3;
+    grid-template-columns: 14rem minmax(0, 1fr) auto;
+  }
+
+  /* 그림을 보는 곳의 바탕. 뷰어의 동그란 단추로 바꾼다. */
+  .stage {
+    background: var(--stage, var(--color-ground));
+  }
   .checker {
     background:
       repeating-conic-gradient(
-        light-dark(#d2d2d2, #3a3a3a) 0 25%,
-        light-dark(#ebebeb, #2c2c2c) 0 50%
+        var(--check-a, #111419) 0 25%,
+        var(--check-b, #161a21) 0 50%
       )
       0 0 / 16px 16px;
+  }
+  :root[data-stage="mid"] .stage {
+    --stage: #525866;
+    --check-a: #4b515e;
+    --check-b: #565c6b;
+  }
+  :root[data-stage="light"] .stage {
+    --stage: #e4e4e7;
+    --check-a: #dcdce0;
+    --check-b: #ececef;
+    color: var(--color-ground);
+  }
+  .float {
+    @apply rounded-md border border-edge px-3 py-1.5 text-mid;
+    background: rgb(20 23 28 / 0.88);
   }
   .pixels {
     image-rendering: pixelated;
   }
-  /* 고른 그림. 스프라이트 편집기의 선택 영역처럼 네 모서리만 표시한다. */
-  .marquee {
-    --c: var(--color-key);
-    background:
-      linear-gradient(var(--c) 0 0) 0 0 / 14px 3px,
-      linear-gradient(var(--c) 0 0) 0 0 / 3px 14px,
-      linear-gradient(var(--c) 0 0) 100% 0 / 14px 3px,
-      linear-gradient(var(--c) 0 0) 100% 0 / 3px 14px,
-      linear-gradient(var(--c) 0 0) 0 100% / 14px 3px,
-      linear-gradient(var(--c) 0 0) 0 100% / 3px 14px,
-      linear-gradient(var(--c) 0 0) 100% 100% / 14px 3px,
-      linear-gradient(var(--c) 0 0) 100% 100% / 3px 14px;
-    background-repeat: no-repeat;
+
+  /* 무엇을 만들지 고를 때 보여 주는 공. 네 가지로 그린 같은 모양이다. */
+  .ball {
+    @apply size-10 rounded-full;
+    &[data-look="clay"] {
+      background: radial-gradient(
+        circle at 35% 28%,
+        #dedede,
+        #8f8f8f 55%,
+        #4a4a4a
+      );
+    }
+    &[data-look="depth"] {
+      background: radial-gradient(circle, #fff, #8a8a8a 60%, #262626);
+    }
+    &[data-look="normal"] {
+      background:
+        radial-gradient(circle, #8080ff, transparent 72%),
+        conic-gradient(#80ff80, #ff8080, #800080, #008080, #80ff80);
+    }
   }
 }

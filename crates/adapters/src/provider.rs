@@ -50,6 +50,7 @@ pub enum Keys {
     Memory(Mutex<HashMap<Service, Secret>>),
 }
 
+// 앱 이름이 바뀌어도 그대로 둔다. 바꾸면 저장해 둔 키를 찾지 못한다.
 const OWNER: &str = "Asset Studio";
 
 fn entry(service: Service) -> Result<keyring::Entry> {
