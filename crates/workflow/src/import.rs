@@ -12,7 +12,7 @@ use studio_processing::{
     Limits, Probe,
     atlas::read_sheet,
     dimensions, dimensions_in, image_memory, links, mesh,
-    probe::{HEADER_BYTES, needs_full_read, probe},
+    probe::{HEADER_BYTES, canonical, needs_full_read, probe},
 };
 use studio_storage::{Library, Source, asset};
 
@@ -59,7 +59,7 @@ pub fn need(unit: &Unit) -> Amounts {
         size.map_or(0, |size| part.size().unwrap_or(0) + image_memory(size))
     };
     let bytes = |part: &Part| part.size().map_or(0, |n| n.min(mesh::MAX_BYTES));
-    let model = match mesh::readable(&unit.main.ext()) {
+    let model = match mesh::readable(canonical(&unit.main.ext())) {
         true => bytes(&unit.main) * MODEL_COPIES + unit.with.iter().map(bytes).sum::<u64>(),
         false => 0,
     };
@@ -575,6 +575,11 @@ mod tests {
         let beside = need(&unit(vec![part("a.bin", 5000)])).memory;
         assert!(alone >= 6000, "OBJ는 파일의 다섯 배를 넘게 쓴다: {alone}");
         assert!(beside >= alone + 5000, "{beside}");
+        let vrm = Unit {
+            main: part("a.vrm", 1000),
+            ..unit(vec![])
+        };
+        assert_eq!(need(&vrm).memory, alone);
     }
 
     #[test]

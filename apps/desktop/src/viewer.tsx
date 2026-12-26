@@ -88,7 +88,7 @@ function open(box: HTMLElement, id: string, format: string) {
   const room = new PMREMGenerator(renderer);
   scene.environment = room.fromScene(new RoomEnvironment(), 0.04).texture;
   room.dispose();
-  scene.environmentIntensity = 0.6;
+  scene.environmentIntensity = 0.3;
   const camera = new PerspectiveCamera(35);
   // 주변 그림은 glTF 재질만 비추고, FBX와 OBJ의 재질에는 조명이 있어야 한다.
   const lamp = new DirectionalLight(0xffffff, 1.5);

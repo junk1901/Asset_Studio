@@ -480,6 +480,19 @@ mod tests {
         );
     }
 
+    /// glTF는 `_`로 시작하는 속성을 마음대로 더할 수 있게 한다. VRM의 윤곽선 굵기 따위가 여기에 담긴다.
+    #[test]
+    fn custom_vertex_data_is_ignored() {
+        let text = String::from_utf8(file("robot.gltf")).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for mesh in json["meshes"].as_array_mut().unwrap() {
+            let attributes = &mut mesh["primitives"][0]["attributes"];
+            attributes["_OUTLINE"] = attributes["POSITION"].clone();
+        }
+        let read = probe("gltf", json.to_string().as_bytes(), &beside).unwrap();
+        same(read, robot(48, 24), "_OUTLINE");
+    }
+
     #[test]
     fn missing_companions_lose_only_what_was_in_them() {
         let alone = |_: &str| None;

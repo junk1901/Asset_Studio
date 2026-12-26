@@ -389,11 +389,13 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const models = join(process.cwd(), "tests/fixtures/model");
   const holed = readFileSync(join(models, "robot-text.fbx"), "utf8").replace(",1,5,7,-4", "").replace("PolygonVertexIndex: *24", "PolygonVertexIndex: *20");
   writeFileSync(join(temp, "구멍.fbx"), holed);
-  // 버퍼와 그림을 글로 품은 glTF
+  // 버퍼와 그림을 글로 품은 glTF. 몸은 밝은 회색이고, VRM처럼 마음대로 더한 정점 속성이 있다.
   const inline = JSON.parse(readFileSync(join(models, "robot.gltf"), "utf8"));
   const inside = (type, f) => `data:${type};base64,${readFileSync(join(models, f), "base64")}`;
   inline.buffers[0].uri = inside("application/octet-stream", "robot.bin");
   inline.images[0].uri = inside("image/png", "robot.png");
+  inline.materials[0].pbrMetallicRoughness = { baseColorFactor: [0.8, 0.8, 0.8, 1], metallicFactor: 0 };
+  for (const { primitives: [p] } of inline.meshes) p.attributes._OUTLINE = p.attributes.POSITION;
   writeFileSync(join(temp, "robot gltf.gltf"), JSON.stringify(inline));
   for (const [name, ...others] of [["robot.gltf"], ["robot.glb"], ["robot.fbx", "robot.png"], ["robot.obj", "robot.mtl", "robot.png"]]) {
     const title = name.replace(".", " ");
@@ -402,9 +404,10 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     for (const f of others) copyFileSync(join(models, f), join(temp, f));
     pick(main, ...others.map((f) => join(temp, f)));
     await run(`await press("가져오기"); await press("파일 고르기"); await see("${title}"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("${title}"); await heading("${title}")`);
-    const same = await run(`${drawn} const now = look(); let brown = 0; for (let i = 0; i < now.length; i += 4) brown += now[i + 3] > 200 && now[i] > now[i + 2] * 1.8; return { size: view().dataset.size, apart: apart(first, now), brown }`);
+    const same = await run(`${drawn} const now = look(); let brown = 0; for (let i = 0; i < now.length; i += 4) brown += now[i + 3] > 200 && now[i] > now[i + 2] * 1.8; let burnt = 0; for (let i = 0; i < now.length; i += 4) burnt += now[i + 3] === 255 && now[i] + now[i + 1] + now[i + 2] === 765; return { size: view().dataset.size, apart: apart(first, now), brown, burnt }`);
     await shot(`model-${name.split(".")[1]}`);
     check(`${title}도 처음 glTF와 같은 모양으로 보인다`, same.size === "1.000 1.700 1.000" && same.apart < 0.01 && same.brown > 200, same);
+    check(`${title}의 밝은 곳이 하얗게 타지 않는다`, same.burnt < 100, same);
   }
   pick(join(temp, "구멍.fbx"));
   await run(`await press("가져오기"); await press("파일 고르기"); await see("구멍"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("구멍"); await heading("구멍"); await see("구멍이나 열린 가장자리 1개")`);

@@ -90,8 +90,9 @@ fn extension(name: &str) -> Option<String> {
 }
 
 /// 확장자의 다른 표기를 signature가 쓰는 이름으로 맞춘다.
-fn canonical(ext: &str) -> &str {
+pub fn canonical(ext: &str) -> &str {
     match ext {
+        "vrm" => "glb",
         "jpeg" | "jpe" | "jfif" => "jpg",
         "tif" => "tiff",
         "ase" => "aseprite",
@@ -322,6 +323,8 @@ mod tests {
     fn known_but_unsupported_formats_are_named() {
         let name = |b: &[u8], n: &str| probe(b, n, &Limits::default()).format;
         assert_eq!(name(b"glTF\x02\0\0\0", "모델.glb"), "glb");
+        let vrm = probe(b"glTF\x02\0\0\0", "아바타.vrm", &Limits::default());
+        assert_eq!((vrm.format.as_str(), warnings(&vrm)), ("glb", vec![]));
         assert_eq!(name(b"RIFF\0\0\0\0WAVEfmt ", "소리.wav"), "wav");
         assert_eq!(name(b"; FBX 7.4.0 project file", "모델.bin"), "fbx");
         assert_eq!(name(b"plain", "이름없음"), "bin");
