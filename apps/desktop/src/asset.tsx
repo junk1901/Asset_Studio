@@ -98,6 +98,9 @@ export function AssetScreen(
     route: At;
     /** 아래 칸에서 묻는 것이 바뀌었다. 위쪽 순서가 따라간다. */
     onAsk: (ask: Ask) => void;
+    /** "정보와 출처"를 열어 두었는가. 다음 에셋에서도 그대로다. */
+    info: boolean;
+    setInfo: (open: boolean) => void;
     /** 모든 에셋에서 고른 것에서 뺀다. */
     unselect: (id: string) => void;
   },
@@ -186,6 +189,8 @@ function Detail(
   props: Screen & {
     detail: AssetDetail;
     onAsk: (ask: Ask) => void;
+    info: boolean;
+    setInfo: (open: boolean) => void;
     review: boolean;
     busy: boolean;
     /** 에셋을 지우거나, 지운 에셋을 되살린다. */
@@ -204,9 +209,13 @@ function Detail(
   /** 3D 화면에서 짚어 보는 검사 규칙. */
   const [marked, setMarked] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"source" | "tags" | null>(null);
-  const [side, setSide] = useState<"info" | "more" | null>(
-    needsMore(revisions[0]) ? "more" : null,
-  );
+  const [moreOpen, setMoreOpen] = useState(needsMore(revisions[0]));
+  const { info, setInfo } = props;
+  const side = moreOpen ? "more" : info ? "info" : null;
+  const setSide = (which: "info" | "more" | null) => {
+    setMoreOpen(which === "more");
+    setInfo(which === "info");
+  };
   /** 아래 칸에서 묻는 것을 사람이 바꿨을 때. */
   const [asked, setAsked] = useState<Ask | null>(null);
   /** 시트를 움직이는 대신 통째로 본다. */
@@ -444,6 +453,7 @@ function Detail(
             original={original}
             edit={setDialog}
           >
+            {measured && <p className="py-4">{measured}</p>}
             {(image || right.model || found.length > 0) && (
               <Findings
                 findings={found}
@@ -496,7 +506,6 @@ function Detail(
           }
           more={image && !makeable ? more : undefined}
         >
-          {measured && <p>{measured}</p>}
           {moving && sheet.tags.length > 1 && (
             <Parts
               revision={right}

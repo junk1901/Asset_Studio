@@ -64,7 +64,8 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
   const exited = new Promise((r) => app.on("exit", r));
   try {
     let page;
-    for (let i = 0; i < 100 && !page; i++) {
+    // 전체 점검은 컴파일과 함께 앱을 띄워 첫 화면이 늦을 수 있다. 60초까지 기다린다.
+    for (let i = 0; i < 300 && !page; i++) {
       await sleep(200);
       const list = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json(), () => []);
       page = list.find((t) => t.type === "page" && t.url.includes("tauri.localhost"));
@@ -115,10 +116,11 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
           if (v) return v;
           await new Promise((r) => setTimeout(r, 100));
         }
-        throw new Error("기다리다 멈춤: " + what + "\\n" + document.body.innerText.slice(0, 1500));
+        throw new Error("기다리다 멈춤: " + what + " (인터넷 " + (navigator.onLine ? "연결됨" : "끊김") + ")\\n" + document.body.innerText.slice(0, 1500));
       };
       window.scope = () => document.querySelector("dialog[open]") ?? document.body;
-      window.button = (text) => all("button", scope()).find((b) => (b.ariaLabel || b.innerText.trim()) === text && !b.disabled);
+      // 칸 전체가 잠긴 동안에는 그 안의 단추도 눌리지 않는다. disabled 값만 보면 모른다.
+      window.button = (text) => all("button", scope()).find((b) => (b.ariaLabel || b.innerText.trim()) === text && !b.matches(":disabled"));
       window.press = async (text) => (await wait("버튼 " + text, () => button(text))).click();
       window.see = (text) => wait("글 " + text, () => scope().textContent.includes(text));
       window.heading = (text) => wait("제목 " + text, () => all("h1").some((h) => h.textContent === text));
