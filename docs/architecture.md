@@ -53,7 +53,7 @@ Asset_Studio/
 │  ├─ src/          React
 │  └─ src-tauri/    명령, 권한, 프로토콜
 ├─ scripts/         check.ps1, blender/*.py
-├─ templates/       파이프라인 JSON
+├─ templates/       파이프라인 JSON(T3B-12에서 만든다)
 ├─ tests/fixtures/  직접 만든 테스트 파일과 출처 기록
 └─ docs/
 ```
@@ -209,6 +209,8 @@ BLAKE3( "node-cache/1"
 | P06 오디오 | source → trim·정규화·루프 → validate → review → export | 5 |
 
 파이프라인 C에서 깊이·노멀 맵은 **일관성 검사와 사람의 검토에만** 쓴다. 조사한 세 서비스 모두 깊이·노멀 입력을 받지 않기 때문이다. 근거는 [multi-view-pipeline.md](multi-view-pipeline.md#4-공급자-입력-규격)에 있다.
+
+F는 JSON이 아니라 렌더링 작업에 `fit`을 더해 구현했다(T3A-06). 맞추기와 그리기가 한 작업에서 이어지고 두 결과가 리비전으로 남는다. 그래프 노드는 파일 내용만 주고받는데, 모델은 함께 가져온 텍스처와 동작 정보가 있어야 하기 때문이다. 검수와 export는 사람이 결과를 보고 한다.
 
 `review`는 유료 호출 앞과 최종 결과 앞에 반드시 있다. 템플릿은 프로젝트로 복제하면 그 프로젝트의 워크플로 리비전이 되고 이후 수정이 원본에 영향을 주지 않는다.
 

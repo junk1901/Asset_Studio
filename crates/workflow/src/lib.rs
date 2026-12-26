@@ -38,6 +38,8 @@ pub struct Item {
     pub turn: Option<Arc<Turn>>,
     /// 항목이 하나인 작업에만 있다.
     pub report: Option<Report>,
+    /// 이 결과 뒤에 할 일이 더 있다. 결과는 남기고, 성공은 마지막 결과에서 적는다.
+    pub more: bool,
 }
 
 impl Item {
@@ -53,6 +55,7 @@ impl Item {
     pub fn succeed(&self, tx: &Transaction<'_>, output: &JobOutput) -> Result<()> {
         self.attempt
             .as_ref()
+            .filter(|_| !self.more)
             .map_or(Ok(()), |a| job::succeed(tx, a, output))
     }
 }

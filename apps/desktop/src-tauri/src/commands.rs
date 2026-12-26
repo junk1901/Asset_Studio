@@ -459,6 +459,7 @@ pub fn model_drawn(s: S, request: Request<'_>) -> Result<()> {
 }
 
 /// 모델을 지금 프로젝트 규격의 방향마다 그린다. `clip`이 있으면 그 동작을 프레임으로 나누어 그린다.
+/// `fit`이 있으면 먼저 모델을 그렇게 맞춘다.
 #[tauri::command(async)]
 pub fn model_render(
     app: AppHandle,
@@ -466,11 +467,20 @@ pub fn model_render(
     project_id: String,
     revision_id: String,
     clip: Option<ClipChoice>,
+    fit: Option<ModelNormalize>,
 ) -> Result<String> {
     let tool = s.settings().tool(ToolKind::Blender);
     let library = s.library()?;
     let script = script(&app)?;
-    let spec = JobSpec::render(&library, &project_id, &revision_id, clip, tool, &script)?;
+    let spec = JobSpec::render(
+        &library,
+        &project_id,
+        &revision_id,
+        clip,
+        fit,
+        tool,
+        &script,
+    )?;
     s.jobs()?.submit(&spec)
 }
 

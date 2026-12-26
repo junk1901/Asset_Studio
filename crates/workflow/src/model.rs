@@ -12,7 +12,7 @@ use studio_adapters::{
     tool,
 };
 use studio_core::{
-    AppError, Cancel, ErrorCode, Finding, MediaKind, ModelInfo, ModelNormalize, ModelRender,
+    AppError, Cancel, Clip, ErrorCode, Finding, MediaKind, ModelInfo, ModelNormalize, ModelRender,
     Recipe, Result, Revision, Severity, SheetTag, ToolKind, new_id, recipe::Op,
 };
 use studio_processing::{
@@ -114,6 +114,65 @@ pub fn normalize(
             revision::insert_derived(tx, &new)
         },
     )
+}
+
+/// 모델을 맞추고 이어서 그린다(파이프라인 F). 맞춘 GLB도 리비전으로 남는다. 같은 모델에서 다른 동작을
+/// 그릴 때나 그리다 실패해 다시 할 때는 먼저 맞춰 둔 것을 쓴다.
+pub fn fit_and_render(
+    lib: &Library,
+    project_id: &str,
+    revision_id: &str,
+    fit: &ModelNormalize,
+    recipe: &Recipe,
+    blender: &Blender,
+    item: &Item,
+) -> Result<String> {
+    let from = lib.read(|c| revision::get(c, revision_id))?;
+    let same = |r: &Revision| {
+        let op = r.recipe.as_ref().and_then(|r| Some(&r.nodes.first()?.op));
+        // 어느 버전의 Blender로 바꿨는지는 따지지 않는다.
+        let made = matches!(op, Some(Op::ModelNormalize(o))
+            if ModelNormalize { blender: None, ..o.clone() } == *fit);
+        made && r.parent_id.as_ref() == Some(&from.id)
+    };
+    let made = lib.read(|c| revision::list(c, &from.asset_id))?;
+    let model = match made.into_iter().find(same) {
+        Some(r) => r.id,
+        None => {
+            let first = Item {
+                more: true,
+                ..item.clone()
+            };
+            let blender = (from.format != "glb").then_some(blender);
+            normalize(lib, revision_id, fit, blender, &first)?
+        }
+    };
+    let mut recipe = recipe.clone();
+    if let Some(Op::ModelRender(ModelRender {
+        clip: Some(clip), ..
+    })) = recipe.nodes.first_mut().map(|n| &mut n.op)
+    {
+        let info = lib.read(|c| revision::get(c, &model))?.model;
+        let clips = info.map(|m| m.clips).unwrap_or_default();
+        let (index, found) = same_clip(&clips, clip.index, &clip.name).ok_or_else(|| {
+            AppError::new(ErrorCode::NoAnimation).with_detail(format!(
+                "GLB로 맞춘 모델에서 동작 '{}'을 찾지 못했습니다. 맞춘 모델을 열어 동작을 골라 주세요",
+                clip.name
+            ))
+        })?;
+        clip.index = index;
+        clip.seconds = f64::from(found.duration_ms) / 1000.0;
+    }
+    render(lib, project_id, &model, &recipe, blender, item)
+}
+
+/// 형식을 바꾸면 동작의 차례가 달라지기도 해서 이름으로 찾는다. 하나뿐이면 이름이 달라도 그것이다.
+fn same_clip<'a>(clips: &'a [Clip], index: u32, name: &str) -> Option<(u32, &'a Clip)> {
+    let all = || (0..).zip(clips);
+    all()
+        .find(|(i, c)| *i == index && c.name == name)
+        .or_else(|| all().find(|(_, c)| c.name == name))
+        .or_else(|| all().next().filter(|_| clips.len() == 1))
 }
 
 fn through(
@@ -385,17 +444,20 @@ pub fn check(lib: &Library, revision_id: &str, project_id: &str) -> Result<Vec<F
 mod tests {
     use super::*;
     use crate::{
-        bundle,
+        bundle, export,
         import::import_file,
         jobs::{JobSpec, Jobs},
-        review,
+        license, review,
         testing::Env,
     };
     use std::{path::PathBuf, sync::mpsc, time::Duration};
     use studio_core::{
-        Canvas, Category, ClipChoice, Decision, DecisionRequest, Direction, ImportOptions,
-        JobState, Projection, RevisionState, SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
+        Canvas, Category, ClipChoice, Decision, DecisionRequest, Direction, ExportRequest,
+        ExportUsage, ImportOptions, JobItem, JobOutput, JobState, NodeState, Projection,
+        RevisionState, SourceInfo, SourceOrigin, StylePreset, ToolInfo, recipe::UpAxis,
     };
+
+    use studio_storage::rusqlite::Connection;
 
     const KEEP: ModelNormalize = ModelNormalize {
         scale: 1.0,
@@ -559,8 +621,16 @@ mod tests {
             version: None,
             problem: None,
         };
-        let spec =
-            JobSpec::render(&env.lib, &env.project, id, clip, tool, &blender.script).unwrap();
+        let spec = JobSpec::render(
+            &env.lib,
+            &env.project,
+            id,
+            clip,
+            None,
+            tool,
+            &blender.script,
+        )
+        .unwrap();
         let JobSpec::Render { recipe, .. } = spec else {
             panic!("다른 작업이다");
         };
@@ -672,7 +742,7 @@ mod tests {
         let why = |id: &str, clip| {
             let clip = Some(ClipChoice { clip, looped: true });
             let script = Path::new("run.py");
-            JobSpec::render(&env.lib, &env.project, id, clip, tool(), script).unwrap_err()
+            JobSpec::render(&env.lib, &env.project, id, clip, None, tool(), script).unwrap_err()
         };
         assert_eq!(why(&none, 0).code, ErrorCode::NoAnimation);
         assert_eq!(why(&two, 2).code, ErrorCode::NoAnimation);
@@ -684,10 +754,9 @@ mod tests {
         assert_eq!(why(&two, 1).code, ErrorCode::LimitExceeded);
     }
 
-    #[test]
-    fn the_screen_hears_how_many_pictures_are_drawn() {
-        let env = Env::new();
-        change_preset(&env, |p| {
+    /// 빨리 끝나도록 작은 그림을 두 방향만 그리는 규격. 팔레트를 돌려준다.
+    fn small(env: &Env) -> Option<String> {
+        change_preset(env, |p| {
             p.canvas = Canvas {
                 width: 32,
                 height: 32,
@@ -695,6 +764,180 @@ mod tests {
             (p.anchor.x, p.anchor.y) = (16, 29);
             p.directions.truncate(2);
         });
+        env.lib
+            .read(|c| {
+                let id = project::get(c, &env.project)?.preset_revision_id;
+                Ok(preset::get(c, &id.unwrap())?.spec.palette_revision_id)
+            })
+            .unwrap()
+    }
+
+    /// 화면에서 한 번 누른 것처럼, 모델을 맞추고 그리는 작업을 끝까지 돌린다.
+    fn at_once(env: &Env, id: &str, fit: &ModelNormalize, clip: u32) -> JobItem {
+        at_once_with(env, id, fit, clip, &blender(env))
+    }
+
+    fn at_once_with(
+        env: &Env,
+        id: &str,
+        fit: &ModelNormalize,
+        clip: u32,
+        blender: &Blender,
+    ) -> JobItem {
+        let tool = ToolInfo {
+            kind: ToolKind::Blender,
+            path: Some(blender.exe.to_string_lossy().into_owned()),
+            version: None,
+            problem: None,
+        };
+        let clip = Some(ClipChoice { clip, looped: true });
+        let fit = Some(fit.clone());
+        let script = &blender.script;
+        let spec = JobSpec::render(&env.lib, &env.project, id, clip, fit, tool, script);
+        let (tx, rx) = mpsc::channel();
+        let jobs = Jobs::start(env.lib.clone(), move |e| drop(tx.send(e))).unwrap();
+        let job = jobs.submit(&spec.unwrap()).unwrap();
+        while rx.recv_timeout(Duration::from_secs(30)).unwrap().state == JobState::Running {}
+        jobs.items(&job).unwrap().remove(0)
+    }
+
+    fn sheet_of(env: &Env, item: &JobItem) -> Revision {
+        let Some(JobOutput::Revision { revision_id, .. }) = &item.output else {
+            panic!("시트가 없다: {:?}", item.error);
+        };
+        get(env, revision_id)
+    }
+
+    /// 시트를 그리는 데 쓴 모델.
+    fn model_of(env: &Env, sheet: &Revision) -> String {
+        let sql = "SELECT input_revision_id FROM revision_input WHERE revision_id = ?1 LIMIT 1";
+        let one = |c: &Connection| Ok(c.query_row(sql, [&sheet.id], |r| r.get(0))?);
+        env.lib.read(one).unwrap()
+    }
+
+    #[test]
+    fn tc_m10_05_one_job_goes_from_a_model_to_files_for_the_game() {
+        // Blender로 바꾸는 FBX, 자리만 옮기는 GLB.
+        for name in ["robot.fbx", "robot.glb"] {
+            let env = Env::new();
+            let palette = small(&env).unwrap();
+            let palette = get(&env, &palette).asset_id;
+            let mine = || SourceInfo {
+                creator: Some("나".into()),
+                ..Env::source(SourceOrigin::SelfMade)
+            };
+            license::set_source(&env.lib, &palette, &mine()).unwrap();
+            let (asset, from) = env.import(name, &robot(name), mine());
+            let half = ModelNormalize { scale: 0.5, ..KEEP };
+            let made = sheet_of(&env, &at_once(&env, &from, &half, 1));
+            assert_eq!(made.file_name, "robot walk 2방향.png", "{name}");
+            assert_eq!((made.width, made.height), (Some(32 * 14), Some(32 * 2)));
+
+            // 단계마다 리비전이 남고, 시트는 맞춘 GLB에서 나왔다.
+            let steps = env.lib.read(|c| revision::list(c, &asset)).unwrap();
+            assert_eq!(steps.len(), 2, "{name}: 원본과 맞춘 GLB");
+            let fitted = &steps[0];
+            assert_eq!((&*fitted.file_name, &*fitted.format), ("robot.glb", "glb"));
+            assert_eq!(fitted.parent_id.as_deref(), Some(&*from));
+            let tall = fitted.model.as_ref().unwrap().size.unwrap()[1];
+            assert!((tall - 0.85).abs() < 1e-6, "{tall}");
+            assert_eq!(model_of(&env, &made), fitted.id);
+
+            // 확인하고 승인하면 시트와 JSON과 목록이 나온다.
+            let decision = DecisionRequest {
+                revision_id: made.id.clone(),
+                project_id: env.project.clone(),
+                decision: Decision::Approved,
+                note: String::new(),
+                waived_rules: vec![],
+            };
+            review::decide(&env.lib, &decision).unwrap();
+            let out = env.dir.path().join("게임");
+            fs::create_dir(&out).unwrap();
+            let request = ExportRequest {
+                project_id: env.project.clone(),
+                target_dir: out.to_string_lossy().into_owned(),
+                usage: ExportUsage::Commercial,
+                items: vec![],
+            };
+            let hash = export::plan(&env.lib, &request).unwrap().plan_hash;
+            export::run(&env.lib, &request, &hash, false, &env.item()).unwrap();
+            let read = |f: &str| fs::read(out.join(f)).unwrap();
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&read("asset-studio-manifest.json")).unwrap();
+            let item = &manifest["items"][0];
+            assert_eq!(read(item["path"].as_str().unwrap())[1..4], *b"PNG");
+            let data = read(item["sheet"]["data"].as_str().unwrap());
+            let data: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(data["frames"].as_array().unwrap().len(), 14 * 2);
+            assert_eq!(data["meta"]["frameTags"][0]["name"], "walk_S");
+        }
+    }
+
+    #[test]
+    fn the_next_motion_reuses_the_fitted_model() {
+        let env = Env::new();
+        small(&env);
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (asset, from) = env.import("robot.fbx", &robot("robot.fbx"), mine);
+        let steps = || env.lib.read(|c| revision::list(c, &asset)).unwrap();
+        let first = sheet_of(&env, &at_once(&env, &from, &KEEP, 0));
+        let next = sheet_of(&env, &at_once(&env, &from, &KEEP, 1));
+        assert_eq!(model_of(&env, &first), model_of(&env, &next));
+        assert_eq!(steps().len(), 2);
+
+        // 크기를 바꾸거나 맞춘 것을 지웠으면 새로 만든다.
+        let old = model_of(&env, &next);
+        let half = ModelNormalize { scale: 0.5, ..KEEP };
+        let other = sheet_of(&env, &at_once(&env, &from, &half, 1));
+        assert_ne!(model_of(&env, &other), model_of(&env, &next));
+        env.lib
+            .write(|tx| revision::set_deleted(tx, &old, true))
+            .unwrap();
+        let again = sheet_of(&env, &at_once(&env, &from, &KEEP, 1));
+        assert_ne!(model_of(&env, &again), model_of(&env, &next));
+        assert_eq!(steps().len(), 3);
+    }
+
+    #[test]
+    fn a_failed_drawing_keeps_the_fitted_model() {
+        let env = Env::new();
+        small(&env);
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let glb = renamed(&robot("robot.glb"), "missing");
+        let (asset, from) = env.import("robot.glb", &glb, mine);
+        let half = ModelNormalize { scale: 0.5, ..KEEP };
+        let item = at_once(&env, &from, &half, 1);
+        assert_eq!((item.state, item.output), (NodeState::Failed, None));
+        let steps = env.lib.read(|c| revision::list(c, &asset)).unwrap();
+        assert_eq!(steps.len(), 2);
+    }
+
+    #[test]
+    fn the_same_motion_is_found_after_the_order_changed() {
+        let clips = |names: &[&str]| -> Vec<Clip> {
+            let clip = |n: &&str| Clip {
+                name: (*n).into(),
+                duration_ms: 500,
+            };
+            names.iter().map(clip).collect()
+        };
+        let find = |all: &[&str], name| same_clip(&clips(all), 1, name).map(|(i, _)| i);
+        assert_eq!(find(&["idle", "walk"], "walk"), Some(1));
+        assert_eq!(find(&["walk", "idle"], "walk"), Some(0));
+        assert_eq!(
+            find(&["walk", "walk"], "walk"),
+            Some(1),
+            "이름이 같으면 차례로"
+        );
+        assert_eq!(find(&["Take 001"], "walk"), Some(0), "하나뿐이면 그것이다");
+        assert_eq!(find(&["idle", "run"], "walk"), None);
+    }
+
+    #[test]
+    fn the_screen_hears_how_many_pictures_are_drawn() {
+        let env = Env::new();
+        small(&env);
         let mine = Env::source(SourceOrigin::SelfMade);
         let (_, id) = env.import("a.glb", &renamed(&robot("robot.glb"), "slow"), mine);
         let blender = blender(&env);
@@ -713,6 +956,7 @@ mod tests {
             &env.project,
             &id,
             Some(clip),
+            None,
             tool,
             &blender.script,
         );
@@ -795,7 +1039,16 @@ mod tests {
         };
         let why = |id: &str, problem| {
             let script = Path::new("run.py");
-            JobSpec::render(&env.lib, &env.project, id, None, tool(problem), script).unwrap_err()
+            JobSpec::render(
+                &env.lib,
+                &env.project,
+                id,
+                None,
+                None,
+                tool(problem),
+                script,
+            )
+            .unwrap_err()
         };
         assert!(why(&glb, None).detail.unwrap().contains("규격을 먼저"));
         env.use_preset();
@@ -949,6 +1202,28 @@ mod tests {
         let left = |f: &Frame| foot(f).iter().map(|(x, _)| *x).min();
         let (first, last) = (left(&frames[13]), left(&frames[14]));
         assert!(last > first, "E에서 오른쪽으로 간다: {first:?} {last:?}");
+    }
+
+    /// FBX를 실제 Blender로 맞추고 이어서 그린다. 실행 방법은 아래 시험과 같다.
+    #[test]
+    #[ignore = "Blender가 깔린 PC에서만 실행한다"]
+    fn tc_m10_05_real_blender_goes_from_fbx_to_a_sheet() {
+        let env = Env::new();
+        small(&env);
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (asset, from) = env.import("robot.fbx", &robot("robot.fbx"), mine);
+        let half = ModelNormalize { scale: 0.5, ..KEEP };
+        let clips = get(&env, &from).model.unwrap().clips;
+        let walk = clips.iter().position(|c| c.name.ends_with("walk")).unwrap();
+        let item = at_once_with(&env, &from, &half, walk as u32, &real());
+        let made = sheet_of(&env, &item);
+        assert_eq!(made.file_name, "robot walk 2방향.png");
+        assert_eq!((made.width, made.height), (Some(32 * 14), Some(32 * 2)));
+        let steps = env.lib.read(|c| revision::list(c, &asset)).unwrap();
+        let tall = steps[0].model.as_ref().unwrap().size.unwrap()[1];
+        assert!((tall - 0.85).abs() < 1e-4, "{tall}");
+        let (frames, _) = sheet::load(&env.lib, &made.id).unwrap();
+        assert!(frames.iter().all(|f| f.image.pixels().any(|p| p.0[3] > 0)));
     }
 
     fn real() -> Blender {

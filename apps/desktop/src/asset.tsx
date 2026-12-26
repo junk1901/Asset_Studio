@@ -1159,6 +1159,7 @@ function ModelView(props: {
       <RenderPanel
         project={props.project}
         revision={props.revision}
+        model={props.model}
         clip={clip}
         onMade={props.onMade}
       />

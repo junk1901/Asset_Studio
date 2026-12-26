@@ -504,8 +504,14 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   pick(join(models, "marker.glb"));
   await run(`await press("가져오기"); await press("파일 고르기"); await see("marker"); await press("1개 가져오기"); await heading("marker"); await see("파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.")`);
   check("동작이 없는 모델에서는 동작을 고를 수 없다", await run(`return !document.querySelector('[aria-label="동작"]')`));
-  // FBX는 맞추기 전에는 그릴 수 없다.
-  await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await see("방향별 그림 만들기")`);
+  // FBX도 한 번 눌러 시트까지 만든다. 맞춘 GLB는 원래 에셋에 남는다 (REQ-M10-05).
+  await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await press("원본"); await see("그리기 전에 GLB로 맞추고"); await fill("동작", "walk 1.2초"); await fill("모델의 높이(m)", "0"); await see("높이는 0보다 커야 합니다."); if (button("방향별 그림 만들기")) throw new Error("높이가 0인데 누를 수 있다"); await fill("모델의 높이(m)", "0.85")`);
+  await run(`all("h2").find((h) => h.textContent === "방향별 그림 만들기").scrollIntoView()`);
+  await shot("model-at-once");
+  await run(`await press("방향별 그림 만들기"); await heading("robot fbx walk 4방향"); await see("walk_W")`);
+  const sheet = await run(`return document.body.textContent.includes("896 × 256")`);
+  const kept = await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await see("3번 결과"); ${drawn} return view().dataset.size`);
+  check("TC-M10-05 FBX에서 시트까지 한 번에 만들고 맞춘 모델도 남긴다", sheet && kept === "0.500 0.850 0.500", { sheet, kept });
 
   pick(join(temp, "구멍.fbx"));
   await run(`await press("가져오기"); await press("파일 고르기"); await see("구멍"); await press("1개 가져오기"); await see("함께 쓰는 파일이 없거나 열리지 않습니다"); await press("열기"); await heading("구멍"); await see("고칠 것이 있음. 오류 1개, 주의 1개"); await see("구멍이나 열린 가장자리 1개")`);
