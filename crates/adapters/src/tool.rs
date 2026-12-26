@@ -23,6 +23,7 @@ fn places(kind: ToolKind) -> (&'static str, &'static [&'static str]) {
             &["Aseprite", r"Steam\steamapps\common\Aseprite"],
         ),
         ToolKind::Ffmpeg => ("ffmpeg.exe", &[r"ffmpeg\bin"]),
+        ToolKind::Blender => ("blender.exe", &[r"Blender Foundation\Blender 5.2"]),
     }
 }
 
@@ -90,6 +91,7 @@ pub fn probe(kind: ToolKind, exe: &Path) -> Result<String> {
     let (name, flag, start) = match kind {
         ToolKind::Aseprite => ("Aseprite", "--version", "Aseprite "),
         ToolKind::Ffmpeg => ("FFmpeg", "-version", "ffmpeg version "),
+        ToolKind::Blender => ("Blender", "--version", "Blender "),
     };
     let failed = |why: String| AppError::new(ErrorCode::ToolFailed).with_detail(why);
     let said = ask(&[flag])?;
@@ -98,8 +100,16 @@ pub fn probe(kind: ToolKind, exe: &Path) -> Result<String> {
         .find_map(|l| l.trim().strip_prefix(start))
         .map(|v| v.chars().take(40).collect())
         .ok_or_else(|| failed(format!("{name}가 아닙니다: {}", exe.display())))?;
-    if kind == ToolKind::Aseprite {
-        return Ok(version);
+    match kind {
+        ToolKind::Aseprite => return Ok(version),
+        // 버전마다 파일을 읽고 쓰는 방식이 달라, 시험한 것만 쓴다.
+        ToolKind::Blender if version.starts_with("5.2.") => return Ok(version),
+        ToolKind::Blender => {
+            return Err(failed(format!(
+                "Blender 5.2 LTS에서만 시험했습니다. 이것은 {version}입니다"
+            )));
+        }
+        ToolKind::Ffmpeg => {}
     }
     check_exe(&exe.with_file_name("ffprobe.exe"))?;
     let made = ask(&["-hide_banner", "-encoders"])?;

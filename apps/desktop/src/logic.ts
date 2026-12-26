@@ -23,6 +23,7 @@ import type { RightsState } from "./bindings/RightsState";
 import type { Service } from "./bindings/Service";
 import type { SheetRow } from "./bindings/SheetRow";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
+import type { UpAxis } from "./bindings/UpAxis";
 import type { UserAction } from "./bindings/UserAction";
 
 export const CATEGORY: Record<Category, string> = {
@@ -160,18 +161,43 @@ export const placesOf = (f: Finding | undefined) =>
   (f?.evidence.spots ?? NOWHERE) as Place[];
 const NOWHERE: Place[] = [];
 
-/** 3D 모델의 정보를 이름과 값으로. */
-export function modelFacts(m: ModelInfo): [string, string][] {
-  const some = (n: number, unit: string) =>
-    n ? `${n.toLocaleString()}${unit}` : "없음";
+type Size = [number, number, number];
+
+/** 가로, 높이, 깊이. */
+export function sizeText(size: Size, inMeters: boolean): string {
   const side = (v: number) => {
-    if (!m.in_meters) return `${Number(v.toFixed(3))}`;
+    if (!inMeters) return `${Number(v.toFixed(3))}`;
     return v < 1
       ? `${Number((v * 100).toFixed(1))}cm`
       : `${Number(v.toFixed(2))}m`;
   };
+  return `가로 ${side(size[0])}, 높이 ${side(size[1])}, 깊이 ${side(size[2])}`;
+}
+
+/** 표준 좌표로 맞추려고 고른 것. `height`면 세운 다음의 키가 `height`m가 되게 한다. */
+export type Fitting = {
+  unit: "1" | "0.01" | "0.001" | "0.0254" | "height";
+  height: string;
+  up: UpAxis;
+  turn: "0" | "90" | "180" | "270";
+};
+
+/** 배율과 맞춘 뒤의 크기. 계산은 Rust의 `mesh::normalize`와 같아야 한다. */
+export function fitted([w, h, d]: Size, to: Fitting) {
+  const [tall, deep] = to.up === "z" ? [d, h] : [h, d];
+  const [x, z] = to.turn === "90" || to.turn === "270" ? [deep, w] : [w, deep];
+  const scale =
+    to.unit === "height" ? Number(to.height) / tall : Number(to.unit);
+  if (!(scale > 0 && Number.isFinite(scale))) return null;
+  return { scale, size: [x, tall, z].map((v) => v * scale) as Size };
+}
+
+/** 3D 모델의 정보를 이름과 값으로. */
+export function modelFacts(m: ModelInfo): [string, string][] {
+  const some = (n: number, unit: string) =>
+    n ? `${n.toLocaleString()}${unit}` : "없음";
   const size = m.size
-    ? `가로 ${side(m.size[0])}, 높이 ${side(m.size[1])}, 깊이 ${side(m.size[2])}${m.in_meters ? "" : " (파일에 단위가 없음)"}`
+    ? `${sizeText(m.size, m.in_meters)}${m.in_meters ? "" : " (파일에 단위가 없음)"}`
     : "알 수 없음";
   const faces =
     m.faces === m.triangles

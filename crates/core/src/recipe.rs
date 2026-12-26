@@ -70,6 +70,7 @@ pub enum Op {
     SvgRaster(SvgRaster),
     BackgroundRemove(BackgroundRemove),
     OggEncode(OggEncode),
+    ModelNormalize(ModelNormalize),
 }
 
 macro_rules! params {
@@ -116,6 +117,10 @@ params! {
     BackgroundRemove { model: String, sha256: String }
     /// 소리를 OGG(Vorbis)로 바꾼다. `quality`는 0~10이고 클수록 좋고 크다. `version`은 그때 쓴 FFmpeg다.
     OggEncode { quality: u8, version: String }
+    /// 모델을 표준 좌표(m, +Y가 위, +Z가 앞, 바닥이 0)로 맞춘 GLB로 만든다. 파일의 1이 `scale`m이고,
+    /// 세운 다음 위에서 보아 시계 반대 방향으로 `turn`도 돌린다. `center`면 바닥의 가운데를 원점으로 옮긴다.
+    /// `blender`는 GLB로 바꿀 때 쓴 버전이고, 처음부터 GLB였으면 없다.
+    ModelNormalize { scale: f64, up: UpAxis, turn: u16, center: bool, #[serde(default)] blender: Option<String> }
     /// 시트의 한 줄. `frames`는 앞에서부터 쓰는 칸의 수이고, 없으면 줄 전체를 쓴다.
     SheetRow { action: String, direction: Option<Direction>, frames: Option<u32> }
 }
@@ -124,6 +129,10 @@ crate::types::str_enum!(
     /// `contain`은 비율을 지키고 남는 곳을 비운다. `stretch`는 크기를 그대로 맞춘다. `original`은
     /// 크기를 바꾸지 않고 넣으며, 들어가지 않을 때만 `contain`처럼 줄인다.
     Fit { Contain = "contain", Stretch = "stretch", Original = "original" }
+);
+crate::types::str_enum!(
+    /// 파일에서 위를 향한 축. `z`는 앞이 -Y인 Blender의 방향이다.
+    UpAxis { Y = "y", Z = "z" }
 );
 crate::types::str_enum!(ColorSpace { Oklab = "oklab" });
 

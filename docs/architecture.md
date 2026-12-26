@@ -228,7 +228,7 @@ BLAKE3( "node-cache/1"
 
 | 도구 | 계약 | 라이선스 처리 |
 |---|---|---|
-| Blender | `blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P run.py -- job.json` → PNG·GLB + `result.json` | 사용자 설치본만 사용. 우리 bpy 스크립트는 GPL 호환 조건으로 따로 배포 ([ADR-0008](adr/0008-blender-job-adapter.md)) |
+| Blender | `blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 -P run.py -- job.json` → GLB + `result.json` | 사용자 설치본만 사용. 우리 bpy 스크립트는 GPL 호환 조건으로 따로 배포 ([ADR-0008](adr/0008-blender-job-adapter.md)) |
 | FFmpeg | `ffprobe -of json` → `ffmpeg -nostdin` | 사용자 설치본 경로 등록 |
 | Aseprite | `aseprite -b in.aseprite --sheet-type packed --format json-array --list-tags --sheet out.png --data out.json` | 사용자 설치본만 사용 |
 | ONNX Runtime | DLL을 실행 중에 로드 | MIT, 배포 가능 |

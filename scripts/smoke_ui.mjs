@@ -409,6 +409,23 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     check(`${title}도 처음 glTF와 같은 모양으로 보인다`, same.size === "1.000 1.700 1.000" && same.apart < 0.01 && same.brown > 200, same);
     check(`${title}의 밝은 곳이 하얗게 타지 않는다`, same.burnt < 100, same);
   }
+
+  // 표준 좌표로 맞추기 (REQ-M07-03, REQ-M10-01). Blender 대신 시험용 실행 파일을 쓴다.
+  const blender = join(temp, "blender.exe");
+  copyFileSync(join(process.cwd(), "target/debug/examples/fake_tool.exe"), blender);
+  pick(blender);
+  await run(`await press("설정"); await press("Blender 고르기"); await see(${JSON.stringify(blender)}); await see("버전 5.2.6 LTS")`);
+  await shot("settings-blender");
+  await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await press("맞춘 GLB 만들기"); await see("지금 상태: 검토 대기"); await see("GLB, ")`);
+  const rebuilt = await run(`${drawn} return { size: view().dataset.size, apart: apart(first, look()) }`);
+  check("FBX를 Blender로 바꾼 GLB가 같은 모양으로 보인다", rebuilt.size === "1.000 1.700 1.000" && rebuilt.apart < 0.01, rebuilt);
+  await run(`await press("라이브러리"); await openTile("robot glb"); await heading("robot glb"); await press("맞춘 GLB 만들기"); await see("이미 표준 좌표에 맞습니다")`);
+  await run(`await fill("파일의 1이 뜻하는 길이", "키를 정해서 맞추기"); await fill("키(m)", "0"); await see("키는 0보다 커야 합니다."); if (button("맞춘 GLB 만들기")) throw new Error("키가 0인데 누를 수 있다"); await fill("키(m)", "0.85"); await see("맞춘 뒤: 가로 50cm, 높이 85cm, 깊이 50cm"); await press("맞춘 GLB 만들기"); await see("지금 상태: 검토 대기")`);
+  await run(`all("h2").find((h) => h.textContent === "표준 좌표로 맞추기").scrollIntoView()`);
+  await shot("model-normalize");
+  const small = await run(`${drawn} return view().dataset.size`);
+  check("TC-M07-03 GLB의 키를 정해 맞춘다", small === "0.500 0.850 0.500", small);
+
   pick(join(temp, "구멍.fbx"));
   await run(`await press("가져오기"); await press("파일 고르기"); await see("구멍"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("구멍"); await heading("구멍"); await see("구멍이나 열린 가장자리 1개")`);
   const spots = await run(`${drawn} const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += Math.abs(a[i] - b[i]) > 20; return n; };

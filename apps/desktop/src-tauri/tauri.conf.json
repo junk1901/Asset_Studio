@@ -20,6 +20,7 @@
     "publisher": "Asset Studio",
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
+    "resources": { "../../../scripts/blender/run.py": "blender/run.py" },
     "windows": { "nsis": { "installMode": "currentUser", "languages": ["Korean"] } }
   }
 }

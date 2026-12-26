@@ -21,6 +21,7 @@ import type { JobItem } from "./bindings/JobItem";
 import type { LibraryInfo } from "./bindings/LibraryInfo";
 import type { License } from "./bindings/License";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
+import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { Picked } from "./bindings/Picked";
 import type { PresetRevision } from "./bindings/PresetRevision";
 import type { PreviewInfo } from "./bindings/PreviewInfo";
@@ -160,6 +161,11 @@ export const ipc = {
     call<string>("sheet_unfold", { projectId, revisionId }),
   sheetAseprite: (projectId: string, revisionId: string) =>
     call<string>("sheet_aseprite", { projectId, revisionId }),
+  modelNormalize: (
+    projectId: string,
+    revisionId: string,
+    options: ModelNormalize,
+  ) => call<string>("model_normalize", { projectId, revisionId, options }),
   soundOgg: (projectId: string, revisionIds: string[], quality: number) =>
     call<string>("sound_ogg", { projectId, revisionIds, quality }),
   svgRaster: (projectId: string, revisionId: string, side: number) =>

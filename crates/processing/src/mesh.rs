@@ -7,7 +7,9 @@ use studio_core::{AppError, Clip, ErrorCode, ModelInfo, Result};
 use crate::{guard, links};
 
 mod check;
+mod fit;
 pub use check::validate;
+pub use fit::normalize;
 
 /// 이보다 큰 파일은 읽지 않고 보관만 한다.
 pub const MAX_BYTES: u64 = 512 << 20;
@@ -65,14 +67,28 @@ fn open(format: &str, bytes: &[u8], read: Read<'_>, shapes: bool) -> Result<Mode
     Ok(model)
 }
 
-/// FBX가 가리키는 그림의 이름. 파일 안에 든 그림은 뺀다.
-pub(crate) fn fbx_links(bytes: &[u8]) -> Vec<String> {
+fn fbx_names(bytes: &[u8]) -> Option<ufbx::SceneRoot> {
     let opts = ufbx::LoadOpts {
         ignore_geometry: true,
         ignore_animation: true,
         ..limited()
     };
-    let Ok(scene) = ufbx::load_memory(bytes, opts) else {
+    ufbx::load_memory(bytes, opts).ok()
+}
+
+/// FBX에 적힌 그림의 경로 모두. 파일 안에 든 그림과 만든 사람의 PC 경로도 넣는다.
+pub(crate) fn fbx_paths(bytes: &[u8]) -> Vec<String> {
+    let scene = fbx_names(bytes);
+    let files = scene.iter().flat_map(|s| s.texture_files.iter());
+    files
+        .flat_map(|f| [&f.filename, &f.absolute_filename, &f.relative_filename])
+        .map(|name| name.to_string())
+        .collect()
+}
+
+/// FBX가 가리키는 그림의 이름. 파일 안에 든 그림은 뺀다.
+pub(crate) fn fbx_links(bytes: &[u8]) -> Vec<String> {
+    let Some(scene) = fbx_names(bytes) else {
         return vec![];
     };
     let outside = scene.texture_files.iter().filter(|f| f.content.is_empty());

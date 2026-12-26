@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -13,11 +13,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use studio_adapters::{model, provider::Services};
+use studio_adapters::{blender::Blender, model, provider::Services};
 use studio_core::{
     AppError, Cancel, Category, ErrorCode, ExportRequest, GenerateRequest, ImportOptions, Job,
-    JobEvent, JobItem, JobKind, JobOutput, JobState, NodeState, Recipe, Result, SheetPack,
-    SheetSplit, ToolInfo,
+    JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState, Recipe, Result,
+    SheetPack, SheetSplit, ToolInfo,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, job, paid, revision};
@@ -89,6 +89,13 @@ pub enum JobSpec {
         quality: u8,
         /// 설정에서 찾은 프로그램. 화면에서 받지 않는다.
         exe: PathBuf,
+    },
+    Model {
+        project_id: String,
+        input: PipelineInput,
+        options: ModelNormalize,
+        /// 설정에서 찾은 프로그램. 화면에서 받지 않는다.
+        blender: Option<Blender>,
     },
     RemoveBackground {
         project_id: String,
@@ -220,6 +227,46 @@ impl JobSpec {
         })
     }
 
+    /// 모델을 표준 좌표의 GLB로 맞추는 작업. GLB가 아닐 때만 Blender를 찾는다.
+    pub fn model(
+        lib: &Library,
+        project_id: &str,
+        revision_id: &str,
+        options: ModelNormalize,
+        tool: impl FnOnce() -> ToolInfo,
+        script: &Path,
+    ) -> Result<Self> {
+        let file = lib.read(|c| revision::get(c, revision_id))?;
+        if file.model.is_none() {
+            return Err(AppError::new(ErrorCode::InvalidInput).with_detail(format!(
+                "{}: 읽을 수 있는 3D 모델이 아닙니다",
+                file.file_name
+            )));
+        }
+        let blender = match file.format.as_str() {
+            "glb" => None,
+            _ => {
+                let tool = tool();
+                if let Some(problem) = tool.problem {
+                    return Err(problem);
+                }
+                Some(Blender {
+                    exe: tool.path.unwrap_or_default().into(),
+                    script: script.into(),
+                })
+            }
+        };
+        Ok(Self::Model {
+            project_id: project_id.to_owned(),
+            input: named(lib, &[revision_id.to_owned()])?.remove(0),
+            options: ModelNormalize {
+                blender: None,
+                ..options
+            },
+            blender,
+        })
+    }
+
     /// 그림마다 배경을 지우는 작업.
     pub fn remove_background(
         lib: &Library,
@@ -264,6 +311,7 @@ impl JobSpec {
             | Self::SheetAseprite { .. }
             | Self::SvgRaster { .. }
             | Self::Ogg { .. }
+            | Self::Model { .. }
             | Self::RemoveBackground { .. } => JobKind::Pipeline,
             Self::Download { .. } => JobKind::Maintenance,
             Self::Generate { .. } => JobKind::Generate,
@@ -284,6 +332,7 @@ impl JobSpec {
             | Self::SvgRaster { project_id, .. }
             | Self::Generate { project_id, .. }
             | Self::Ogg { project_id, .. }
+            | Self::Model { project_id, .. }
             | Self::RemoveBackground { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         })
@@ -304,7 +353,8 @@ impl JobSpec {
             Self::SheetSplit { input, .. }
             | Self::SheetUnfold { input, .. }
             | Self::SheetAseprite { input, .. }
-            | Self::SvgRaster { input, .. } => {
+            | Self::SvgRaster { input, .. }
+            | Self::Model { input, .. } => {
                 vec![input.label.clone()]
             }
             Self::Graph { graph, .. } => graph.nodes.iter().map(|n| n.key.clone()).collect(),
@@ -325,6 +375,7 @@ impl JobSpec {
             Self::SheetUnfold { .. } | Self::SheetAseprite { .. } => sheet::unfold_need(),
             Self::SvgRaster { side, .. } => Amounts::memory(image_memory((*side, *side))),
             Self::Ogg { inputs, .. } => sound::need(lib, &inputs[index].revision_id),
+            Self::Model { input, .. } => crate::model::need(lib, &input.revision_id),
             Self::RemoveBackground { .. } => matte::need(),
             Self::Download { .. } | Self::Generate { .. } => Amounts {
                 network: 1,
@@ -382,6 +433,13 @@ impl JobSpec {
                 exe,
                 ..
             } => sound::to_ogg(lib, &inputs[index].revision_id, *quality, exe, item).map(drop),
+            Self::Model {
+                input,
+                options,
+                blender,
+                ..
+            } => crate::model::normalize(lib, &input.revision_id, options, blender.as_ref(), item)
+                .map(drop),
             Self::RemoveBackground {
                 project_id,
                 inputs,

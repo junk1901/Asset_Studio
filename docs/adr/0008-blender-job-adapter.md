@@ -1,7 +1,7 @@
 # ADR-0008: Blender는 job.json과 고정 스크립트로 실행
 
 - 날짜: 2026-12-25
-- 상태: 제안, D-08 결정 필요
+- 상태: 승인(2026-12-26), T3A-03에서 구현
 
 ## 배경
 
@@ -9,7 +9,7 @@
 
 ## 결정
 
-사용자가 설치한 Blender를 `-b --factory-startup --disable-autoexec`로 실행한다. Rust는 `job.json`을 쓰고 `result.json`을 읽는다. `scripts/blender/`의 스크립트만 GPL-3.0-or-later로 따로 표시하고 Rust 코드와는 파일로만 통신한다. Blender 실행 파일은 동봉하지 않는다.
+사용자가 설치한 Blender를 `-b --factory-startup --disable-autoexec --offline-mode`로 실행한다. Rust는 `job.json`을 쓰고 `result.json`을 읽는다. `scripts/blender/`의 스크립트만 GPL-3.0-or-later로 따로 표시하고 Rust 코드와는 파일로만 통신한다. Blender 실행 파일은 동봉하지 않는다.
 
 ## 검토한 대안
 
@@ -18,4 +18,6 @@
 
 ## 결과와 주의점
 
-개인 사용만 한다면 의무가 거의 생기지 않는다. 배포할 계획이 있으면 이 구분이 중요하다.
+- 개인 사용만 한다면 의무가 거의 생기지 않는다. 배포할 계획이 있으면 이 구분이 중요하다.
+- 스크립트는 실행 파일에 넣지 않고 설치 폴더에 따로 둔다. 사용자가 읽고 고칠 수 있다.
+- 다른 사람에게 배포하기 전에 GPL 전문을 스크립트와 함께 넣어야 한다. 지금은 파일 첫 줄의 표시만 있다.

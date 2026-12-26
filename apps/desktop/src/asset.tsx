@@ -39,6 +39,7 @@ import {
   withSnap,
   withStep,
 } from "./logic";
+import { NormalizePanel } from "./model";
 import { ALPHA, PresetDialog, SCALE } from "./preset";
 import {
   AsepritePanel,
@@ -372,6 +373,15 @@ function Detail(
               onDecided={props.onDecided}
             />
           )}
+        {original.model && (
+          <NormalizePanel
+            key={`fit${original.id}`}
+            project={project}
+            original={original}
+            model={original.model}
+            onSaved={pick}
+          />
+        )}
         {sound && (
           <OggPanel
             key={`ogg${original.id}`}
