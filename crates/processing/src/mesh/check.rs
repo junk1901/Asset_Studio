@@ -54,18 +54,14 @@ struct Found(usize, Vec<u32>);
 type Counts = [Found; RULES.len()];
 
 const RULES: [(&str, Severity, &str); 11] = [
-    (
-        "mesh.non_manifold_edge",
-        Error,
-        "면이 셋 이상 만나는 모서리",
-    ),
+    ("mesh.non_manifold_edge", Warn, "면이 셋 이상 만나는 모서리"),
     (
         "mesh.non_manifold_vertex",
         Warn,
         "면들이 점 하나로만 이어진 곳",
     ),
     ("mesh.boundary", Warn, "구멍이나 열린 가장자리"),
-    ("mesh.winding", Error, "이웃과 앞뒤가 반대인 모서리"),
+    ("mesh.winding", Warn, "이웃과 앞뒤가 반대인 모서리"),
     ("mesh.inverted", Warn, "안팎이 뒤집힌 조각"),
     ("mesh.duplicate_vertex", Info, "자리가 겹친 정점"),
     ("mesh.degenerate", Warn, "넓이가 없거나 잘못된 면"),
@@ -692,7 +688,7 @@ mod tests {
         };
         let sound = || cube([0.0; 3], 0);
 
-        only("mesh.non_manifold_edge", Error, 1, joined([1.0, 1.0, 0.0]));
+        only("mesh.non_manifold_edge", Warn, 1, joined([1.0, 1.0, 0.0]));
         only("mesh.non_manifold_vertex", Warn, 1, joined([1.0; 3]));
 
         let mut open = sound();
@@ -704,7 +700,7 @@ mod tests {
 
         let mut flipped = sound();
         flipped.1[0].reverse();
-        only("mesh.winding", Error, 4, flipped);
+        only("mesh.winding", Warn, 4, flipped);
 
         let mut inside_out = sound();
         inside_out.1.iter_mut().for_each(|f| f.reverse());
