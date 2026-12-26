@@ -565,6 +565,10 @@ export function resized(
   };
 }
 
+/** 지운 뒤의 알림. 알림을 닫은 뒤에 되살릴 곳도 알려 준다. */
+export const deletedText = (count: number) =>
+  `에셋 ${count}개를 지웠습니다. 라이브러리의 상태에서 '지운 것'을 고르면 언제든 되살릴 수 있습니다.`;
+
 /** 변환을 시작할 리비전. 원본이거나, 프레임으로 나눈 시트거나, SVG를 그리거나 배경을 지운 그림이다. */
 export function baseOf(revisions: Revision[], from: Revision): Revision {
   const type = from.recipe?.nodes[0]?.type;

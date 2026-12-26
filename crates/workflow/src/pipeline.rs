@@ -232,7 +232,8 @@ pub fn compare(lib: &Library, a: &str, b: &str) -> Result<(DiffStats, RgbaImage)
 mod tests {
     use super::*;
     use crate::testing::Env;
-    use studio_core::{AppError, RevisionOrigin, RevisionState, SourceOrigin};
+    use studio_core::{AppError, ErrorCode, RevisionOrigin, RevisionState, SourceOrigin};
+    use studio_storage::asset;
 
     #[test]
     fn tc_m19_03_memory_is_estimated_from_input_and_result_size() {
@@ -375,6 +376,59 @@ mod tests {
                 "{sql}"
             );
         }
+    }
+
+    #[test]
+    fn tc_m21_06_a_deleted_result_disappears_and_can_be_brought_back() {
+        let env = Env::new();
+        let preset = env.use_preset();
+        let recipe = Recipe::from_preset(&preset.id, &preset.spec);
+        let mine = Env::source(SourceOrigin::SelfMade);
+        let (id, original) = env.import("원화.png", &Env::picture(1), mine);
+        let first = env.convert(&original, &recipe);
+        let second = env.convert(&first, &recipe);
+        let delete = |id: &str, deleted| {
+            let done = env.lib.write(|tx| revision::set_deleted(tx, id, deleted));
+            done.map_err(|e| e.code)
+        };
+        let left = || {
+            let detail = env.lib.read(|c| asset::detail(c, &id)).unwrap();
+            assert_eq!(detail.row.revision_id, detail.revisions[0].id);
+            detail.revisions.iter().map(|r| r.seq).collect::<Vec<_>>()
+        };
+        for kept in [&original, &first] {
+            assert_eq!(
+                delete(kept, true),
+                Err(ErrorCode::InvalidInput),
+                "원본과, 다른 결과를 만드는 데 쓴 결과"
+            );
+        }
+        env.lib
+            .write(|tx| {
+                Ok(tx.execute(
+                    "UPDATE revision SET state = 'approved' WHERE id = ?1",
+                    [&second],
+                )?)
+            })
+            .unwrap();
+        let exported = || {
+            env.lib
+                .read(|c| revision::approved(c, &env.project))
+                .unwrap()
+        };
+        assert_eq!(exported(), [&*second]);
+        delete(&second, true).unwrap();
+        assert_eq!((left(), exported()), (vec![2, 1], vec![]));
+        delete(&first, true).unwrap();
+        assert_eq!(left(), [1]);
+        assert_eq!(delete("없음", true), Err(ErrorCode::NotFound));
+
+        let third = env.convert(&original, &recipe);
+        assert_eq!(left(), [4, 1], "지운 번호를 다시 쓰지 않는다");
+        delete(&first, false).unwrap();
+        assert_eq!(left(), [4, 2, 1]);
+        delete(&third, true).unwrap();
+        assert_eq!(left(), [2, 1]);
     }
 
     #[test]

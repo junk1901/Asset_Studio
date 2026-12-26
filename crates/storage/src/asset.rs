@@ -191,6 +191,21 @@ pub fn rename(db: &Connection, id: &str, name: &str) -> Result<()> {
     )
 }
 
+/// 목록에서 빼거나 되살린다. 파일은 그대로 남는다.
+pub fn set_deleted(db: &Connection, ids: &[String], deleted: bool) -> Result<()> {
+    let at = deleted.then(now_ms);
+    for id in ids {
+        crate::project::expect_one(
+            db.execute(
+                "UPDATE asset SET deleted_at = ?2 WHERE id = ?1",
+                params![id, at],
+            )?,
+            id,
+        )?;
+    }
+    Ok(())
+}
+
 /// 표시 이름과 분류.
 pub fn label(db: &Connection, id: &str) -> Result<(String, Category)> {
     Ok(db.query_row(
@@ -210,7 +225,7 @@ pub fn in_project(db: &Connection, id: &str, project_id: &str) -> Result<bool> {
 
 const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.created_at,
        r.seq, r.id, r.state, b.format, b.size, m.width, m.height,
-       (SELECT id FROM revision o WHERE o.asset_id = a.id
+       (SELECT id FROM revision o WHERE o.asset_id = a.id AND o.deleted_at IS NULL
           AND (o.recipe_json IS NULL OR o.recipe_json ->> '$.nodes[0].type' LIKE 'sheet!_%' ESCAPE '!'
                OR o.recipe_json ->> '$.nodes[0].type' IN ('svg_raster', 'background_remove', 'model_render'))
         ORDER BY o.seq DESC LIMIT 1),
@@ -218,7 +233,8 @@ const ROW: &str = "SELECT a.id, a.display_name, a.category, a.rights_state, a.cr
           JOIN tag g ON g.id = t.tag_id WHERE t.asset_id = a.id)
      FROM asset a
      JOIN revision r ON r.asset_id = a.id
-       AND r.seq = (SELECT max(seq) FROM revision x WHERE x.asset_id = a.id)
+       AND r.seq = (SELECT max(seq) FROM revision x
+                    WHERE x.asset_id = a.id AND x.deleted_at IS NULL)
      JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
      JOIN blob b ON b.hash = f.blob_hash
      LEFT JOIN media_meta m ON m.blob_hash = b.hash";
@@ -250,7 +266,7 @@ pub fn list(
     limit: u32,
 ) -> Result<AssetPage> {
     let matching = format!(
-        "{ROW} WHERE a.deleted_at IS NULL
+        "{ROW} WHERE (a.deleted_at IS NOT NULL) = ?6
            AND (?1 IS NULL OR EXISTS (SELECT 1 FROM project_asset p WHERE p.asset_id = a.id AND p.project_id = ?1))
            AND (?2 IS NULL OR a.category = ?2)
            AND (?3 IS NULL OR a.rights_state = ?3)
@@ -264,14 +280,15 @@ pub fn list(
         f.category.map(Category::as_str),
         f.rights.map(RightsState::as_str),
         f.state.map(RevisionState::as_str),
-        words
+        words,
+        f.deleted
     ];
     let total = db.query_row(&format!("SELECT count(*) FROM ({matching})"), filter, |r| {
         r.get(0)
     })?;
     // 시간순 ID라 ID만으로 순서와 위치가 정해진다. 하나 더 읽어 다음 쪽이 있는지 본다.
     let mut q = db.prepare(&format!(
-        "{matching} AND (?6 IS NULL OR a.id < ?6) ORDER BY a.id DESC LIMIT ?7"
+        "{matching} AND (?7 IS NULL OR a.id < ?7) ORDER BY a.id DESC LIMIT ?8"
     ))?;
     let mut args = filter.to_vec();
     let more = limit.saturating_add(1);
@@ -292,17 +309,14 @@ pub fn list(
 
 pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
     let row = db
-        .query_row(
-            &format!("{ROW} WHERE a.id = ?1 AND a.deleted_at IS NULL"),
-            [id],
-            row,
-        )
+        .query_row(&format!("{ROW} WHERE a.id = ?1"), [id], row)
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(id))?;
-    let (original_path, missing): (_, Option<String>) = db.query_row(
-        "SELECT original_path, detail_json ->> '$.missing' FROM asset_source WHERE asset_id = ?1",
+    let (original_path, missing, deleted): (_, Option<String>, _) = db.query_row(
+        "SELECT original_path, detail_json ->> '$.missing', deleted_at IS NOT NULL
+         FROM asset_source JOIN asset ON id = asset_id WHERE asset_id = ?1",
         [id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let files = db
         .prepare(
@@ -314,6 +328,7 @@ pub fn detail(db: &Connection, id: &str) -> Result<AssetDetail> {
         .collect::<rusqlite::Result<_>>()?;
     Ok(AssetDetail {
         row,
+        deleted,
         source: license::source(db, id)?,
         original_path,
         files,
@@ -443,6 +458,47 @@ pub(crate) mod tests {
             }),
             0
         );
+    }
+
+    #[test]
+    fn tc_m03_07_deleted_assets_leave_the_list_and_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("lib")).unwrap();
+        let p = lib.write(|tx| project::create(tx, "가", "")).unwrap().id;
+        let ids = [1, 2, 3].map(|n| add(&lib, &p, n, Category::Prop));
+        let set = |ids: &[String], deleted| lib.write(|tx| set_deleted(tx, ids, deleted));
+        let shown = |deleted| {
+            let f = AssetFilter {
+                project_id: Some(p.clone()),
+                deleted,
+                ..Default::default()
+            };
+            let page = lib.read(|c| list(c, &f, None, 10)).unwrap();
+            assert_eq!(page.total as usize, page.rows.len());
+            page.rows.into_iter().map(|r| r.id).collect::<Vec<_>>()
+        };
+        set(&ids[..2], true).unwrap();
+        assert_eq!(shown(false), ids[2..]);
+        assert_eq!(shown(true), [&*ids[1], &*ids[0]]);
+        // 이것으로 만든 그림에서 출처를 고치러 올 수 있어야 한다.
+        let detail = |id: &str| lib.read(|c| detail(c, id)).unwrap();
+        assert!(detail(&ids[0]).deleted && !detail(&ids[2]).deleted);
+        // 지운 파일을 다시 가져오면 새 에셋이 된다.
+        let same = |n: u32| {
+            let hash = format!("{n:064x}");
+            lib.read(|c| find_original(c, &p, &hash, &[])).unwrap()
+        };
+        assert_eq!((same(1), same(3)), (None, Some(ids[2].clone())));
+
+        let mixed = [ids[2].clone(), "없음".into()];
+        assert_eq!(set(&mixed, true).unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(
+            shown(false),
+            ids[2..],
+            "하나라도 없으면 아무것도 지우지 않는다"
+        );
+        set(&ids[..1], false).unwrap();
+        assert_eq!(shown(false), [&*ids[2], &*ids[0]]);
     }
 
     #[test]

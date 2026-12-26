@@ -100,6 +100,10 @@ export const ipc = {
   assetGet: (id: string) => call<AssetDetail>("asset_get", { id }),
   assetRename: (id: string, name: string) =>
     call<null>("asset_rename", { id, name }),
+  assetDelete: (ids: string[], deleted: boolean) =>
+    call<null>("asset_delete", { ids, deleted }),
+  revisionDelete: (id: string, deleted: boolean) =>
+    call<null>("revision_delete", { id, deleted }),
   settingsGet: () => call<SettingsView>("settings_get"),
   settingsLimits: (limits: ResourceLimits) =>
     call<null>("settings_limits", { limits }),

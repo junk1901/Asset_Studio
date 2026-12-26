@@ -5,7 +5,11 @@ import type { License } from "./License";
 import type { Revision } from "./Revision";
 import type { SourceInfo } from "./SourceInfo";
 
-export type AssetDetail = { row: AssetRow, source: SourceInfo, original_path: string | null, 
+export type AssetDetail = { row: AssetRow, 
+/**
+ * 지운 에셋도 되살리거나, 이것으로 만든 그림의 출처를 고치러 열 수 있다.
+ */
+deleted: boolean, source: SourceInfo, original_path: string | null, 
 /**
  * 원본과 함께 보관한 파일의 상대 경로.
  */

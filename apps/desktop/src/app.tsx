@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AssetScreen } from "./asset";
+import type { AppError } from "./bindings/AppError";
 import type { AssetFilter } from "./bindings/AssetFilter";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { LibraryInfo } from "./bindings/LibraryInfo";
@@ -19,6 +20,7 @@ import type { RightsState } from "./bindings/RightsState";
 import {
   listenToJobs,
   NO_FILTER,
+  refresh,
   useAction,
   useJobs,
   useLibrary,
@@ -53,9 +55,11 @@ export type Route =
 export type Screen = {
   project: Project;
   go: (route: Route) => void;
-  /** 화면 위에 결과를 한 줄로 알린다. */
-  notify: (text: string) => void;
+  /** 화면 위에 결과를 한 줄로 알린다. `undo`를 주면 "되돌리기"가 함께 나온다. */
+  notify: (text: string, undo?: () => Promise<unknown>) => void;
 };
+
+type Notice = { text: string; undo?: () => Promise<unknown> };
 
 const MENU = [
   ["home", "홈", House, { at: "home" }],
@@ -123,7 +127,11 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
   const [projectId, setProjectId] = useState(localStorage.getItem(memory));
   const [route, setRoute] = useState<Route>({ at: "home" });
   const [creating, setCreating] = useState(false);
-  const [notice, notify] = useState("");
+  const [notice, setNotice] = useState<Notice>({ text: "" });
+  const notify = useCallback<Screen["notify"]>(
+    (text, undo) => setNotice({ text, undo }),
+    [],
+  );
   const [batches, setBatches] = useState<Batch[]>([]);
   // 상세를 보고 돌아왔을 때 목록이 그대로 있도록 여기에 둔다.
   const [filter, setFilter] = useState<AssetFilter>(NO_FILTER);
@@ -131,14 +139,18 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
   const place = useRef({ scroll: 0, focus: 0 });
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
 
-  const go = useCallback((next: Route) => {
-    notify("");
-    if (next.at === "library" && next.rights) {
-      setFilter({ ...NO_FILTER, rights: next.rights });
-      place.current = { scroll: 0, focus: 0 };
-    }
-    setRoute(next);
-  }, []);
+  const go = useCallback(
+    (next: Route) => {
+      notify("");
+      if (next.at === "library" && next.rights) {
+        setFilter({ ...NO_FILTER, rights: next.rights });
+        setSelected(new Map());
+        place.current = { scroll: 0, focus: 0 };
+      }
+      setRoute(next);
+    },
+    [notify],
+  );
   const choose = (id: string) => {
     localStorage.setItem(memory, id);
     setProjectId(id);
@@ -216,9 +228,24 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
       </nav>
       <main className="flex min-h-0 min-w-0 flex-col">
         <div aria-live="polite">
-          {notice && (
-            <p className="mx-5 mt-4 flex items-center justify-between rounded-sm bg-key-soft px-3 py-2">
-              {notice}
+          {notice.text && (
+            <p className="mx-5 mt-4 flex items-center gap-3 rounded-sm bg-key-soft px-3 py-2">
+              <span className="flex-1">{notice.text}</span>
+              {notice.undo && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    notice
+                      .undo?.()
+                      .then(() => notify("되돌렸습니다"))
+                      .catch((e: AppError) => notify(e.message))
+                      .finally(refresh)
+                  }
+                >
+                  되돌리기
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="알림 닫기"
@@ -257,6 +284,11 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               key={route.ids[route.index]}
               {...screen}
               route={route}
+              unselect={(id) =>
+                setSelected(
+                  (old) => new Map([...old].filter(([other]) => other !== id)),
+                )
+              }
             />
           )}
           {route.at === "export" && (
