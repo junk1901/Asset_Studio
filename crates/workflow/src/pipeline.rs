@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde_json::json;
 use studio_core::{
     AppError, Cancel, DiffStats, ErrorCode, Finding, Recipe, Result, ScaleMethod, Severity,
-    SheetMeta,
+    SheetMeta, StylePreset,
     palette::{self, Color},
     recipe::Op,
 };
@@ -47,6 +47,10 @@ pub fn check_frames(
     preset_revision_id: &str,
 ) -> Result<Vec<Finding>> {
     let spec = lib.read(|c| preset::get(c, preset_revision_id))?.spec;
+    check_spec(lib, images, &spec)
+}
+
+fn check_spec(lib: &Library, images: &[&RgbaImage], spec: &StylePreset) -> Result<Vec<Finding>> {
     let palette = spec
         .palette_revision_id
         .as_deref()
@@ -55,7 +59,7 @@ pub fn check_frames(
     Ok(guard(ErrorCode::Internal, || {
         let mut found: Vec<Finding> = vec![];
         for (frame, image) in images.iter().enumerate() {
-            for mut f in check_image(image, &spec, palette.as_deref()) {
+            for mut f in check_image(image, spec, palette.as_deref()) {
                 if found.iter().any(|old| old.rule_id == f.rule_id) {
                     continue;
                 }
@@ -156,7 +160,15 @@ pub fn preview(
         .collect();
     let mut made = run_frames(recipe, images, &palettes, cancel)?;
     let findings = match &recipe.preset_revision_id {
-        Some(id) => check_frames(lib, &made.iter().collect::<Vec<_>>(), id)?,
+        Some(id) => {
+            let mut spec = lib.read(|c| preset::get(c, id))?.spec;
+            // 배경처럼 원본 크기를 지키는 그림은 규격의 칸보다 클 수 있다. 색과 도트만 검사한다.
+            if let Some(dot) = recipe.whole_dot() {
+                (spec.canvas.width, spec.canvas.height) = made[0].dimensions();
+                spec.pixel_size = dot;
+            }
+            check_spec(lib, &made.iter().collect::<Vec<_>>(), &spec)?
+        }
         None => vec![],
     };
     let Some(meta) = meta else {
@@ -220,7 +232,7 @@ pub fn compare(lib: &Library, a: &str, b: &str) -> Result<(DiffStats, RgbaImage)
 mod tests {
     use super::*;
     use crate::testing::Env;
-    use studio_core::{AppError, RevisionOrigin, RevisionState, SourceOrigin, StylePreset};
+    use studio_core::{AppError, RevisionOrigin, RevisionState, SourceOrigin};
 
     #[test]
     fn tc_m19_03_memory_is_estimated_from_input_and_result_size() {
@@ -265,6 +277,54 @@ mod tests {
             crate::import::need(&path.clone().into()).memory,
             0,
             "복사만 한다"
+        );
+    }
+
+    #[test]
+    fn a_whole_picture_is_not_checked_against_the_character_size() {
+        use studio_core::{
+            VerticalAlign,
+            recipe::{Fit, PixelResize},
+        };
+        let env = Env::new();
+        let preset = env.use_preset().id;
+        let (_, original) = env.import(
+            "마을.png",
+            &Env::picture(1), // 100×160
+            Env::source(SourceOrigin::SelfMade),
+        );
+        let resize = |width, height| {
+            Op::PixelResize(PixelResize {
+                method: ScaleMethod::Nearest,
+                width,
+                height,
+                fit: Fit::Stretch,
+                align: VerticalAlign::Center,
+            })
+        };
+        let mut recipe = Recipe::single("scale", resize(50, 80), Some(preset));
+        let mut dots = recipe.nodes[0].clone();
+        dots.key = "dots".into();
+        dots.op = resize(100, 160);
+        dots.inputs = [("image".into(), "scale.image".into())].into();
+        recipe.nodes.push(dots);
+        let made = preview(&env.lib, &original, &recipe, &Cancel::default()).unwrap();
+        assert_eq!(made.image.dimensions(), (100, 160));
+        let rules = |p: &Preview| {
+            p.findings
+                .iter()
+                .map(|f| f.rule_id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            !rules(&made).contains(&"size.canvas".to_owned()),
+            "{:?}",
+            rules(&made)
+        );
+        assert!(
+            !rules(&made).contains(&"grid.pixel_size".to_owned()),
+            "{:?}",
+            rules(&made)
         );
     }
 

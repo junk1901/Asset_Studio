@@ -256,12 +256,20 @@ fn clipped(spec: &ModelRender, views: &[View], dot: u32) -> Option<Finding> {
         .filter(|(_, n)| *n > 0)
         .map(|(side, n)| format!("{side} {n}픽셀"))
         .collect();
+    // 발 자리는 그대로 두고 줄이므로, 발 자리에서 그림 끝까지에 들어갈 만큼이면 된다.
+    let [x, y] = spec.anchor;
+    let fits = [x, y, w - x, h - y]
+        .iter()
+        .zip(most)
+        .map(|(room, over)| room / (room + over))
+        .fold(1.0, f64::min);
+    let fits = (spec.pixels_per_meter * f64::from(dot) * fits).floor();
     (!said.is_empty()).then(|| Finding {
         rule_id: "render.clipped".into(),
         rule_version: 1,
         severity: Severity::Error,
         message: format!(
-            "모델이 그림 밖으로 나갑니다: {}. 규격에서 크기를 늘리거나 1m의 픽셀 수를 줄여 다시 그려 주세요",
+            "모델이 그림 밖으로 나갑니다: {}. 규격의 자세한 설정에서 1m의 픽셀 수를 {fits} 이하로 줄여 다시 그려 주세요",
             said.join(", ")
         ),
         evidence: serde_json::json!({ "short": short }),
@@ -765,7 +773,9 @@ mod tests {
         );
         // 도트 4.5개가 넘쳤고, 도트 하나는 2픽셀이다.
         assert!(
-            found[0].message.contains("위 10픽셀."),
+            found[0].message.contains("위 10픽셀.")
+                // 발에서 위로 도트 58개가 있는데 62.5개가 필요하다. 300 × 58 / 62.5
+                && found[0].message.contains("1m의 픽셀 수를 278 이하로"),
             "{}",
             found[0].message
         );

@@ -7,6 +7,7 @@ import type { Rights } from "./bindings/Rights";
 import { client, NO_FILTER, useAction, useAssets, useItems } from "./data";
 import { ipc } from "./ipc";
 import { errorAt, missingText } from "./logic";
+import { SourceDialog } from "./source";
 import { CheckBox, Choice, ErrorBox } from "./ui";
 
 const USAGE: Record<ExportUsage, string> = {
@@ -15,14 +16,25 @@ const USAGE: Record<ExportUsage, string> = {
 };
 
 export function ExportScreen(props: Screen & { revisionIds: string[] }) {
-  const { project, go } = props;
+  const { project, go, notify } = props;
   const approved = useAssets({
     ...NO_FILTER,
     project_id: project.id,
     state: "approved",
   });
   const [folder, setFolder] = useState<Picked | null>(null);
-  const [usage, setUsage] = useState<ExportUsage>("commercial");
+  const memory = `usage:${project.id}`;
+  const [usage, setUsage] = useState<ExportUsage>(
+    localStorage.getItem(memory) === "non_commercial"
+      ? "non_commercial"
+      : "commercial",
+  );
+  const changeUsage = (next: ExportUsage) => {
+    localStorage.setItem(memory, next);
+    setUsage(next);
+  };
+  /** 출처를 고칠 에셋. */
+  const [fixing, setFixing] = useState<string[] | null>(null);
   const [off, setOff] = useState<Set<string>>(new Set());
   const [names, setNames] = useState<Record<string, string>>({});
   // 확인한 목록의 해시. 목록이 달라지면 저절로 풀린다.
@@ -65,6 +77,7 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
     planned.error &&
     rows.some((r) => errorAt(planned.error, names[r.revision_id] ?? null));
   const conflicts = plan?.conflicts ?? [];
+  const unsure = chosen.filter((r) => r.rights.state !== "cleared");
   const ready =
     plan &&
     chosen.length > 0 &&
@@ -133,13 +146,13 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
           label="용도"
           value={usage}
           options={USAGE}
-          onChange={setUsage}
+          onChange={changeUsage}
         />
       </div>
       <p className="text-soft">
         {usage === "commercial"
-          ? "모든 에셋의 권리가 확인되어야 내보낼 수 있습니다."
-          : "권리가 확인되지 않은 에셋도 내보낼 수 있고, 그 사실이 manifest에 남습니다."}
+          ? "게임으로 돈을 벌 때 고릅니다. 출처와 허락이 모두 확인된 에셋만 내보냅니다. 취미나 연습이면 비상업용을 고르세요."
+          : "출처를 모르는 에셋도 내보낼 수 있습니다. 어떤 것인지는 함께 나오는 목록 파일에 적어 둡니다. 게임을 팔기 전에는 용도를 상업용으로 바꿔 확인하세요."}
       </p>
       <ErrorBox
         error={error ?? base.error ?? (nameError ? null : planned.error)}
@@ -158,12 +171,31 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
         </div>
       )}
       {plan?.blocked && (
-        <section className="panel border-bad">
-          <h2>지금은 내보낼 수 없습니다</h2>
+        <section className="panel space-y-3 border-bad">
+          <h2>이 게임으로 돈을 버나요?</h2>
           <p>
-            권리가 확인되지 않은 에셋이{" "}
-            {chosen.filter((r) => r.rights.state !== "cleared").length}개
-            있습니다. 출처를 채우거나 목록에서 빼세요.
+            출처나 허락이 확인되지 않은 에셋이 {unsure.length}개 있습니다. 허락
+            없이 팔면 문제가 될 수 있어 상업용으로는 내보내지 않습니다.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => changeUsage("non_commercial")}
+            >
+              아니요, 취미나 연습입니다
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setFixing(sourcesOf(unsure))}
+            >
+              네, 출처를 채우겠습니다
+            </button>
+          </div>
+          <p className="text-soft">
+            팔거나 광고를 붙이면 돈을 버는 것입니다. 나중에 오른쪽 위의
+            “용도”에서 바꿀 수 있습니다.
           </p>
         </section>
       )}
@@ -221,14 +253,7 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
                   <td>
                     <RightsText
                       rights={r.rights}
-                      onFix={() =>
-                        go({
-                          at: "asset",
-                          ids: [r.asset_id],
-                          index: 0,
-                          review: false,
-                        })
-                      }
+                      onFix={() => setFixing(sourcesOf([r]))}
                     />
                   </td>
                   <td>{on && conflicts.includes(path) ? "바뀜" : ""}</td>
@@ -262,9 +287,24 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
           </button>
         </div>
       )}
+      {fixing && (
+        <SourceDialog
+          assetIds={fixing}
+          onClose={() => setFixing(null)}
+          onSaved={(text) => {
+            setFixing(null);
+            notify(text);
+          }}
+        />
+      )}
     </div>
   );
 }
+
+/** 권리가 막힌 까닭이 된 에셋. 다른 에셋에서 만든 것이면 그 원본이다. */
+const sourcesOf = (rows: { rights: Rights }[]) => [
+  ...new Set(rows.flatMap((r) => r.rights.problems.map((p) => p.asset_id))),
+];
 
 function PathField(props: {
   name: string;
