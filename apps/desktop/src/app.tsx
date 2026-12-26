@@ -33,6 +33,7 @@ import {
   type Step,
   stepAt,
 } from "./logic";
+import { SetsScreen } from "./sets";
 import { SettingsScreen } from "./settings";
 import { Dialog, ErrorBox, Progress, TextField } from "./ui";
 
@@ -40,6 +41,8 @@ export type Route =
   | { at: "home" }
   | { at: "import" }
   | { at: "generate" }
+  /** 같은 대상을 여러 방향에서 본 그림의 묶음. */
+  | { at: "sets" }
   /** `only`를 주면 그 조건으로 새로 거른 목록을, 아니면 보던 목록을 연다. */
   | { at: "library"; only?: Partial<AssetFilter> }
   /** `review`면 결정할 때마다 다음 에셋으로 넘어간다. */
@@ -329,6 +332,9 @@ function Shell({ root, projects }: { root: string; projects: Project[] }) {
               )}
               {route.at === "generate" && (
                 <GenerateScreen key={project.id} {...screen} />
+              )}
+              {route.at === "sets" && (
+                <SetsScreen key={project.id} {...screen} />
               )}
               {route.at === "library" && (
                 <LibraryScreen

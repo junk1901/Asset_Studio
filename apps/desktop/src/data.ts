@@ -60,6 +60,11 @@ export const useAsset = (id: string | null) =>
     queryFn: () => ipc.assetGet(id ?? ""),
     enabled: id !== null,
   });
+export const useSets = (projectId: string) =>
+  useQuery({
+    queryKey: ["sets", projectId],
+    queryFn: () => ipc.referenceList(projectId),
+  });
 /** 조건에 맞는 첫 쪽. 개수만 필요할 때도 쓴다. */
 export const useAssets = (filter: AssetFilter) =>
   useQuery({

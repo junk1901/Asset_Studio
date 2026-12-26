@@ -33,6 +33,8 @@ import type { PreviewInfo } from "./bindings/PreviewInfo";
 import type { Project } from "./bindings/Project";
 import type { ProjectChange } from "./bindings/ProjectChange";
 import type { Recipe } from "./bindings/Recipe";
+import type { ReferencePlace } from "./bindings/ReferencePlace";
+import type { ReferenceSet } from "./bindings/ReferenceSet";
 import type { RenderChoice } from "./bindings/RenderChoice";
 import type { ResourceLimits } from "./bindings/ResourceLimits";
 import type { Revision } from "./bindings/Revision";
@@ -104,6 +106,17 @@ export const ipc = {
     call<null>("asset_delete", { ids, deleted }),
   revisionDelete: (id: string, deleted: boolean) =>
     call<null>("revision_delete", { id, deleted }),
+  referenceList: (projectId: string) =>
+    call<ReferenceSet[]>("reference_list", { projectId }),
+  /** `id`가 없으면 새로 만들고, 있으면 이름과 그림을 통째로 바꾼다. */
+  referenceSave: (
+    id: string | null,
+    projectId: string,
+    name: string,
+    places: ReferencePlace[],
+  ) => call<ReferenceSet>("reference_save", { id, projectId, name, places }),
+  referenceDelete: (id: string, deleted: boolean) =>
+    call<null>("reference_delete", { id, deleted }),
   settingsGet: () => call<SettingsView>("settings_get"),
   settingsLimits: (limits: ResourceLimits) =>
     call<null>("settings_limits", { limits }),

@@ -31,6 +31,7 @@ import {
   stepAt,
 } from "./logic";
 import { PresetDialog } from "./preset";
+import { SetDialog } from "./sets";
 import { PackDialog } from "./sheet";
 import { OggDialog } from "./sound";
 import { SourceDialog } from "./source";
@@ -65,7 +66,7 @@ export function LibraryScreen(
   const rows = assets.data?.pages.flatMap((p) => p.rows) ?? [];
   const total = assets.data?.pages[0]?.total ?? 0;
   const [dialog, setDialog] = useState<
-    "source" | "preset" | "sheet" | "ogg" | "tags" | null
+    "source" | "preset" | "sheet" | "set" | "ogg" | "tags" | null
   >(null);
   const { busy, error, run } = useAction();
   const filtered = Boolean(
@@ -191,13 +192,22 @@ export function LibraryScreen(
         ))}
         {guide && <p className="ml-auto text-soft">{guide}</p>}
         {step === "make" && (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => go({ at: "generate" })}
-          >
-            AI로 그림 만들기
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => go({ at: "sets" })}
+            >
+              방향별 묶음
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => go({ at: "generate" })}
+            >
+              AI로 그림 만들기
+            </button>
+          </>
         )}
         {step === "check" && total > 0 && (
           <button
@@ -279,6 +289,14 @@ export function LibraryScreen(
             onClick={() => setDialog("sheet")}
           >
             시트로 묶기
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || images.length === 0}
+            onClick={() => setDialog("set")}
+          >
+            방향별로 묶기
           </button>
           {sounds.length > 0 && (
             <button
@@ -365,6 +383,18 @@ export function LibraryScreen(
             setDialog(null);
             clear();
             notify(`그림 ${images.length}개를 시트로 묶습니다.`);
+          }}
+        />
+      )}
+      {dialog === "set" && (
+        <SetDialog
+          project={project}
+          rows={images}
+          onClose={() => setDialog(null)}
+          onSaved={(text) => {
+            clear();
+            go({ at: "sets" });
+            notify(text);
           }}
         />
       )}

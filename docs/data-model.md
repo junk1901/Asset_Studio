@@ -318,29 +318,13 @@ CREATE TABLE workflow_revision (
 ) STRICT;
 ```
 
-### 5.2 3B단계 — 레퍼런스·지오메트리 맵·턴테이블
+### 5.2 3B단계 — 지오메트리 맵·턴테이블
+
+레퍼런스 묶음은 5.5절에 있다. 아래 표는 아직 만들지 않았고, 뷰는 그림의 리비전으로 가리킨다.
 
 ```sql
-CREATE TABLE reference_set (
-  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id), name TEXT NOT NULL,
-  subject_kind TEXT NOT NULL,                -- character, animal, prop, part
-  part_of TEXT REFERENCES reference_set(id), -- 몸·머리·의상처럼 나눈 세트의 상위 세트
-  created_at INTEGER NOT NULL
-) STRICT;
-CREATE TABLE reference_view (
-  id TEXT PRIMARY KEY, set_id TEXT NOT NULL REFERENCES reference_set(id),
-  revision_id TEXT NOT NULL REFERENCES revision(id),
-  source_view_id TEXT REFERENCES reference_view(id),        -- 어떤 뷰에서 파생했는지
-  style TEXT NOT NULL CHECK (style IN ('color','clay','silhouette')),
-  azimuth_deg REAL CHECK (azimuth_deg >= 0 AND azimuth_deg < 360),
-  elevation_deg REAL NOT NULL DEFAULT 0,
-  angle_source TEXT NOT NULL CHECK (angle_source IN ('user','estimated','rendered')),
-  angle_error_deg REAL,
-  view_origin TEXT NOT NULL CHECK (view_origin IN ('drawn','ai_generated','photo','video_frame','rendered')),
-  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1))
-) STRICT;
 CREATE TABLE geometry_map (
-  id TEXT PRIMARY KEY, view_id TEXT NOT NULL REFERENCES reference_view(id),
+  id TEXT PRIMARY KEY, source_revision_id TEXT NOT NULL REFERENCES revision(id),
   revision_id TEXT NOT NULL REFERENCES revision(id),
   kind TEXT NOT NULL CHECK (kind IN ('depth','normal')),
   provenance TEXT NOT NULL CHECK (provenance IN ('generated_image','estimated','rendered')),
@@ -360,14 +344,14 @@ CREATE TABLE turntable_frame (
   time_ms INTEGER NOT NULL, azimuth_deg REAL,
   verdict TEXT NOT NULL CHECK (verdict IN ('selected','duplicate','blurred','distorted','unused')),
   scores_json TEXT NOT NULL CHECK (json_valid(scores_json)),
-  view_id TEXT REFERENCES reference_view(id),
+  revision_id TEXT REFERENCES revision(id),                -- 골라서 그림으로 꺼낸 프레임
   PRIMARY KEY (video_revision_id, frame_index)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE quality_score (
-  id TEXT PRIMARY KEY, view_id TEXT REFERENCES reference_view(id), set_id TEXT REFERENCES reference_set(id),
+  id TEXT PRIMARY KEY, revision_id TEXT REFERENCES revision(id), set_id TEXT REFERENCES reference_set(id),
   metric TEXT NOT NULL, value REAL NOT NULL, detail_json TEXT NOT NULL CHECK (json_valid(detail_json)),
   metric_version INTEGER NOT NULL, created_at INTEGER NOT NULL,
-  CHECK ((view_id IS NULL) <> (set_id IS NULL))
+  CHECK ((revision_id IS NULL) <> (set_id IS NULL))
 ) STRICT;
 ```
 
@@ -421,6 +405,29 @@ PRAGMA user_version = 4;
 ```
 
 리비전은 지울 수 없는 행이라 표시만 한다. 에셋의 첫 리비전과, 지우지 않은 결과가 바탕으로 쓰는 리비전은 지울 수 없다. 번호는 다시 쓰지 않는다. 지운 에셋도 상세 화면은 열린다. 그것으로 만든 그림의 출처를 고치러 가야 할 수 있기 때문이다.
+
+### 5.5 방향별 묶음 (`0005_reference_set.sql`)
+
+```sql
+-- 같은 대상을 여러 방향에서 본 그림의 묶음. 3D 모델을 만들 때 쓴다.
+CREATE TABLE reference_set (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id), name TEXT NOT NULL,
+  created_at INTEGER NOT NULL, deleted_at INTEGER
+) STRICT;
+CREATE INDEX reference_set_project_ix ON reference_set(project_id, id);
+
+-- 방향마다 그림 하나. 원본과 다듬은 그림의 연결은 `revision.parent_id`에 있다.
+CREATE TABLE reference_view (
+  set_id TEXT NOT NULL REFERENCES reference_set(id),
+  azimuth_deg REAL NOT NULL CHECK (azimuth_deg >= 0 AND azimuth_deg < 360),
+  revision_id TEXT NOT NULL REFERENCES revision(id),
+  PRIMARY KEY (set_id, azimuth_deg)
+) STRICT, WITHOUT ROWID;
+
+PRAGMA user_version = 5;
+```
+
+묶음은 어느 방향에 어느 리비전을 놓았는지만 안다. 다듬은 그림은 같은 에셋의 새 리비전이고 `parent_id`와 레시피가 원본까지 이어 주므로, 파생 관계를 여기에 다시 적지 않는다. 다시 다듬으면 묶음이 새 리비전을 가리키고 앞의 리비전은 에셋에 남는다. 지운 에셋이나 결과는 묶음에서 빠져 보이고 되살리면 돌아온다.
 
 ## 6. 장애 복구와 정리
 

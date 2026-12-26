@@ -21,6 +21,7 @@ import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
 import type { PixelResize } from "./bindings/PixelResize";
 import type { Recipe } from "./bindings/Recipe";
+import type { ReferenceView } from "./bindings/ReferenceView";
 import type { RenderLook } from "./bindings/RenderLook";
 import type { Revision } from "./bindings/Revision";
 import type { RevisionState } from "./bindings/RevisionState";
@@ -307,7 +308,7 @@ export type Step = "import" | "make" | "check" | "export";
 /** 화면 `at`이 어느 순서인가. `state`는 보고 있는 에셋이나 거른 목록의 상태다. */
 export function stepAt(at: string, state: RevisionState | null): Step | null {
   if (at === "import" || at === "export") return at;
-  if (at === "generate") return "make";
+  if (at === "generate" || at === "sets") return "make";
   if (at !== "asset" && at !== "library") return null;
   if (state === "draft") return "make";
   return state === "in_review" || (state && at === "asset") ? "check" : null;
@@ -324,7 +325,7 @@ export function kindOf(r: Kind): "2D" | "3D" | "소리" | "색" | "파일" {
 export const makeable = (r: AssetRow) =>
   isImage(r) || isModel(r.format) || isSoundRow(r);
 
-const SIDE: Partial<Record<string, string>> = {
+export const SIDE: Partial<Record<string, string>> = {
   S: "앞",
   SE: "앞 오른쪽",
   E: "오른쪽",
@@ -759,6 +760,55 @@ export function gridSize(
 const DIRECTIONS = "S SSE SE ESE E ENE NE NNE N NNW NW WNW W WSW SW SSW".split(
   " ",
 ) as Direction[];
+
+/** 카메라의 방위각. 대상의 앞이 0이고 대상의 왼쪽(얼굴이 화면 왼쪽을 향한다)으로 돈다. */
+export const azimuthOf = (d: Direction) =>
+  ((16 - DIRECTIONS.indexOf(d)) % 16) * 22.5;
+export const sideAt = (azimuth: number) =>
+  DIRECTIONS[(16 - Math.round(azimuth / 22.5)) % 16] ?? "S";
+/** 이름에 적힌 방향. 모르면 null이고 사용자가 고른다. */
+export function guessSide(name: string): Direction | null {
+  const has = (en: string, ko: string) =>
+    new RegExp(`(?<![a-z])(${en})(?![a-z])|${ko}`, "i").test(name);
+  const face = has("front", "앞|정면") ? "S" : has("back|rear", "뒤|뒷") && "N";
+  const side = has("left", "왼") ? "W" : has("right", "오른") && "E";
+  return (((face || "") + (side || "")) as Direction) || null;
+}
+
+/** 묶음에 놓을 그림. `side`가 비면 아직 고르지 않은 것이고 `-`면 넣지 않는다. */
+export type Placed = Omit<ReferenceView, "azimuth_deg"> & {
+  side: Direction | "" | "-";
+};
+/** 묶음의 그림에 고른 에셋을 더한다. 이미 있는 에셋은 그 자리에서 새 그림으로 바꾼다. */
+export function placeAll(views: ReferenceView[], rows: AssetRow[]): Placed[] {
+  const placed: Placed[] = views.map((v) => ({
+    ...v,
+    side: sideAt(v.azimuth_deg),
+  }));
+  for (const r of rows) {
+    const at = placed.findIndex((p) => p.asset_id === r.id);
+    placed.splice(at < 0 ? placed.length : at, 1, {
+      ...r,
+      asset_id: r.id,
+      // 도트로 줄이기 전의 그림이라야 모양을 알아볼 수 있다.
+      revision_id: r.base_id,
+      width: r.width ?? 0,
+      height: r.height ?? 0,
+      side: placed[at]?.side ?? guessSide(r.name) ?? "",
+    });
+  }
+  return placed;
+}
+/** 묶음을 저장할 수 없는 이유. */
+export function placeNote(placed: Placed[]): string | null {
+  if (placed.some((p) => p.side === "")) return "그림마다 방향을 고르세요.";
+  const sides = placed.map((p) => p.side).filter((s) => s !== "-");
+  const twice = sides.find((s, i) => sides.indexOf(s) !== i);
+  if (twice)
+    return `'${SIDE[twice]}'을 고른 그림이 둘입니다. 한 방향에는 하나만 넣을 수 있습니다.`;
+  return sides.length ? null : "넣을 그림이 없습니다.";
+}
+
 /** 앞을 보는 S에서 시작해 `count`개로 고르게 나눈 방향. */
 export const directions = (count: 4 | 8 | 16): Direction[] =>
   DIRECTIONS.filter((_, i) => i % (16 / count) === 0);

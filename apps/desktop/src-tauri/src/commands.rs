@@ -5,7 +5,7 @@
 use studio_adapters::provider::Secret;
 use studio_core::*;
 use studio_processing::encode_png;
-use studio_storage::{asset, license as licenses, preset, project, revision, tag};
+use studio_storage::{asset, license as licenses, preset, project, reference, revision, tag};
 use studio_workflow::{
     export, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, serve, sheet,
 };
@@ -270,6 +270,31 @@ pub fn asset_delete(s: S, ids: Vec<String>, deleted: bool) -> Result<()> {
 pub fn revision_delete(s: S, id: String, deleted: bool) -> Result<()> {
     s.library()?
         .write(|tx| revision::set_deleted(tx, &id, deleted))
+}
+
+#[tauri::command(async)]
+pub fn reference_list(s: S, project_id: String) -> Result<Vec<ReferenceSet>> {
+    s.library()?.read(|c| reference::list(c, &project_id))
+}
+
+/// 묶음을 새로 만들거나 통째로 고친다.
+#[tauri::command(async)]
+pub fn reference_save(
+    s: S,
+    id: Option<String>,
+    project_id: String,
+    name: String,
+    places: Vec<ReferencePlace>,
+) -> Result<ReferenceSet> {
+    s.library()?
+        .write(|tx| reference::save(tx, id.as_deref(), &project_id, &name, &places))
+}
+
+/// 묶음을 빼거나 되살린다. 그림은 그대로 남는다.
+#[tauri::command(async)]
+pub fn reference_delete(s: S, id: String, deleted: bool) -> Result<()> {
+    s.library()?
+        .write(|tx| reference::set_deleted(tx, &id, deleted))
 }
 
 #[tauri::command(async)]
