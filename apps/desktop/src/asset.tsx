@@ -233,7 +233,16 @@ function Detail(
         ) : sound ? (
           <SoundView revision={right} />
         ) : right.model ? (
-          <ModelView revision={right} model={right.model} places={marks} />
+          <ModelView
+            key={right.id}
+            project={project}
+            revision={right}
+            model={right.model}
+            places={marks}
+            onMade={(id) =>
+              props.go({ at: "asset", ids: [id], index: 0, review: false })
+            }
+          />
         ) : (
           <p className="panel">
             {isPalette(right.format)
@@ -382,16 +391,6 @@ function Detail(
             onSaved={pick}
           />
         )}
-        {right.model && (
-          <RenderPanel
-            key={`draw${right.id}`}
-            project={project}
-            revision={right}
-            onMade={(id) =>
-              props.go({ at: "asset", ids: [id], index: 0, review: false })
-            }
-          />
-        )}
         {sound && (
           <OggPanel
             key={`ogg${original.id}`}
@@ -515,12 +514,7 @@ function Strip(props: {
             {r.id === props.right && (
               <span className="marquee absolute inset-0 z-1" />
             )}
-            <Thumb
-              revisionId={r.id}
-              format={r.format}
-              image={isImage(r)}
-              size={128}
-            />
+            <Thumb revisionId={r.id} file={r} size={128} />
             <span className="mt-1 block">{revisionName(r)}</span>
             {r.origin !== "original" || r.state !== "draft" ? (
               <Status state={r.state}>{STATE[r.state]}</Status>
@@ -969,17 +963,25 @@ function Settings(props: {
 
 const Viewer = lazy(() => import("./viewer"));
 
-/** 3D 모델의 모양과 파일에 적힌 정보. */
+/** 3D 모델의 모양, 보이는 대로 그림으로 만드는 칸, 파일에 적힌 정보. */
 function ModelView(props: {
+  project: Project;
   revision: Revision;
   model: ModelInfo;
   places: Place[];
+  onMade: (assetId: string) => void;
 }) {
+  const [clip, setClip] = useState(props.model.clips.length ? 0 : null);
   return (
     <>
       {drawable(props.revision) ? (
         <Suspense>
-          <Viewer revision={props.revision} places={props.places} />
+          <Viewer
+            revision={props.revision}
+            places={props.places}
+            clip={clip}
+            onClip={setClip}
+          />
         </Suspense>
       ) : (
         <p className="panel">
@@ -987,6 +989,12 @@ function ModelView(props: {
           오른쪽에 있습니다.
         </p>
       )}
+      <RenderPanel
+        project={props.project}
+        revision={props.revision}
+        clip={clip}
+        onMade={props.onMade}
+      />
       <section className="panel space-y-2">
         <h2>{props.revision.file_name}</h2>
         <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-y-1 select-text">

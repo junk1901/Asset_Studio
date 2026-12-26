@@ -155,6 +155,11 @@ function named(names: string[]): string {
  */
 export const drawable = (r: Pick<Revision, "format" | "size">) =>
   !["obj", "fbx"].includes(r.format) || r.size <= 100 * 1024 * 1024;
+/**
+ * 목록에 넣을 작은 그림을 그려도 되는 모델인가. 묻지 않고 읽는 것이라 형식과 상관없이 크기를 막는다.
+ */
+export const thumbable = (r: Pick<Revision, "format" | "size">) =>
+  isModel(r.format) && r.size <= 100 * 1024 * 1024;
 /** 모델 안의 한 자리. 화면과 같은 m 단위이고 Y축이 위다. */
 export type Place = [number, number, number];
 /** 검사에서 찾은 자리. 규칙마다 1,000곳까지만 온다. */

@@ -84,7 +84,7 @@ Asset_Studio/
 
 - 명령은 얇은 껍데기다. 입력을 타입으로 받아 `workflow` 서비스를 부르고 DTO를 돌려준다.
 - Rust 타입에서 `ts-rs`로 TypeScript 타입을 만든다. 생성 결과가 커밋된 파일과 다르면 점검이 실패한다.
-- 이미지 바이트는 JSON으로 보내지 않는다. `thumb://`와 `preview://` 주소로 읽는다.
+- 이미지 바이트는 JSON으로 보내지 않는다. `thumb://`와 `preview://` 주소로 읽고, 화면이 그린 그림은 명령의 본문에 바이트 그대로 싣는다.
 - 진행률은 `Channel`로 보내며 작업당 초당 최대 10회다. 상태가 바뀌는 이벤트는 줄이지 않는다.
 - 화면이 새로 열리면 이벤트에 의존하지 않고 DB 상태를 다시 조회한다.
 
@@ -120,7 +120,7 @@ pub struct AppError {
 
 ### 4.4 미리보기 프로토콜
 
-`register_asynchronous_uri_scheme_protocol`로 `thumb`, `preview`, `sound`, `model`을 등록한다. `model` 경로는 `/<리비전 ID>/<함께 쓰는 파일의 이름>`이고 그 리비전과 함께 보관한 파일만 준다. `thumb` 경로는 `/<리비전 ID>/<128, 256, 512, full>`이고 `preview` 경로는 `/<미리보기 ID>`다. DB에 있는 리비전이나 메모리에 있는 미리보기인지 확인하고, 아니면 404를 돌려준다. Windows에서는 주소가 `http://thumb.localhost/...` 형태가 되므로 CSP의 `img-src`에 그 주소만 추가한다. 픽셀 화면은 `image-rendering: pixelated`와 정수 배율을 쓴다.
+`register_asynchronous_uri_scheme_protocol`로 `thumb`, `preview`, `sound`, `model`을 등록한다. `model` 경로는 `/<리비전 ID>/<함께 쓰는 파일의 이름>`이고 그 리비전과 함께 보관한 파일만 준다. `thumb` 경로는 `/<리비전 ID>/<128, 256, 512, full>`이고 `preview` 경로는 `/<미리보기 ID>`다. DB에 있는 리비전이나 메모리에 있는 미리보기인지 확인하고, 아니면 404를 돌려준다. 3D 모델의 작은 그림은 화면이 처음 볼 때 그려 `model_drawn`으로 맡기며, 아직 없으면 204를 돌려준다. Windows에서는 주소가 `http://thumb.localhost/...` 형태가 되므로 CSP의 `img-src`에 그 주소만 추가한다. 픽셀 화면은 `image-rendering: pixelated`와 정수 배율을 쓴다.
 
 ## 5. 보안 경계
 

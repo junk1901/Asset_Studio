@@ -7,9 +7,13 @@ use studio_core::*;
 use studio_processing::encode_png;
 use studio_storage::{asset, license as licenses, preset, project, revision, tag};
 use studio_workflow::{
-    export, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, sheet,
+    export, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, serve, sheet,
 };
-use tauri::{AppHandle, Manager, State, ipc::Channel, path::BaseDirectory};
+use tauri::{
+    AppHandle, Manager, State,
+    ipc::{Channel, InvokeBody, Request},
+    path::BaseDirectory,
+};
 
 use crate::{dialog, state::App};
 
@@ -425,6 +429,19 @@ pub fn model_normalize(
         &script(&app)?,
     )?;
     s.jobs()?.submit(&spec)
+}
+
+/// 화면이 그린 모델의 작은 그림을 목록에서 쓰도록 맡긴다. 본문이 PNG이고, 리비전은 머리말에 적는다.
+#[tauri::command(async)]
+pub fn model_drawn(s: S, request: Request<'_>) -> Result<()> {
+    let id = request
+        .headers()
+        .get("revision")
+        .and_then(|v| v.to_str().ok());
+    let (Some(id), InvokeBody::Raw(png)) = (id, request.body()) else {
+        return Err(ErrorCode::NotFound.into());
+    };
+    serve::keep_drawn(&*s.library()?, id, png)
 }
 
 /// 모델을 지금 프로젝트 규격의 방향마다 그린다. `clip`이 있으면 그 동작을 프레임으로 나누어 그린다.

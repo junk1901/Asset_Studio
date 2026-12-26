@@ -1,5 +1,10 @@
 // Rust 명령을 타입과 함께 부르는 유일한 통로. 명령 이름은 src-tauri의 테스트가 대조한다.
-import { Channel, invoke } from "@tauri-apps/api/core";
+import {
+  Channel,
+  type InvokeArgs,
+  type InvokeOptions,
+  invoke,
+} from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AppError } from "./bindings/AppError";
 import type { AssetDetail } from "./bindings/AssetDetail";
@@ -45,10 +50,11 @@ import type { ToolKind } from "./bindings/ToolKind";
 /** 실패하면 항상 `AppError`를 던진다. */
 async function call<T>(
   command: string,
-  args?: Record<string, unknown>,
+  args?: InvokeArgs,
+  options?: InvokeOptions,
 ): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    return await invoke<T>(command, args, options);
   } catch (e) {
     if (typeof e === "object" && e !== null && "code" in e) throw e as AppError;
     throw {
@@ -167,6 +173,8 @@ export const ipc = {
     revisionId: string,
     options: ModelNormalize,
   ) => call<string>("model_normalize", { projectId, revisionId, options }),
+  modelDrawn: (revision: string, png: ArrayBuffer) =>
+    call<null>("model_drawn", png, { headers: { revision } }),
   modelRender: (
     projectId: string,
     revisionId: string,

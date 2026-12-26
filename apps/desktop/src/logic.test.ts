@@ -48,6 +48,7 @@ const row: AssetRow = {
   revision_id: "r",
   state: "draft",
   format: "png",
+  size: 100,
   width: 10,
   height: 10,
   tags: [],

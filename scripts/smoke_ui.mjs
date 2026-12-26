@@ -334,6 +334,14 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("가져오기"); await press("파일 고르기"); await see("robot.gltf 외 2개"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await see("3D 모델"); await openTile("robot"); await heading("robot"); await see("가로 1m, 높이 1.7m, 깊이 1m"); await see("walk 1.2초"); await see("문제가 없습니다.")`);
   await shot("model");
   check("3D 모델의 크기와 애니메이션을 보여 준다", true);
+  // 동작이 든 모델은 열면 움직이고, 멈추거나 처음 자세로 되돌릴 수 있다. (TC-M07-12)
+  const moving = await run(`const view = () => document.querySelector("[data-size]"); await wait("모양", () => view()?.dataset.size);
+    const look = () => { const to = new OffscreenCanvas(256, 128).getContext("2d"); to.drawImage(view().querySelector("canvas"), 0, 0, 256, 128); return to.getImageData(0, 0, 256, 128).data; };
+    const later = () => new Promise((r) => setTimeout(r, 300)); const differ = (a, b) => a.reduce((n, v, i) => n + (Math.abs(v - b[i]) > 20), 0);
+    const a = look(); await later(); const b = look(); await press("멈춤"); const c = look(); await later(); const d = look();
+    await fill("동작", "동작: 멈춘 자세"); await later(); const e = look(); await fill("동작", "동작: walk 1.2초"); await press("재생"); await later(); const f = look(); await fill("동작", "동작: 멈춘 자세"); await later();
+    return { played: differ(a, b), paused: differ(c, d), moved: differ(e, f), restored: differ(e, look()) }`);
+  check("TC-M07-12 동작을 재생하고 멈추고 멈춘 자세로 되돌린다", moving.played > 20 && moving.paused === 0 && moving.moved > 20 && moving.restored === 0, moving);
 
   // 모델을 돌려 본다. (TC-M07-09)
   const drawn = `const view = () => document.querySelector("[data-size]");
@@ -346,6 +354,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     // 빈 곳인지 아닌지가 다른 칸의 비율
     const apart = (a, b) => { let n = 0; for (let i = 3; i < a.length; i += 4) n += (a[i] > 127) !== (b[i] > 127); return n / (a.length / 4); };
     await wait("모양", () => view()?.dataset.size);
+    const still = document.querySelector('[aria-label="동작"]'); if (still && still.value !== "still") await fill("동작", "동작: 멈춘 자세");
     await new Promise((r) => setTimeout(r, 500));`;
   const robot = await run(`${drawn} window.first = look(); const p = first; let brown = 0;
     for (let i = 0; i < p.length; i += 4) brown += p[i + 3] > 200 && p[i] > p[i + 2] * 1.8;
@@ -366,6 +375,11 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const back = await run(`${drawn} const before = look(); await press("확대"); const zoomed = apart(before, look()); await press("처음 위치로"); return { zoomed, home: apart(first, look()) }`);
   check("모델을 돌리고 확대하고 처음으로 되돌린다", turned > 0.01 && near > 0.01 && back.zoomed > 0.01 && back.home === 0, { turned, near, back });
   check("모델을 닫으면 GPU 자원을 놓는다", await run(`const gl = document.querySelector("[data-size] canvas").getContext("webgl2"); const open = gl.isContextLost(); await press("목록"); await tile("robot"); return !open && gl.isContextLost()`));
+
+  // 목록에는 모델을 그린 작은 그림이 보인다. (TC-M03-06)
+  const small3d = await run(`let picture; await wait("작은 그림", async () => (picture = (await tile("robot")).querySelector("img"))?.naturalWidth === 256); return (await tile("robot")).innerText`);
+  await shot("library-model");
+  check("TC-M03-06 목록에서 3D 모델을 작은 그림으로 보여 준다", !small3d.includes("GLTF"), small3d);
 
   // 규격
   await run(`await press("홈"); await press("규격 바꾸기"); await fill("프리셋", "새로 만들기"); await fill("이름", "작은 캐릭터"); await fill("너비", "64"); await fill("높이", "64"); await fill("3D 삼각형 상한", "20"); await fill("3D 카메라 각도", "30도 (2:1 쿼터뷰)"); await fill("3D 방향 수", "4방향"); await fill("1m의 픽셀 수", "24")`);
@@ -426,11 +440,11 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   const small = await run(`${drawn} return view().dataset.size`);
   check("TC-M07-03 GLB의 키를 정해 맞춘다", small === "0.500 0.850 0.500", small);
   // 방향마다 그려 시트로 만든다 (REQ-M10-02).
-  await run(`await see("4방향, 카메라 각도 30도, 1m에 24픽셀, 한 장 64 × 64"); await press("방향별 그림 만들기"); await heading("robot glb 4방향"); await see("still_W")`);
+  await run(`await see("4방향, 카메라 각도 30도, 1m에 24픽셀, 한 장 64 × 64"); await see("멈춘 자세를 그립니다"); await press("방향별 그림 만들기"); await heading("robot glb 4방향"); await see("still_W")`);
   await shot("model-render");
   check("TC-M10-02 모델을 규격의 네 방향으로 그린 시트가 새 에셋이 된다", await run(`return document.body.textContent.includes("64 × 256")`));
   // 동작을 골라 프레임으로 나눈다 (REQ-M10-04). 1.2초를 초당 12장으로 나누면 14장이다.
-  await run(`await press("라이브러리"); await openTile("robot glb"); await heading("robot glb"); await fill("그릴 동작", "walk 1.2초"); await see("초당 12장으로 나누어")`);
+  await run(`await press("라이브러리"); await openTile("robot glb"); await heading("robot glb"); await see("지금 보이는 동작(idle 0.5초)"); await fill("동작", "walk 1.2초"); await see("지금 보이는 동작(walk 1.2초)을 그립니다. 초당 12장으로 나누어")`);
   await run(`all("h2").find((h) => h.textContent === "방향별 그림 만들기").scrollIntoView()`);
   await shot("model-motion");
   await run(`await press("방향별 그림 만들기"); await heading("robot glb walk 4방향"); await see("walk_W")`);
@@ -439,7 +453,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   // 동작이 없는 모델에는 없다고 적는다 (REQ-M09-04).
   pick(join(models, "marker.glb"));
   await run(`await press("가져오기"); await press("파일 고르기"); await see("marker"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("marker"); await heading("marker"); await see("파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.")`);
-  check("동작이 없는 모델에서는 동작을 고를 수 없다", await run(`return !document.body.textContent.includes("그릴 동작")`));
+  check("동작이 없는 모델에서는 동작을 고를 수 없다", await run(`return !document.querySelector('[aria-label="동작"]')`));
   // FBX는 맞추기 전에는 그릴 수 없다.
   await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await see("방향별 그림 만들기")`);
 
@@ -453,7 +467,8 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   // 그림을 일부러 함께 넣지 않았다. 그림이 없어도 모양은 보인다.
   const lost = problems.findIndex((p) => p.includes("404") && p.endsWith("/robot.png"));
   check("그림이 빠진 모델도 새까맣지 않게 보인다", lost >= 0 && (await run(`${drawn} const p = look(); let blue = 0; for (let i = 0; i < p.length; i += 4) blue += p[i + 3] > 200 && p[i + 2] > 120; return blue`)) > 1000);
-  problems.splice(lost, 1);
+  // 작은 그림을 그릴 때도 같은 그림을 찾는다.
+  problems.splice(0, problems.length, ...problems.filter((p) => !p.includes("404") || !p.endsWith("/robot.png")));
 
   for (const theme of ["light", "dark"]) {
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });

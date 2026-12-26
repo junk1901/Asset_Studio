@@ -420,8 +420,7 @@ function Grid(props: {
                   <Thumb
                     key={row.revision_id}
                     revisionId={row.revision_id}
-                    format={row.format}
-                    image={isImage(row)}
+                    file={row}
                   />
                   <span className="mt-1.5 block truncate font-medium">
                     {row.name}

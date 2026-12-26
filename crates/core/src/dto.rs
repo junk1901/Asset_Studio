@@ -348,6 +348,7 @@ pub struct AssetRow {
     pub revision_id: String,
     pub state: RevisionState,
     pub format: String,
+    pub size: u64,
     pub width: Option<u32>,
     pub height: Option<u32>,
     /// 가나다순.
