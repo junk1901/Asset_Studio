@@ -6,7 +6,14 @@ import type { Project } from "./bindings/Project";
 import type { Revision } from "./bindings/Revision";
 import { useProgress, useRevisionJob } from "./data";
 import { ipc } from "./ipc";
-import { clipText, type Fitting, fitted, sizeText } from "./logic";
+import {
+  clipText,
+  type Fitting,
+  fitted,
+  heightOf,
+  quickFit,
+  sizeText,
+} from "./logic";
 import { cameraText, PresetDialog, useProjectPreset } from "./preset";
 import { CheckBox, Choice, ErrorBox, Progress, TextField } from "./ui";
 
@@ -132,20 +139,24 @@ export function NormalizePanel(props: {
 export function RenderPanel(props: {
   project: Project;
   revision: Revision;
+  model: ModelInfo;
   /** 그릴 동작의 차례. 없으면 멈춘 자세다. */
   clip: number | null;
   onMade: (assetId: string) => void;
 }) {
-  const { project, revision, onMade } = props;
+  const { project, revision, model, onMade } = props;
   const [choosing, setChoosing] = useState(false);
   const [looped, setLooped] = useState(true);
+  // 고치지 않았으면 null이다.
+  const [height, setHeight] = useState<string | null>(null);
   const preset = useProjectPreset(project);
   const ready = useBlender();
   const { jobId, working, error, start } = useRevisionJob((_, asset) => {
     if (asset) onMade(asset);
   });
   const glb = revision.format === "glb";
-  const clips = revision.model?.clips ?? [];
+  const { clips } = model;
+  const how = quickFit(model, revision.format, height);
   const motion = props.clip === null ? undefined : clips[props.clip];
   const clip =
     props.clip === null || !motion ? null : { clip: props.clip, looped };
@@ -153,58 +164,72 @@ export function RenderPanel(props: {
     <section className="panel space-y-3">
       <h2>방향별 그림 만들기</h2>
       <p>
-        {glb
-          ? "모델을 돌려 가며 그려 도트로 줄이고, 한 줄에 한 방향씩 놓은 시트를 새 에셋으로 만듭니다."
-          : "먼저 오른쪽의 “표준 좌표로 맞추기”로 GLB를 만들면 방향별 그림을 만들 수 있습니다."}
+        모델을 돌려 가며 그려 도트로 줄이고, 한 줄에 한 방향씩 놓은 시트를 새
+        에셋으로 만듭니다.
+        {!glb && " 그리기 전에 GLB로 맞추고, 맞춘 모델도 이 에셋에 남깁니다."}
       </p>
-      {glb && (
-        <>
-          <p>
-            {preset
-              ? `${cameraText(preset.spec)}, 한 장 ${preset.spec.canvas.width} × ${preset.spec.canvas.height}`
-              : "그리려면 프로젝트 규격을 먼저 정해야 합니다."}
-          </p>
-          {ready === false && (
-            <p className="text-bad">
-              그리려면 설정에서 Blender를 먼저 골라 주세요.
-            </p>
-          )}
-          <p>
-            {motion
-              ? `지금 보이는 동작(${clipText(motion)})을 그립니다.${preset ? ` 초당 ${preset.spec.animation.fps}장으로 나누어 한 줄에 차례로 놓습니다.` : ""}`
-              : clips.length
-                ? "멈춘 자세를 그립니다. 다른 동작은 위의 3D 화면에서 고릅니다."
-                : "파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다."}
-          </p>
-          {clip && (
-            <CheckBox checked={looped} onChange={setLooped}>
-              걷기처럼 끝과 처음이 이어지는 동작입니다. 앞으로 나아가면
-              제자리에서 걷게 그립니다.
-            </CheckBox>
-          )}
-          <ErrorBox error={error} />
-          {working && <Drawing jobId={jobId} />}
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="btn btn-go"
-              disabled={working || !ready || !preset}
-              onClick={() =>
-                start(() => ipc.modelRender(project.id, revision.id, clip))
-              }
-            >
-              {working ? "그리는 중" : "방향별 그림 만들기"}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setChoosing(true)}
-            >
-              {preset ? "규격 바꾸기" : "규격 정하기"}
-            </button>
-          </div>
-        </>
+      <p>
+        {preset
+          ? `${cameraText(preset.spec)}, 한 장 ${preset.spec.canvas.width} × ${preset.spec.canvas.height}`
+          : "그리려면 프로젝트 규격을 먼저 정해야 합니다."}
+      </p>
+      {ready === false && (
+        <p className="text-bad">
+          그리려면 설정에서 Blender를 먼저 골라 주세요.
+        </p>
       )}
+      <p>
+        {motion
+          ? `지금 보이는 동작(${clipText(motion)})을 그립니다.${preset ? ` 초당 ${preset.spec.animation.fps}장으로 나누어 한 줄에 차례로 놓습니다.` : ""}`
+          : clips.length
+            ? "멈춘 자세를 그립니다. 다른 동작은 위의 3D 화면에서 고릅니다."
+            : "파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다."}
+      </p>
+      {clip && (
+        <CheckBox checked={looped} onChange={setLooped}>
+          걷기처럼 끝과 처음이 이어지는 동작입니다. 앞으로 나아가면 제자리에서
+          걷게 그립니다.
+        </CheckBox>
+      )}
+      {model.size && (
+        <TextField
+          label="모델의 높이(m)"
+          type="number"
+          value={height ?? heightOf(model)}
+          onChange={setHeight}
+        />
+      )}
+      {!how && (
+        <p className="text-bad">
+          {model.size
+            ? "높이는 0보다 커야 합니다."
+            : "크기를 잴 수 없어 그릴 수 없습니다."}
+        </p>
+      )}
+      {!glb && (
+        <p>
+          모델이 누워 있거나 뒤를 보고 있으면 “표준 좌표로 맞추기”에서 먼저 고쳐
+          주세요.
+        </p>
+      )}
+      <ErrorBox error={error} />
+      {working && <Drawing jobId={jobId} />}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          className="btn btn-go"
+          disabled={working || !ready || !preset || !how}
+          onClick={() =>
+            how &&
+            start(() => ipc.modelRender(project.id, revision.id, clip, how.fit))
+          }
+        >
+          {working ? "그리는 중" : "방향별 그림 만들기"}
+        </button>
+        <button type="button" className="btn" onClick={() => setChoosing(true)}>
+          {preset ? "규격 바꾸기" : "규격 정하기"}
+        </button>
+      </div>
       {choosing && (
         <PresetDialog project={project} onClose={() => setChoosing(false)} />
       )}

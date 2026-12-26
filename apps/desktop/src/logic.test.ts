@@ -23,6 +23,7 @@ import {
   fitted,
   fitZoom,
   gridSize,
+  heightOf,
   hints,
   isSoundRow,
   jobProgress,
@@ -35,6 +36,7 @@ import {
   onlyMade,
   parseRows,
   parseTags,
+  quickFit,
   READY,
   readyPresets,
   resized,
@@ -513,6 +515,31 @@ describe("표준 좌표로 맞추기", () => {
     for (const height of ["", "0", "-1", "a"])
       expect(fitted(size, { ...tall, height })).toBeNull();
     expect(fitted([1, 0, 1], { ...tall, up: "y" })).toBeNull();
+  });
+
+  test("바로 그릴 때는 높이만 정해도 맞춘다", () => {
+    const model = { size, in_meters: true, bones: 3 };
+    const fit = { scale: 1, up: "y", turn: 0, center: false, blender: null };
+    // 그대로 그릴 수 있는 GLB는 새로 만들지 않는다.
+    expect(quickFit(model, "glb", null)).toEqual({ fit: null });
+    expect(quickFit(model, "glb", "1")).toEqual({
+      fit: { ...fit, scale: 0.5 },
+    });
+    expect(quickFit(model, "glb", "2.0")).toEqual({ fit: null });
+    expect(quickFit(model, "fbx", null)).toEqual({ fit });
+    expect(quickFit({ ...model, bones: 0 }, "fbx", null)).toEqual({
+      fit: { ...fit, center: true },
+    });
+    expect(quickFit(model, "fbx", "0")).toBeNull();
+    // 단위가 없는 OBJ는 사람의 키로 본다.
+    const obj = { ...model, in_meters: false };
+    expect(heightOf(model)).toBe("2");
+    expect(heightOf(obj)).toBe("1.7");
+    expect(quickFit(obj, "obj", null)?.fit?.scale).toBeCloseTo(0.85);
+    // 크기를 잴 수 없으면 GLB만 그대로 그린다.
+    const none = { ...model, size: null };
+    expect(quickFit(none, "glb", null)).toEqual({ fit: null });
+    expect(quickFit(none, "fbx", null)).toBeNull();
   });
 });
 

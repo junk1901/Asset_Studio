@@ -102,6 +102,9 @@ pub enum JobSpec {
         input: PipelineInput,
         recipe: Recipe,
         blender: Blender,
+        /// 그리기 전에 이렇게 맞춘다. 이미 맞춘 GLB면 없다.
+        #[serde(default)]
+        fit: Option<ModelNormalize>,
     },
     RemoveBackground {
         project_id: String,
@@ -276,11 +279,13 @@ impl JobSpec {
     }
 
     /// 모델을 지금 프로젝트 규격의 방향마다 그리는 작업. `clip`이 없으면 멈춘 기본 자세를 그린다.
+    /// `fit`이 있으면 먼저 그렇게 맞춘 GLB를 만들고 그것을 그린다.
     pub fn render(
         lib: &Library,
         project_id: &str,
         revision_id: &str,
         clip: Option<ClipChoice>,
+        fit: Option<ModelNormalize>,
         tool: ToolInfo,
         script: &Path,
     ) -> Result<Self> {
@@ -291,7 +296,7 @@ impl JobSpec {
             Ok((revision::get(c, revision_id)?, preset))
         })?;
         // 앞이 어디이고 1이 몇 m인지는 표준 좌표로 맞춘 GLB에서만 믿을 수 있다.
-        let Some(model) = file.model.filter(|_| file.format == "glb") else {
+        let Some(model) = file.model.filter(|_| fit.is_some() || file.format == "glb") else {
             return bad("표준 좌표로 맞춘 GLB에서만 그릴 수 있습니다");
         };
         let Some(preset) = preset else {
@@ -327,6 +332,10 @@ impl JobSpec {
             input: named(lib, &[revision_id.to_owned()])?.remove(0),
             recipe: Recipe::from_model(&preset.id, &preset.spec, clip),
             blender: blender(tool, script)?,
+            fit: fit.map(|to| ModelNormalize {
+                blender: None,
+                ..to
+            }),
         })
     }
 
@@ -516,8 +525,17 @@ impl JobSpec {
                 input,
                 recipe,
                 blender,
-            } => crate::model::render(lib, project_id, &input.revision_id, recipe, blender, item)
-                .map(drop),
+                fit,
+            } => {
+                let id = &input.revision_id;
+                match fit {
+                    Some(fit) => crate::model::fit_and_render(
+                        lib, project_id, id, fit, recipe, blender, item,
+                    ),
+                    None => crate::model::render(lib, project_id, id, recipe, blender, item),
+                }
+                .map(drop)
+            }
             Self::RemoveBackground {
                 project_id,
                 inputs,
@@ -858,6 +876,7 @@ fn run_items(
                     cancel: context.cancel.clone(),
                     turn: Some(turn.clone()),
                     report: report.clone(),
+                    more: false,
                 };
                 spec.run(context.lib, services, node.index, &item)
             })

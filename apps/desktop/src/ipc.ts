@@ -183,7 +183,8 @@ export const ipc = {
     projectId: string,
     revisionId: string,
     clip: ClipChoice | null,
-  ) => call<string>("model_render", { projectId, revisionId, clip }),
+    fit: ModelNormalize | null,
+  ) => call<string>("model_render", { projectId, revisionId, clip, fit }),
   soundOgg: (projectId: string, revisionIds: string[], quality: number) =>
     call<string>("sound_ogg", { projectId, revisionIds, quality }),
   svgRaster: (projectId: string, revisionId: string, side: number) =>

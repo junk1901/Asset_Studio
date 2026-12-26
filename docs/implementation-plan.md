@@ -1,6 +1,6 @@
 # 구현 계획
 
-- 기준일: 2026-12-25 · 상태: **1단계 완료(2026-12-25). 2단계는 코드를 마쳤고, 유료 생성 서비스는 사용자가 키를 넣으면 실물로 확인한다. 3A단계는 T3A-01~05, T3A-07, T3A-09~12를 구현했다.**
+- 기준일: 2026-12-25 · 상태: **1단계 완료(2026-12-25). 2단계는 코드를 마쳤고, 유료 생성 서비스는 사용자가 키를 넣으면 실물로 확인한다. 3A단계는 T3A-01~07, T3A-09~12를 구현했다.**
 - 요구사항 140개, 작업 78개(보류한 API 연동 포함). 요구사항 문구는 [feature-specification.md](feature-specification.md), 합격 조건은 [acceptance.md](acceptance.md)에 있다.
 
 ## 1. 순서를 정한 기준
@@ -104,7 +104,7 @@ npm run typecheck && npm run lint && npm test && npm run build
 
 ### 3A단계 — 3D→2D
 
-T3A-01~05, T3A-07, T3A-09~12를 구현했고 결과는 [phase3.md](verification/phase3.md)에 있다.
+T3A-01~07, T3A-09~12를 구현했고 결과는 [phase3.md](verification/phase3.md)에 있다.
 
 | 작업 | 내용 | 선행 | 산출물 | 규모 | 요구사항 |
 |---|---|---|---|---|---|
@@ -113,7 +113,7 @@ T3A-01~05, T3A-07, T3A-09~12를 구현했고 결과는 [phase3.md](verification/
 | T3A-03 | Blender 어댑터·표준 좌표 변환 | T2-09, Blender 설치 승인 | adapters::blender, scripts/blender/ | L | REQ-M07-03, REQ-M10-01 |
 | T3A-04 | 방향별 직교 렌더링 | T3A-03 | render 작업 종류, 카메라 규약 | M | REQ-M10-02, REQ-M10-03 |
 | T3A-05 | 애니메이션 렌더링·앵커 정렬 | T3A-04 | 프레임 표본화·앵커 계산 | M | REQ-M09-04, REQ-M10-04 |
-| T3A-06 | 파이프라인 F 템플릿 | T2-01, T2-05, T3A-05 | templates/F.json | S | REQ-M10-05 |
+| T3A-06 | 모델에서 시트까지 한 번에(파이프라인 F) | T3A-05 | 맞추고 이어서 그리는 작업, 방향별 그림 화면 | S | REQ-M10-05 |
 | T3A-07 | 3D 미리보기 화면 | T3A-01 | three.js 뷰어 | M | REQ-M07-09 |
 | T3A-08 | 클레이·깊이·노멀 참조 렌더링 | T3A-04 | rendered 등급 맵 | M | REQ-M10-06 |
 | T3A-09 | 3D 흐름을 쉽게: 동작 재생, 목록의 모델 그림, 보이는 동작 그리기 | T3A-05, T3A-07 | 3D 화면, 썸네일 | S | REQ-M07-12, REQ-M03-06 |

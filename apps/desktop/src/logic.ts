@@ -15,6 +15,7 @@ import type { JobKind } from "./bindings/JobKind";
 import type { JobState } from "./bindings/JobState";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
 import type { ModelInfo } from "./bindings/ModelInfo";
+import type { ModelNormalize } from "./bindings/ModelNormalize";
 import type { Node } from "./bindings/Node";
 import type { NodeState } from "./bindings/NodeState";
 import type { Permission } from "./bindings/Permission";
@@ -200,6 +201,38 @@ export function fitted([w, h, d]: Size, to: Fitting) {
     to.unit === "height" ? Number(to.height) / tall : Number(to.unit);
   if (!(scale > 0 && Number.isFinite(scale))) return null;
   return { scale, size: [x, tall, z].map((v) => v * scale) as Size };
+}
+
+type Measured = Pick<ModelInfo, "size" | "in_meters" | "bones">;
+
+/** 그리는 칸에 처음 보여 줄 높이(m). 단위가 없는 파일은 사람의 키로 본다. */
+export const heightOf = (m: Measured) =>
+  m.size && m.in_meters ? String(Number(m.size[1].toFixed(2))) : "1.7";
+
+/**
+ * 바로 그릴 때 모델을 맞추는 법. `height`가 null이면 높이를 고치지 않은 것이다. 그대로 그릴 수 있는 GLB면
+ * `fit`이 null이고, 맞출 수 없으면 전체가 null이다.
+ */
+export function quickFit(
+  m: Measured,
+  format: string,
+  height: string | null,
+): { fit: ModelNormalize | null } | null {
+  const same = height === null || Number(height) === Number(heightOf(m));
+  if (same && format === "glb") return { fit: null };
+  const keep = same && m.in_meters;
+  const to =
+    m.size &&
+    fitted(m.size, {
+      unit: keep ? "1" : "height",
+      height: height ?? heightOf(m),
+      up: "y",
+      turn: "0",
+    });
+  if (!to) return null;
+  // 뼈가 있는 캐릭터는 만든 사람이 두 발 사이를 원점으로 잡아 둔 경우가 많다.
+  const center = m.bones === 0;
+  return { fit: { scale: to.scale, up: "y", turn: 0, center, blender: null } };
 }
 
 export const clipText = (c: Clip) =>
