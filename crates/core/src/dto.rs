@@ -221,6 +221,15 @@ pub struct JobEvent {
     pub total: u32,
 }
 
+/// 묶음의 그림을 견준 결과. 어느 방향인지는 `findings`의 `evidence.azimuths`에 있다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReferenceCheck {
+    pub findings: Vec<Finding>,
+    /// 그림마다의 점수. 묶음의 `views`와 순서가 같고 100이 가장 좋다.
+    pub scores: Vec<u32>,
+}
+
 /// 검사 결과 하나. 같은 규칙은 한 번만 나오고 `evidence`에 개수와 첫 위치가 있다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

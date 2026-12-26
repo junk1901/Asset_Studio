@@ -776,6 +776,20 @@ export function guessSide(name: string): Direction | null {
   return (((face || "") + (side || "")) as Direction) || null;
 }
 
+/** 묶음에서 살펴볼 곳. 여러 그림에 같은 말을 할 때는 방향을 모아 한 번만 한다. */
+export function setNotes(findings: Finding[]) {
+  const notes: { sides: string[]; message: string }[] = [];
+  for (const f of findings) {
+    const sides = (f.evidence.azimuths as number[]).map(
+      (a) => SIDE[sideAt(a)] ?? "",
+    );
+    const same = notes.find((n) => n.message === f.message);
+    if (same) same.sides.push(...sides);
+    else notes.push({ sides, message: f.message });
+  }
+  return notes;
+}
+
 /** 묶음에 놓을 그림. `side`가 비면 아직 고르지 않은 것이고 `-`면 넣지 않는다. */
 export type Placed = Omit<ReferenceView, "azimuth_deg" | "aligned"> & {
   side: Direction | "" | "-";

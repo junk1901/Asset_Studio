@@ -557,6 +557,10 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("크기와 발 위치 맞추기"); await see("모두 키가 같고 발이 같은 줄에 있습니다")`);
   await shot("sets-aligned");
   const aligned = await run(`const id = (await cmd("project_list")).find((p) => p.name === "시험").id; const [set] = await cmd("reference_list", { projectId: id }); return Promise.all(set.views.map(async (v) => [v.width, v.aligned, (await cmd("asset_get", { id: v.asset_id })).row.revision_id !== v.revision_id]))`);
+  // 어긋난 곳 찾기 (REQ-M20-03, REQ-M20-04)
+  const checked = await run(`await see("살펴볼 곳"); return [...document.querySelectorAll("main li b")].map((b) => b.parentElement.textContent)`);
+  check("작은 그림과 다른 색을 한 번씩 알리고 점수를 낮춘다", checked.length === 2 && checked[0].startsWith("앞, 왼쪽, 뒤: 그림 속 대상이 작습니다") && checked[1].startsWith("앞, 왼쪽, 뒤: 다른 그림에 없는 색") && (await run(`return all(".card").every((c) => c.textContent.includes("그림 점수 50"))`)), checked);
+  await shot("sets-checked");
   check("TC-M05-07 묶은 그림을 맞추고 목록의 그림은 그대로 둔다", aligned.join() === "2048,true,true,2048,true,true,2048,true,true", aligned);
   await run(`await press("지우기"); await see("아직 묶음이 없습니다"); await press("되돌리기"); await see("오른쪽 없음"); await press("고치기"); await fill("예제 0", "넣지 않기"); await press("묶음 저장"); await see("뒤 없음")`);
   check("묶음을 지우고 되살리고, 그림을 뺀다", true);

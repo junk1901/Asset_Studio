@@ -305,6 +305,11 @@ pub fn reference_align(s: S, id: String) -> Result<String> {
 }
 
 #[tauri::command(async)]
+pub fn reference_check(s: S, id: String) -> Result<ReferenceCheck> {
+    studio_workflow::reference::check(&*s.library()?, &id)
+}
+
+#[tauri::command(async)]
 pub fn tag_list(s: S) -> Result<Vec<String>> {
     s.library()?.read(tag::list)
 }
