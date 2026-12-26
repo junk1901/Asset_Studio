@@ -11,7 +11,7 @@
 | [0005](0005-immutable-revisions.md) | 추가만 가능한 리비전과 단일 레시피 형식 | 승인 |
 | [0006](0006-pixel-algorithms-in-rust.md) | 픽셀 알고리즘을 Rust로 이식 | 승인 |
 | [0007](0007-onnx-cpu-first.md) | ONNX Runtime CPU 우선 | 승인 |
-| [0008](0008-blender-job-adapter.md) | Blender는 job.json과 고정 스크립트로 실행 | 제안, D-08 결정 필요 |
+| [0008](0008-blender-job-adapter.md) | Blender는 job.json과 고정 스크립트로 실행 | 승인 |
 | [0009](0009-no-custom-3d-engine.md) | 자체 3D 엔진과 wgpu 렌더러를 만들지 않음 | 승인 |
 | [0010](0010-geometry-map-provenance.md) | 깊이·노멀 맵을 만든 방법으로 구분 | 승인 |
 | [0011](0011-provider-capability-guard.md) | 공급자 규격 선언과 과금 보호 | 승인. 적용 범위는 0013, 0014 참고 |

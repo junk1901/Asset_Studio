@@ -1,7 +1,7 @@
 # 3D → 2D 스프라이트 파이프라인 (P03 / F)
 
 - 관련 요구사항: REQ-M10-01~06, REQ-M09-04, REQ-M12-01~03 · 작업: T3A-03~08
-- 상태: 설계안, 구현 전. 개발 PC에 Blender가 없어 스크립트를 실행하지 않았다.
+- 상태: Blender 실행과 표준 좌표 변환(T3A-03)을 구현했다. 렌더링(T3A-04)부터는 설계안이다.
 
 이 파이프라인은 유료 API나 AI 없이 동작하고 5개 게임 프로젝트에 모두 쓰인다. 그래서 3D 생성보다 먼저 만든다.
 
@@ -24,19 +24,22 @@ flowchart LR
 
 ### 2.1 버전
 
-2026-12-25 기준으로 받을 수 있는 버전은 5.2.6과 5.3.1이다. 지원 범위는 T3A-03에서 실제로 시험한 버전만 `지원`으로 적는다. 5.2 계열부터 시험하며 장기 지원 여부는 공식 페이지를 확인하지 못했다.
+5.2 LTS만 쓴다. 시험한 것은 5.2.6이고 공식 페이지에는 2028년 7월까지 지원한다고 나와 있다. 다른 버전은 앱이 찾아도 쓰지 않고 이유를 알린다. 버전을 넓히려면 `crates/adapters/src/blender.rs`와 `crates/workflow/src/model.rs`의 실물 시험을 그 버전으로 통과시킨다.
 
 ### 2.2 명령
 
 ```text
-blender -b --factory-startup --disable-autoexec --python-exit-code 1
-        -P <앱>/scripts/blender/run.py -- <work>/job.json
+blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-code 1
+        -P <앱 폴더>/blender/run.py -- <work>/job.json
 ```
 
 - 스크립트는 앱이 배포한 파일만 쓴다. 사용자가 준 Python은 실행하지 않는다.
-- `run.py`는 `job.json`의 `kind`에 따라 정해진 함수만 부른다: `inspect`, `normalize`, `render_views`, `retopo`, `bake`, `retarget`, `body_generate`.
-- 진행률은 표준 출력의 `@@AS {"frame":12,"total":96}` 줄로 받는다.
-- 결과는 `result.json`에 파일 목록·해시·경고로 남긴다. 종료 코드 0이어도 `result.json`이 없으면 실패다.
+- 원본은 저장소의 `scripts/blender/run.py`이고, 설치하면 앱 옆의 `blender/run.py`에 놓인다.
+- `run.py`는 `job.json`의 `kind`에 따라 정해진 함수만 부른다. 지금은 `convert`(FBX·OBJ·glTF를 GLB로) 하나다. `render_views`, `retopo`, `bake`, `retarget`, `body_generate`는 각 작업에서 더한다.
+- 모르는 `schema`, `kind`, 키가 있거나 경로가 작업 폴더 밖을 가리키면 아무것도 하지 않고 거부한다.
+- 결과는 `result.json`에 남긴다. 실패하면 `{"error": "이유"}`이고 앱이 그 글을 보여 준다. 종료 코드가 0이어도 `result.json`이 없으면 실패다.
+- 한 번에 하나만 실행하고 10분이 지나면 끝낸다.
+- 진행률은 아직 받지 않는다. 프레임이 많은 T3A-04에서 표준 출력의 `@@AS {"frame":12,"total":96}` 줄로 받는다.
 
 ### 2.3 `render_views` 작업
 

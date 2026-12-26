@@ -151,9 +151,10 @@ pub fn run_op(
         | Op::SheetAseprite(_)
         | Op::SvgRaster(_)
         | Op::BackgroundRemove(_)
-        | Op::OggEncode(_) => {
+        | Op::OggEncode(_)
+        | Op::ModelNormalize(_) => {
             return Err(AppError::new(ErrorCode::InvalidInput)
-                .with_detail("시트, 배경 제거, 소리는 다른 처리와 함께 할 수 없습니다"));
+                .with_detail("시트, 배경 제거, 소리, 3D 모델은 다른 처리와 함께 할 수 없습니다"));
         }
     })
 }

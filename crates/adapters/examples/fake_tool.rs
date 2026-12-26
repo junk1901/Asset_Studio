@@ -1,4 +1,4 @@
-//! 시험할 때 외부 프로그램 대신 쓰는 실행 파일. Aseprite나 FFmpeg처럼 답하고, 일부러 멈추거나 자식을 만든다.
+//! 시험할 때 외부 프로그램 대신 쓰는 실행 파일. Aseprite, FFmpeg, Blender처럼 답하고, 일부러 멈추거나 자식을 만든다.
 
 use std::{
     env, fs,
@@ -14,7 +14,36 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let after = |name: &str| args.iter().skip_while(|a| *a != name).nth(1);
     match args.first().map(String::as_str) {
-        Some("--version") => println!("Aseprite 1.3.0-시험"),
+        // Blender의 이름으로 놓으면 Blender인 척한다. 폴더 이름이 `5.3`이면 시험하지 않은 버전이다.
+        Some("--version") => {
+            let me = env::current_exe().expect("경로");
+            let is = |word: &str| me.to_string_lossy().contains(word);
+            match (is("blender.exe"), is(r"5.3\")) {
+                (true, true) => println!("Blender 5.3.1\n\tbuild date: 2026-12-01"),
+                (true, false) => println!("Blender 5.2.6 LTS\n\tbuild date: 2026-12-15"),
+                _ => println!("Aseprite 1.3.0-시험"),
+            }
+        }
+        // 받은 모델과 상관없이 정해진 GLB를 만든다. 모델에 든 낱말을 보고 실패하기도 한다.
+        Some("-b") if args[1] == "--factory-startup" => {
+            let job = fs::read_to_string(after("--").expect("--")).expect("job.json");
+            let value = |key: &str| {
+                let at = job.find(&format!("\"{key}\":\"")).expect("값") + key.len() + 4;
+                job[at..].split('"').next().expect("값")
+            };
+            let input = fs::read(value("input")).expect("입력");
+            let has = |word: &str| input.windows(word.len()).any(|w| w == word.as_bytes());
+            if has("broken") {
+                fs::write("result.json", r#"{"error":"까닭"}"#).expect("결과");
+                exit(1);
+            }
+            if !has("silent") {
+                let glb = include_bytes!("../../../tests/fixtures/model/robot.glb");
+                fs::write(value("output"), glb).expect("GLB");
+                let seen = r#"{"seen":{"meshes":2,"vertices":16,"faces":12,"triangles":24,"materials":["나무","몸"],"bones":2,"clips":["idle","walk"]}}"#;
+                fs::write("result.json", seen).expect("결과");
+            }
+        }
         // 받은 그림과 상관없이 정해진 시트를 만든다.
         Some("-b") => {
             let sheet = include_bytes!("../../../tests/fixtures/bundle/hero.png");

@@ -13,6 +13,7 @@ import {
   cellGuess,
   drawable,
   errorAt,
+  fitted,
   fitZoom,
   gridSize,
   hints,
@@ -464,4 +465,27 @@ test("모델과 함께 쓰는 파일의 이름을 주소로 바꾼다", () => {
   expect(modelUrl("r", "../tex/나%20무.png", true)).toBe(
     `${base}..%2Ftex%2F%EB%82%98%20%EB%AC%B4.png`,
   );
+});
+
+describe("표준 좌표로 맞추기", () => {
+  const as = { unit: "1", height: "", up: "y", turn: "0" } as const;
+  const size: [number, number, number] = [1, 2, 4];
+
+  test("단위, 위쪽, 방향에 따라 맞춘 뒤의 크기를 보여 준다", () => {
+    expect(fitted(size, as)).toEqual({ scale: 1, size });
+    expect(fitted(size, { ...as, unit: "0.01" })?.scale).toBe(0.01);
+    expect(fitted(size, { ...as, up: "z" })?.size).toEqual([1, 4, 2]);
+    expect(fitted(size, { ...as, turn: "180" })?.size).toEqual(size);
+    const both = { ...as, up: "z", turn: "90" } as const;
+    expect(fitted(size, both)?.size).toEqual([2, 4, 1]);
+  });
+
+  test("세운 다음의 높이로 배율을 정한다", () => {
+    const tall = { ...as, unit: "height", height: "1.6", up: "z" } as const;
+    expect(fitted(size, tall)?.scale).toBeCloseTo(0.4);
+    expect(fitted(size, tall)?.size[1]).toBeCloseTo(1.6);
+    for (const height of ["", "0", "-1", "a"])
+      expect(fitted(size, { ...tall, height })).toBeNull();
+    expect(fitted([1, 0, 1], { ...tall, up: "y" })).toBeNull();
+  });
 });

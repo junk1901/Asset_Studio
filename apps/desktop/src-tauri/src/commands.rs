@@ -9,7 +9,7 @@ use studio_storage::{asset, license as licenses, preset, project, revision, tag}
 use studio_workflow::{
     export, jobs::JobSpec, license, matte::ModelFiles, model, pipeline, review, sheet,
 };
-use tauri::{AppHandle, Manager, State, ipc::Channel};
+use tauri::{AppHandle, Manager, State, ipc::Channel, path::BaseDirectory};
 
 use crate::{dialog, state::App};
 
@@ -403,6 +403,23 @@ pub fn sound_ogg(
 ) -> Result<String> {
     let tool = s.settings().tool(ToolKind::Ffmpeg);
     let spec = JobSpec::ogg(&*s.library()?, &project_id, &revision_ids, quality, &tool)?;
+    s.jobs()?.submit(&spec)
+}
+
+#[tauri::command(async)]
+pub fn model_normalize(
+    app: AppHandle,
+    s: S,
+    project_id: String,
+    revision_id: String,
+    options: ModelNormalize,
+) -> Result<String> {
+    let script = app
+        .path()
+        .resolve("blender/run.py", BaseDirectory::Resource)?;
+    let tool = || s.settings().tool(ToolKind::Blender);
+    let library = s.library()?;
+    let spec = JobSpec::model(&library, &project_id, &revision_id, options, tool, &script)?;
     s.jobs()?.submit(&spec)
 }
 

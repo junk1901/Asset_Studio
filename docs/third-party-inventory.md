@@ -120,7 +120,7 @@ Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0�
 | [DepthAnything/Depth-Anything-V2](https://github.com/DepthAnything/Depth-Anything-V2) | `a561b849eb` | 2026-03-24 | Apache-2.0 | 깊이 추정 모델 | 모델 | 3B | Small만 허용 |
 | [ByteDance-Seed/Depth-Anything-3](https://github.com/ByteDance-Seed/Depth-Anything-3) | `3d835ec1a5` | 2026-07-27 | Apache-2.0 | 깊이·자세 추정 대안 | 모델 후보 | 3B | SMALL·BASE만 허용 |
 | [facebookresearch/dinov2](https://github.com/facebookresearch/dinov2) | `7764ea0f91` | 2026-06-03 | Apache-2.0 | 뷰 유사도(선택) | 모델 후보 | 3B | small만 사용 |
-| [blender/blender](https://github.com/blender/blender) | `5087d6fa7c` | 2026-12-24 | 자동 판별 안 됨 | 3D 편집·렌더링·베이크 | E | 3A | GPL, 사용자 설치본 |
+| [blender/blender](https://github.com/blender/blender) | `5087d6fa7c` | 2026-12-24 | 자동 판별 안 됨 | 3D 편집·렌더링·베이크 | E | 3A | GPL, 사용자 설치본. 동봉하지 않음. 우리 스크립트만 GPL-3.0-or-later로 배포 |
 | [FFmpeg/FFmpeg](https://github.com/FFmpeg/FFmpeg) | `efe92f0475` | 2026-12-25 | 자동 판별 안 됨 | 영상·오디오 | E | 소리는 T5-08, 영상은 3B | LGPL/GPL은 빌드에 따라 다름, 사용자 설치본 |
 | [aseprite/aseprite](https://github.com/aseprite/aseprite) | `a42748c7b7` | 2026-12-23 | 표시 없음 | 픽셀 편집·CLI | E | 2 | EULA, 동봉 금지 |
 | [makehumancommunity/mpfb2](https://github.com/makehumancommunity/mpfb2) | `30c159e463` | 2026-12-20 | 자동 판별 안 됨 | 신체·의상 베이스 생성 | E | 3C | 코드 GPLv3 애드온, 사용자 설치 |
@@ -212,6 +212,6 @@ Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0�
 |---|---|---|
 | L-1 | "자동 판별 안 됨" 저장소의 라이선스 원문 확인 | 각 항목 채택 직전 |
 | L-2 | 전이 의존성 전체 라이선스 검사(`cargo deny`) | T1-01 |
-| L-3 | bpy 스크립트를 GPL 호환 조건으로 배포하는 방침 확정 | T3A-03 전, 사용자 결정 |
+| L-3 | bpy 스크립트를 GPL 호환 조건으로 배포하는 방침 확정 | GPL-3.0-or-later로 결정(2026-12-26). 남에게 배포하기 전에 전문을 함께 넣는다 |
 | L-4 | Tripo·Meshy 상업 이용 약관과 데이터 처리 조건. 구독 요금제 기준으로 확인([ADR-0013](adr/0013-subscription-web-services.md)) | T3B-06 전 |
 | L-5 | FFmpeg는 사용자가 고른 빌드의 LGPL/GPL 여부를 `ffmpeg -version`의 구성 문자열로 표시(설정 화면, 처리 기록) | T5-08에서 구현 |

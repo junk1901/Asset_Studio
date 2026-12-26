@@ -112,6 +112,27 @@ fn ldtk(v: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// 다른 컴퓨터를 가리키는 이름. 외부 프로그램이 열면 그 컴퓨터에 접속하므로 넘기기 전에 찾는다.
+pub fn on_network(ext: &str, bytes: &[u8]) -> Option<String> {
+    let names = match ext {
+        "fbx" => mesh::fbx_paths(bytes),
+        // 이름에 빈칸이 있으면 어디서 시작하는지 모르므로 낱말마다 본다.
+        "obj" | "mtl" => String::from_utf8_lossy(bytes)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#') && (ext == "mtl" || l.starts_with("mtllib")))
+            .flat_map(|l| l.split_whitespace().map(str::to_owned))
+            .collect(),
+        _ => links(ext, bytes),
+    };
+    let slash = |c: Option<char>| matches!(c, Some('/' | '\\'));
+    let away = |name: &String| {
+        let mut chars = name.chars();
+        slash(chars.next()) && slash(chars.next())
+    };
+    names.into_iter().find(away)
+}
+
 pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let (mut out, mut i) = (vec![], 0);
@@ -130,6 +151,32 @@ pub fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_on_other_computers_are_found() {
+        let found = |ext: &str, text: &str| on_network(ext, text.as_bytes());
+        let gltf = |uri: &str| found("gltf", &format!(r#"{{"images":[{{"uri":"{uri}"}}]}}"#));
+        assert_eq!(gltf("%5C%5Csrv/a.png").as_deref(), Some(r"\\srv/a.png"));
+        assert_eq!(gltf("//srv/a.png").as_deref(), Some("//srv/a.png"));
+        assert_eq!(gltf("a//b.png"), None);
+        let mtl = "map_Kd -s 1 1 1 \\\\srv\\a b.png\n";
+        assert_eq!(found("mtl", mtl).as_deref(), Some(r"\\srv\a"));
+        assert_eq!(found("mtl", "# //a\nmap_Kd a.png"), None);
+        assert_eq!(
+            found("obj", "mtllib /\\srv/a.mtl").as_deref(),
+            Some("/\\srv/a.mtl")
+        );
+        assert_eq!(found("obj", "f 1//1 2//2 3//3\nmtllib a.mtl"), None);
+
+        // 글로 된 FBX에서 이름만 바꾼다.
+        let fbx = std::fs::read_to_string("../../tests/fixtures/model/robot-text.fbx").unwrap();
+        assert_eq!(found("fbx", &fbx), None);
+        for key in ["RelativeFilename: \"", "FileName: \""] {
+            let bad = fbx.replace(key, &format!("{key}\\\\srv\\"));
+            assert_ne!(bad, fbx, "{key}");
+            assert!(found("fbx", &bad).unwrap().starts_with(r"\\srv\"), "{key}");
+        }
+    }
 
     #[test]
     fn every_format_names_its_files() {

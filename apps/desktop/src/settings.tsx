@@ -21,6 +21,10 @@ const TOOL: Record<ToolKind, { name: string; use: string }> = {
     name: "FFmpeg",
     use: "WAV, MP3, M4A의 길이를 읽고 OGG로 바꿉니다. 앱에 들어 있지 않으므로 따로 설치해야 합니다. 없어도 소리의 원본은 보관합니다.",
   },
+  blender: {
+    name: "Blender",
+    use: "FBX, OBJ, glTF 모델을 GLB로 바꿉니다. 시험한 5.2 LTS만 씁니다. 앱에 들어 있지 않으므로 따로 설치해야 합니다. 없어도 모델을 보고 검사하고 GLB를 맞출 수 있습니다.",
+  },
 };
 
 export function SettingsScreen({ notify }: Screen) {

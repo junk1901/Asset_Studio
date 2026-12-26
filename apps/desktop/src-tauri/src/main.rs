@@ -134,6 +134,7 @@ fn main() {
             commands::sheet_unfold,
             commands::sheet_aseprite,
             commands::sound_ogg,
+            commands::model_normalize,
             commands::svg_raster,
             commands::revision_findings,
             commands::model_check,
