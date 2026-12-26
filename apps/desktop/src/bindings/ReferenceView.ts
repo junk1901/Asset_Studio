@@ -7,4 +7,8 @@ export type ReferenceView = { azimuth_deg: number, revision_id: string, asset_id
 /**
  * 에셋의 이름.
  */
-name: string, format: string, size: number, width: number, height: number, };
+name: string, format: string, size: number, width: number, height: number, 
+/**
+ * 묶음의 다른 그림과 키와 발 위치를 맞췄다.
+ */
+aligned: boolean, };

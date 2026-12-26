@@ -187,7 +187,7 @@ BLAKE3( "node-cache/1"
 | 분류 | 노드 |
 |---|---|
 | 입력 | `source`, `video_frames` |
-| 이미지 | `alpha_clean`, `crop_trim`, `align_subject`, `background_remove`, `pixel_snap`, `pixel_resize`, `palette_map`, `pixel_cleanup` |
+| 이미지 | `alpha_clean`, `crop_trim`, `reference_align`, `background_remove`, `pixel_snap`, `pixel_resize`, `palette_map`, `pixel_cleanup` |
 | 레퍼런스 | `silhouette`, `depth_estimate`, `normal_from_depth`, `turntable_select`, `consistency_check`, `reference_select` |
 | 3D | `model_generate`(유료), `mesh_validate`, `mesh_normalize`, `mesh_simplify`, `retopo`, `uv_unwrap`, `bake`, `texture_generate`(유료), `rig_apply`, `attach`, `render_views` |
 | 출력 | `sheet_pack`, `validate`, `review`, `export` |
@@ -199,9 +199,9 @@ BLAKE3( "node-cache/1"
 | P01 원화→도트 | source → background_remove? → alpha_clean → crop_trim → pixel_resize → palette_map → validate → review → export | 1–2 |
 | P02 외부 도트 통합 | source → 프레임 분할 → pixel_snap? → palette_map → sheet_pack → validate → review → export | 2 |
 | P03 / F 3D→2D | source(model) → mesh_validate → mesh_normalize → render_views → pixel_resize(mode) → palette_map → pixel_cleanup → sheet_pack → validate → review → export | 3A |
-| A 단일 이미지→3D | source → background_remove → align_subject → review → model_generate → mesh_validate → mesh_simplify → review | 3B |
-| B 다중 이미지→3D | source×n → align_subject → consistency_check → reference_select → review → model_generate → mesh_validate → review | 3B |
-| C 지오메트리 참조 | source×n(클레이) → align_subject → depth_estimate → normal_from_depth → consistency_check → reference_select → review → model_generate → mesh_validate → retopo → uv_unwrap → texture_generate 또는 bake → rig_apply → review | 3C |
+| A 단일 이미지→3D | source → background_remove → reference_align → review → model_generate → mesh_validate → mesh_simplify → review | 3B |
+| B 다중 이미지→3D | source×n → reference_align → consistency_check → reference_select → review → model_generate → mesh_validate → review | 3B |
+| C 지오메트리 참조 | source×n(클레이) → reference_align → depth_estimate → normal_from_depth → consistency_check → reference_select → review → model_generate → mesh_validate → retopo → uv_unwrap → texture_generate 또는 bake → rig_apply → review | 3C |
 | D 턴테이블→3D | video_frames → turntable_select → background_remove → consistency_check → reference_select → review → model_generate → mesh_validate → review | 3B |
 | E 베이스 메시 제작 | source(base) → 매개변수 적용 → 외부 편집 → mesh_validate → attach → uv_unwrap → bake 또는 texture_generate → rig_apply → review | 3C |
 | P04 파츠 조합 | 파츠 n개 → 조합 → sheet_pack → validate → review → export | 5 |

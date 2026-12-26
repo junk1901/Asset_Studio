@@ -115,6 +115,8 @@ export const ipc = {
     name: string,
     places: ReferencePlace[],
   ) => call<ReferenceSet>("reference_save", { id, projectId, name, places }),
+  /** 묶음의 그림을 같은 키와 발 위치로 맞춘다. */
+  referenceAlign: (id: string) => call<string>("reference_align", { id }),
   referenceDelete: (id: string, deleted: boolean) =>
     call<null>("reference_delete", { id, deleted }),
   settingsGet: () => call<SettingsView>("settings_get"),

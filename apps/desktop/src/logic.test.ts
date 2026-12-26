@@ -198,7 +198,7 @@ describe("순서 안내", () => {
     const view = { ...row, asset_id: "a", azimuth_deg: 90, revision_id: "old" };
     const more = { ...row, id: "b", name: "투수 앞", base_id: "b1" };
     const placed = placeAll(
-      [{ ...view, width: 1, height: 1 }],
+      [{ ...view, width: 1, height: 1, aligned: true }],
       [{ ...row, base_id: "new" }, more],
     );
     expect(placed.map((p) => [p.asset_id, p.revision_id, p.side])).toEqual([
@@ -240,6 +240,7 @@ describe("순서 안내", () => {
     // 원본, 모델, 바꿀 준비만 한 그림은 이어서 만든다.
     expect(firstAsk(made(null), false)).toBe("make");
     expect(firstAsk(made("background_remove"), false)).toBe("make");
+    expect(firstAsk(made("reference_align"), false)).toBe("make");
     expect(firstAsk(made("sheet_unfold"), false)).toBe("make");
     expect(firstAsk(made("model_normalize", { format: "glb" }), false)).toBe(
       "make",

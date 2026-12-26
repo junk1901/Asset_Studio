@@ -14,6 +14,7 @@ mod mode;
 pub mod pixel;
 pub mod probe;
 pub mod recipe;
+pub mod reference;
 pub mod snap;
 mod superpixel;
 pub mod svg;

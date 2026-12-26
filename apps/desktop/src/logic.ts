@@ -688,6 +688,7 @@ export function baseOf(revisions: Revision[], from: Revision): Revision {
 const PREPARED = [
   "svg_raster",
   "background_remove",
+  "reference_align",
   "sheet_split",
   "sheet_unfold",
   "sheet_aseprite",
@@ -776,7 +777,7 @@ export function guessSide(name: string): Direction | null {
 }
 
 /** 묶음에 놓을 그림. `side`가 비면 아직 고르지 않은 것이고 `-`면 넣지 않는다. */
-export type Placed = Omit<ReferenceView, "azimuth_deg"> & {
+export type Placed = Omit<ReferenceView, "azimuth_deg" | "aligned"> & {
   side: Direction | "" | "-";
 };
 /** 묶음의 그림에 고른 에셋을 더한다. 이미 있는 에셋은 그 자리에서 새 그림으로 바꾼다. */

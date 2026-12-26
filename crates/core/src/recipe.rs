@@ -69,6 +69,7 @@ pub enum Op {
     SheetAseprite(SheetAseprite),
     SvgRaster(SvgRaster),
     BackgroundRemove(BackgroundRemove),
+    ReferenceAlign(ReferenceAlign),
     OggEncode(OggEncode),
     ModelNormalize(ModelNormalize),
     ModelRender(ModelRender),
@@ -116,6 +117,9 @@ params! {
     SvgRaster { side: u32 }
     /// 모델로 배경을 투명하게 한다. 어떤 모델이었는지 파일의 해시로 남긴다.
     BackgroundRemove { model: String, sha256: String }
+    /// 묶음의 다른 그림과 키, 발 위치, 캔버스를 맞춘다. 원본의 점 `(x, y)`는 한 변이 `side`인 그림의
+    /// `(left + x·scale, top + y·scale)`로 간다. `scale`이 1보다 크면 키운 것이다. `cut`이면 단색 배경을 지웠다.
+    ReferenceAlign { side: u32, scale: f64, left: f64, top: f64, cut: bool }
     /// 소리를 OGG(Vorbis)로 바꾼다. `quality`는 0~10이고 클수록 좋고 크다. `version`은 그때 쓴 FFmpeg다.
     OggEncode { quality: u8, version: String }
     /// 모델을 표준 좌표(m, +Y가 위, +Z가 앞, 바닥이 0)로 맞춘 GLB로 만든다. 파일의 1이 `scale`m이고,

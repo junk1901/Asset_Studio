@@ -20,7 +20,8 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ReferenceSet> {
 /// 놓인 그림을 채운다. 지운 에셋이나 결과는 빠졌다가 되살리면 돌아온다.
 fn fill(db: &Connection, mut set: ReferenceSet) -> Result<ReferenceSet> {
     let mut q = db.prepare(
-        "SELECT v.azimuth_deg, r.id, a.id, a.display_name, b.format, b.size, m.width, m.height
+        "SELECT v.azimuth_deg, r.id, a.id, a.display_name, b.format, b.size, m.width, m.height,
+           COALESCE(r.recipe_json ->> '$.nodes[0].type' = 'reference_align', 0)
          FROM reference_view v
          JOIN revision r ON r.id = v.revision_id AND r.deleted_at IS NULL
          JOIN asset a ON a.id = r.asset_id AND a.deleted_at IS NULL
@@ -40,6 +41,7 @@ fn fill(db: &Connection, mut set: ReferenceSet) -> Result<ReferenceSet> {
                 size: r.get::<_, i64>(5)? as u64,
                 width: r.get(6)?,
                 height: r.get(7)?,
+                aligned: r.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -124,6 +126,18 @@ pub fn save(
         )?;
     }
     get(db, &id)
+}
+
+/// 그 방향의 그림을 같은 에셋의 다른 리비전으로 바꾼다. 그사이 사용자가 그림을 빼거나 바꿨으면 그대로 둔다.
+pub fn replace(db: &Connection, id: &str, azimuth_deg: f64, revision_id: &str) -> Result<()> {
+    db.execute(
+        "UPDATE reference_view SET revision_id = ?3
+         WHERE set_id = ?1 AND azimuth_deg = ?2
+           AND (SELECT asset_id FROM revision WHERE id = revision_id)
+             = (SELECT asset_id FROM revision WHERE id = ?3)",
+        params![id, azimuth_deg, revision_id],
+    )?;
+    Ok(())
 }
 
 /// 묶음을 빼거나 되살린다. 그림은 그대로 남는다.

@@ -118,6 +118,8 @@ pub struct ReferenceView {
     pub size: u64,
     pub width: u32,
     pub height: u32,
+    /// 묶음의 다른 그림과 키와 발 위치를 맞췄다.
+    pub aligned: bool,
 }
 
 /// 같은 대상을 여러 방향에서 본 그림의 묶음.

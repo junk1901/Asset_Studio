@@ -20,7 +20,7 @@ use studio_core::{
     Recipe, RenderChoice, RenderClip, RenderLook, Result, SheetPack, SheetSplit, ToolInfo,
 };
 use studio_processing::{Limits, image_memory};
-use studio_storage::{Library, job, paid, preset, project, revision};
+use studio_storage::{Library, asset, job, paid, preset, project, revision};
 
 use crate::{
     Item, Report,
@@ -29,7 +29,7 @@ use crate::{
     graph::{self, Graph, PixelNodes},
     import::{self, import_file},
     matte::{self, ModelFiles},
-    pipeline,
+    pipeline, reference,
     scheduler::{Amounts, Context, Ended, Scheduler, Turn, Turns},
     sheet, sound,
 };
@@ -111,6 +111,13 @@ pub enum JobSpec {
         inputs: Vec<PipelineInput>,
         /// 이 PC에서 찾은 파일. 화면에서 받지 않는다.
         files: ModelFiles,
+    },
+    /// 묶음의 그림을 모두 같은 키와 발 위치로 맞춘다.
+    Align {
+        project_id: String,
+        set_id: String,
+        name: String,
+        views: Vec<reference::View>,
     },
     /// 유료 서비스로 그림 한 장을 만든다.
     Generate {
@@ -357,6 +364,32 @@ impl JobSpec {
         })
     }
 
+    /// 묶음의 그림을 맞추는 작업. 전에 맞춘 그림이 아니라 그 바탕에서 다시 시작한다.
+    pub fn align(lib: &Library, set_id: &str) -> Result<Self> {
+        lib.read(|c| {
+            let set = studio_storage::reference::get(c, set_id)?;
+            let views = set.views.iter().map(|v| {
+                Ok(reference::View {
+                    azimuth_deg: v.azimuth_deg,
+                    revision_id: asset::detail(c, &v.asset_id)?.row.base_id,
+                    label: v.name.clone(),
+                })
+            });
+            let views: Vec<_> = views.collect::<Result<_>>()?;
+            if views.is_empty() {
+                return Err(
+                    AppError::new(ErrorCode::InvalidInput).with_detail("묶음에 그림이 없습니다")
+                );
+            }
+            Ok(Self::Align {
+                project_id: set.project_id,
+                set_id: set.id,
+                name: set.name,
+                views,
+            })
+        })
+    }
+
     /// SVG를 긴 변이 `side`픽셀인 그림으로 그리는 작업.
     pub fn svg_raster(
         lib: &Library,
@@ -389,6 +422,7 @@ impl JobSpec {
             | Self::Ogg { .. }
             | Self::Model { .. }
             | Self::Render { .. }
+            | Self::Align { .. }
             | Self::RemoveBackground { .. } => JobKind::Pipeline,
             Self::Download { .. } => JobKind::Maintenance,
             Self::Generate { .. } => JobKind::Generate,
@@ -411,6 +445,7 @@ impl JobSpec {
             | Self::Ogg { project_id, .. }
             | Self::Model { project_id, .. }
             | Self::Render { project_id, .. }
+            | Self::Align { project_id, .. }
             | Self::RemoveBackground { project_id, .. } => project_id,
             Self::Export { request, .. } => &request.project_id,
         })
@@ -427,7 +462,7 @@ impl JobSpec {
             Self::Download { .. } => model::background().map(|f| f.name.to_owned()).into(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
             Self::Generate { request, .. } => vec![generate::title(&request.prompt, "생성한 그림")],
-            Self::SheetPack { name, .. } => vec![name.clone()],
+            Self::SheetPack { name, .. } | Self::Align { name, .. } => vec![name.clone()],
             Self::SheetSplit { input, .. }
             | Self::SheetUnfold { input, .. }
             | Self::SheetAseprite { input, .. }
@@ -461,6 +496,7 @@ impl JobSpec {
                 need
             }
             Self::RemoveBackground { .. } => matte::need(),
+            Self::Align { views, .. } => reference::need(lib, views),
             Self::Download { .. } | Self::Generate { .. } => Amounts {
                 network: 1,
                 ..Amounts::memory(0)
@@ -545,6 +581,9 @@ impl JobSpec {
                 inputs,
                 files,
             } => matte::remove(lib, project_id, &inputs[index].revision_id, files, item).map(drop),
+            Self::Align { set_id, views, .. } => {
+                reference::align(lib, set_id, views, item).map(drop)
+            }
             Self::Generate {
                 project_id,
                 category,
