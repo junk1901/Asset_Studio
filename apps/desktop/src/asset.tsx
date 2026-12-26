@@ -44,6 +44,7 @@ import { ALPHA, PresetDialog, SCALE } from "./preset";
 import {
   AsepritePanel,
   BackgroundPanel,
+  Motion,
   SheetPanel,
   VectorPanel,
 } from "./sheet";
@@ -221,6 +222,7 @@ function Detail(
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_18rem] items-start gap-4">
       <div className="space-y-4">
+        {image && !preview && <Motion key={right.id} revisionId={right.id} />}
         {image ? (
           <Compare
             left={preview ? shown(base) : left ? shown(left) : null}

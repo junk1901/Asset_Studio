@@ -9,12 +9,13 @@ import { useAction, useRevisionJob } from "./data";
 import { ipc, thumbUrl } from "./ipc";
 import {
   cellGuess,
+  enlarge,
   gridSize,
   parseRows,
   sequenceNotes,
   squareColumns,
 } from "./logic";
-import { Choice, Dialog, ErrorBox, Labeled, TextField } from "./ui";
+import { Choice, Dialog, ErrorBox, Labeled, TextField, useSize } from "./ui";
 
 const count = (s: string) => Math.max(0, Math.trunc(Number(s)) || 0);
 
@@ -119,6 +120,12 @@ export function PackDialog(props: {
   );
 }
 
+const useSheet = (revisionId: string) =>
+  useQuery({
+    queryKey: ["sheet", revisionId],
+    queryFn: () => ipc.sheetInfo(revisionId),
+  });
+
 /** 시트에 든 프레임과 구간. 시트가 아니면 나누는 버튼만 보인다. */
 export function SheetPanel(props: {
   project: Project;
@@ -127,10 +134,7 @@ export function SheetPanel(props: {
 }) {
   const { project, revision, onSaved } = props;
   const [cutting, setCutting] = useState(false);
-  const sheet = useQuery({
-    queryKey: ["sheet", revision.id],
-    queryFn: () => ipc.sheetInfo(revision.id),
-  });
+  const sheet = useSheet(revision.id);
   const unfold = useRevisionJob(onSaved);
   const meta = sheet.data;
   const first = meta?.frames[0];
@@ -145,7 +149,6 @@ export function SheetPanel(props: {
               (f) => f.width === first.width && f.height === first.height,
             ) && `, 한 프레임 ${first.width} × ${first.height}`}
           </p>
-          <Player revisionId={revision.id} meta={meta} />
           <ul>
             {meta.tags.map((t) => (
               <li key={`${t.name}${t.from}`}>
@@ -230,10 +233,7 @@ export function BackgroundPanel(props: {
     queryKey: ["settings"],
     queryFn: ipc.settingsGet,
   });
-  const sheet = useQuery({
-    queryKey: ["sheet", revision.id],
-    queryFn: () => ipc.sheetInfo(revision.id),
-  });
+  const sheet = useSheet(revision.id);
   const ready = data?.background.every((f) => f.ready) ?? false;
   // 시트는 나누기 전의 그림에서 지운다.
   if (sheet.data !== null) return null;
@@ -294,9 +294,20 @@ export function VectorPanel(props: {
   );
 }
 
+/** 시트의 프레임을 움직여 크게 보여 준다. 시트가 아니면 아무것도 없다. */
+export function Motion({ revisionId }: { revisionId: string }) {
+  const meta = useSheet(revisionId).data;
+  return meta && meta.frames.length > 1 ? (
+    <Player revisionId={revisionId} meta={meta} />
+  ) : null;
+}
+
 /** 프레임을 정해진 시간대로 보여 준다. 구간을 고르면 그 부분만 되풀이한다. */
 function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const whole = useRef<HTMLElement>(null);
+  const [pane, room] = useSize<HTMLDivElement>();
+  const [full, setFull] = useState(false);
   const [picked, setPicked] = useState("all");
   const [playing, setPlaying] = useState(
     () => !matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -307,6 +318,12 @@ function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
   const [from, to] = tag ? [tag.from, tag.to] : [0, meta.frames.length - 1];
   const now = at < from || at > to ? from : at;
   const frame = meta.frames[now];
+  useEffect(() => {
+    // Esc로 나와도 단추의 글이 맞아야 한다.
+    const read = () => setFull(document.fullscreenElement !== null);
+    document.addEventListener("fullscreenchange", read);
+    return () => document.removeEventListener("fullscreenchange", read);
+  }, []);
   useEffect(() => {
     const img = new Image();
     img.onload = () => setImage(img);
@@ -330,16 +347,38 @@ function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
     );
   }, [image, frame]);
   if (!frame) return null;
+  const width = Math.max(...meta.frames.map((f) => f.width));
+  const height = Math.max(...meta.frames.map((f) => f.height));
+  const zoom = enlarge(
+    [width, height],
+    [room.width, room.height],
+    devicePixelRatio,
+  );
   return (
-    <div className="space-y-2">
-      <canvas
-        ref={canvas}
-        width={Math.max(...meta.frames.map((f) => f.width))}
-        height={Math.max(...meta.frames.map((f) => f.height))}
-        className="checker max-h-64 max-w-full"
-        style={{ imageRendering: "pixelated" }}
-        aria-label={`${now + 1}번 프레임`}
-      />
+    <section
+      ref={whole}
+      aria-label="움직이는 모습"
+      className={`flex flex-col gap-2 bg-ground ${full ? "p-4" : ""}`}
+    >
+      <div
+        ref={pane}
+        className={`grid place-items-center overflow-hidden rounded-sm border border-line bg-panel ${
+          full ? "min-h-0 flex-1" : "h-[26rem]"
+        }`}
+      >
+        <canvas
+          ref={canvas}
+          width={width}
+          height={height}
+          className="checker"
+          style={{
+            imageRendering: "pixelated",
+            width: width * zoom,
+            height: height * zoom,
+          }}
+          aria-label={`${now + 1}번 프레임`}
+        />
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -360,19 +399,33 @@ function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
         <span className="text-soft">
           {now + 1}번, {frame.duration_ms}밀리초
         </span>
+        <div className="ml-auto flex gap-2">
+          {meta.tags.length > 0 && (
+            <Choice
+              inline
+              label="구간"
+              value={picked}
+              options={{
+                all: "전체",
+                ...Object.fromEntries(meta.tags.map((t, i) => [i, t.name])),
+              }}
+              onChange={setPicked}
+            />
+          )}
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              full
+                ? document.exitFullscreen()
+                : whole.current?.requestFullscreen()
+            }
+          >
+            {full ? "작게 보기" : "화면 가득 보기"}
+          </button>
+        </div>
       </div>
-      {meta.tags.length > 0 && (
-        <Choice
-          label="구간"
-          value={picked}
-          options={{
-            all: "전체",
-            ...Object.fromEntries(meta.tags.map((t, i) => [i, t.name])),
-          }}
-          onChange={setPicked}
-        />
-      )}
-    </div>
+    </section>
   );
 }
 

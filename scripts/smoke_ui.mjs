@@ -201,6 +201,14 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
     const box = await run(`const c = document.querySelector("canvas[aria-label]"); c.scrollIntoView({ block: "center" }); await new Promise((r) => setTimeout(r, 300)); const { x, y, width, height } = c.getBoundingClientRect(); return { x: x + scrollX, y: y + scrollY, width, height }`);
     return (await send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 } })).data;
   };
+  // 프레임은 큰 칸에 나오고, 화면 가득 볼 수 있다.
+  const wide = await run(`return document.querySelector("canvas[aria-label]").getBoundingClientRect().width`);
+  const full = await run(`return JSON.stringify(button("화면 가득 보기").getBoundingClientRect())`).then(JSON.parse);
+  for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: full.x + 9, y: full.y + 9, button: "left", buttons: 1, clickCount: 1 });
+  const filled = await run(`await wait("화면 가득", () => document.fullscreenElement && button("작게 보기")); await new Promise((r) => setTimeout(r, 500)); return { width: document.querySelector("canvas[aria-label]").getBoundingClientRect().width, box: document.fullscreenElement.clientHeight - innerHeight }`);
+  await shot("anim-full");
+  await run(`await press("작게 보기"); await wait("돌아옴", () => !document.fullscreenElement)`);
+  check("프레임을 큰 화면으로 본다", wide >= 256 && filled.width > wide && filled.box === 0, { wide, filled });
   const before = await frame();
   await run(`await press("다음 프레임")`);
   await sleep(200);

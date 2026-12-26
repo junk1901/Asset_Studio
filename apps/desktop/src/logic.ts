@@ -525,6 +525,16 @@ export const ZOOMS = [1, 2, 4, 8, 16];
 export const fitZoom = (paneW: number, paneH: number, w: number, h: number) =>
   ZOOMS.findLast((z) => w * z <= paneW && h * z <= paneH) ?? 1;
 
+type Pair = [width: number, height: number];
+/**
+ * 그림을 칸에 가득 키우는 배율. 화면의 화소로 정수배라야 도트가 고르게 보인다.
+ * 칸보다 큰 그림은 줄여서 다 보여 준다.
+ */
+export function enlarge([w, h]: Pair, [paneW, paneH]: Pair, ratio: number) {
+  const most = Math.min(paneW / w, paneH / h) * ratio;
+  return (most >= 1 ? Math.floor(most) : most) / ratio;
+}
+
 /** 방향키를 누른 뒤의 위치. 다른 키면 null이다. */
 export function moveFocus(
   at: number,
