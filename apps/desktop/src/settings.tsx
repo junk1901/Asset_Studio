@@ -199,7 +199,7 @@ function Background(props: { files: ModelFile[]; notify: Screen["notify"] }) {
               disabled={busy}
               onClick={download}
             >
-              승인하고 {size} 받기
+              {size} 받기
             </button>
           </div>
         </Dialog>

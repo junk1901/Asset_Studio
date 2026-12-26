@@ -118,7 +118,7 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
         throw new Error("기다리다 멈춤: " + what + "\\n" + document.body.innerText.slice(0, 1500));
       };
       window.scope = () => document.querySelector("dialog[open]") ?? document.body;
-      window.button = (text) => all("button", scope()).find((b) => (b.innerText.trim() || b.ariaLabel) === text && !b.disabled);
+      window.button = (text) => all("button", scope()).find((b) => (b.ariaLabel || b.innerText.trim()) === text && !b.disabled);
       window.press = async (text) => (await wait("버튼 " + text, () => button(text))).click();
       window.see = (text) => wait("글 " + text, () => scope().textContent.includes(text));
       window.heading = (text) => wait("제목 " + text, () => all("h1").some((h) => h.textContent === text));
@@ -134,8 +134,12 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
       };
       window.unfold = async (text) => { const s = await wait("접힌 칸 " + text, () => all("summary", scope()).find((s) => s.textContent === text)); if (!s.parentElement.open) s.click(); };
       window.tick = async (name) => (await control(name)).click();
-      window.tile = (name) => wait("에셋 " + name, () => all('[role="option"]').find((t) => t.innerText.includes(name)));
-      window.openTile = async (name) => (await tile(name)).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      window.tile = (name) => wait("에셋 " + name, () => { const tiles = all('[role="option"]'); return tiles.find((t) => t.innerText.split("\\n").some((line) => line.trim() === name)) ?? tiles.find((t) => t.innerText.includes(name)); });
+      window.openTile = async (name) => (await tile(name)).click();
+      // 목록에서 고르기만 한다.
+      window.mark = async (name) => (await tile(name)).querySelector("[data-pick]").click();
+      // 에셋 화면 오른쪽의 "정보와 출처"나 "자세한 설정"을 연다.
+      window.openSide = async (name) => { const b = await wait("버튼 " + name, () => button(name)); if (b.ariaExpanded !== "true") b.click(); await see(name); };
       window.all = all;`);
     const shot = async (name) => {
       if (!shots) return;

@@ -14,7 +14,7 @@ const deep = (base, length) => {
   return path;
 };
 
-const exe = join(process.env.LOCALAPPDATA, "Asset Studio", "asset-studio.exe");
+const exe = join(process.env.LOCALAPPDATA, "ATLAS STUDIO", "asset-studio.exe");
 const libraryIn = (temp) => deep(join(temp, "라이브러리"), 300);
 
 await withApp(

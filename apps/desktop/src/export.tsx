@@ -15,14 +15,19 @@ const USAGE: Record<ExportUsage, string> = {
   non_commercial: "비상업용",
 };
 
-export function ExportScreen(props: Screen & { revisionIds: string[] }) {
-  const { project, go, notify } = props;
+export function ExportScreen(
+  props: Screen & {
+    revisionIds: string[];
+    folder: Picked | null;
+    setFolder: (folder: Picked) => void;
+  },
+) {
+  const { project, go, notify, folder, setFolder } = props;
   const approved = useAssets({
     ...NO_FILTER,
     project_id: project.id,
     state: "approved",
   });
-  const [folder, setFolder] = useState<Picked | null>(null);
   const memory = `usage:${project.id}`;
   const [usage, setUsage] = useState<ExportUsage>(
     localStorage.getItem(memory) === "non_commercial"
@@ -32,6 +37,7 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
   const changeUsage = (next: ExportUsage) => {
     localStorage.setItem(memory, next);
     setUsage(next);
+    setJobId(null);
   };
   /** 출처를 고칠 에셋. */
   const [fixing, setFixing] = useState<string[] | null>(null);
@@ -71,6 +77,7 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
   });
   const plan = planned.isPlaceholderData || planned.error ? null : planned.data;
   const item = useItems(jobId).data?.[0];
+  const done = item?.state === "succeeded";
   const running =
     jobId !== null && item?.error == null && item?.state !== "succeeded";
   const nameError =
@@ -114,22 +121,22 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
   if (approved.data?.total === 0 && props.revisionIds.length === 0)
     return (
       <div className="space-y-4">
-        <h1>승인된 에셋 내보내기</h1>
+        <h1>게임으로 내보내기</h1>
         <p>
-          승인된 에셋이 없습니다.{" "}
+          쓰기로 한 에셋이 아직 없습니다. 마음에 드는 것을 먼저 골라 주세요.{" "}
           <button
             type="button"
             className="link"
-            onClick={() => go({ at: "library" })}
+            onClick={() => go({ at: "library", only: { state: "in_review" } })}
           >
-            라이브러리에서 검토하기
+            확인하러 가기
           </button>
         </p>
       </div>
     );
   return (
     <div className="space-y-4">
-      <h1>승인된 에셋 내보내기</h1>
+      <h1>게임으로 내보내기</h1>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -157,8 +164,11 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
       <ErrorBox
         error={error ?? base.error ?? (nameError ? null : planned.error)}
       />
-      {item?.state === "succeeded" && (
-        <p role="status" className="rounded-sm bg-key-soft px-3 py-2">
+      {done && (
+        <p
+          role="status"
+          className="rounded-lg border border-good/40 bg-good/12 px-3 py-2"
+        >
           {folder?.names[0]} 폴더로 내보냈습니다.
         </p>
       )}
@@ -171,7 +181,7 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
         </div>
       )}
       {plan?.blocked && (
-        <section className="panel space-y-3 border-bad">
+        <section className="panel space-y-3 border-warn/50">
           <h2>이 게임으로 돈을 버나요?</h2>
           <p>
             출처나 허락이 확인되지 않은 에셋이 {unsure.length}개 있습니다. 허락
@@ -206,8 +216,8 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
               <th aria-label="내보내기" />
               <th>에셋</th>
               <th className="w-2/5">파일 이름</th>
-              <th>권리</th>
-              <th>기존 파일</th>
+              <th>출처</th>
+              <th>폴더</th>
             </tr>
           </thead>
           <tbody>
@@ -232,6 +242,7 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
                         if (on) next.add(id);
                         else next.delete(id);
                         setOff(next);
+                        setJobId(null);
                       }}
                     />
                   </td>
@@ -247,6 +258,7 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
                       onChange={(value) => {
                         const { [id]: _, ...rest } = names;
                         setNames(value ? { ...rest, [id]: value } : rest);
+                        setJobId(null);
                       }}
                     />
                   </td>
@@ -256,14 +268,22 @@ export function ExportScreen(props: Screen & { revisionIds: string[] }) {
                       onFix={() => setFixing(sourcesOf([r]))}
                     />
                   </td>
-                  <td>{on && conflicts.includes(path) ? "바뀜" : ""}</td>
+                  <td>
+                    {!on || !plan
+                      ? ""
+                      : done
+                        ? "저장함"
+                        : conflicts.includes(path)
+                          ? "이미 있음"
+                          : "새 파일"}
+                  </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       )}
-      {folder && rows.length > 0 && (
+      {folder && rows.length > 0 && !done && (
         <div className="flex items-start justify-between gap-4">
           {plan && conflicts.length > 0 ? (
             <CheckBox
@@ -343,7 +363,7 @@ function RightsText({ rights, onFix }: { rights: Rights; onFix: () => void }) {
   return (
     <>
       {rights.problems.map((p) => (
-        <span key={p.asset_id} className="block text-bad">
+        <span key={p.asset_id} className="block text-warn">
           {p.asset_name}:{" "}
           {p.missing.length
             ? `${missingText(p.missing)} 없음`

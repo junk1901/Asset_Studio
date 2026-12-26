@@ -124,7 +124,7 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
           있습니다. 나중에 바꿔도 이미 만든 결과는 바뀌지 않습니다.
         </p>
         <Choice
-          label="프리셋"
+          label="규격"
           value={picked}
           options={options}
           onChange={setPicked}
@@ -136,7 +136,7 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
               label="이름"
               value={name}
               onChange={setName}
-              hint="있는 이름을 쓰면 그 프리셋의 다음 판이 됩니다."
+              hint="있는 이름을 쓰면 그 규격의 다음 판이 됩니다."
             />
             <div className="grid grid-cols-3 gap-3">
               {number("너비", spec.canvas.width, (n) => resize("width", n))}

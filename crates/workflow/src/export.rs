@@ -41,9 +41,7 @@ pub fn plan(lib: &Library, request: &ExportRequest) -> Result<ExportPlan> {
     let root = target_root(lib, &request.target_dir)?;
     let items = lib.read(|c| resolve_items(c, request))?;
     if items.is_empty() {
-        return Err(
-            AppError::new(ErrorCode::InvalidInput).with_detail("내보낼 승인된 결과가 없습니다")
-        );
+        return Err(AppError::new(ErrorCode::InvalidInput).with_detail("쓰기로 한 결과가 없습니다"));
     }
     let has_notices = items.iter().any(|i| !i.rights.notices.is_empty());
     let paths = items

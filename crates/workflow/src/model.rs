@@ -840,7 +840,8 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let jobs = Jobs::start(env.lib.clone(), move |e| drop(tx.send(e))).unwrap();
         let job = jobs.submit(&spec.unwrap()).unwrap();
-        while rx.recv_timeout(Duration::from_secs(30)).unwrap().state == JobState::Running {}
+        // 여러 Blender가 한꺼번에 켜지면 첫 소식까지 30초를 넘기도 한다.
+        while rx.recv_timeout(Duration::from_secs(120)).unwrap().state == JobState::Running {}
         jobs.items(&job).unwrap().remove(0)
     }
 

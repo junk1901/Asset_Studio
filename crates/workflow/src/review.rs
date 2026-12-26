@@ -80,7 +80,7 @@ fn check_before_approval(
     }
     if !errors.is_empty() && request.note.trim().is_empty() {
         return Err(AppError::new(ErrorCode::ApprovalBlocked)
-            .with_detail("예외로 승인하는 사유를 적어 주세요"));
+            .with_detail("예외로 허용하는 사유를 적어 주세요"));
     }
     Ok(errors)
 }

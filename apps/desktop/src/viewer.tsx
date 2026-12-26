@@ -8,8 +8,10 @@ import {
   Color,
   DirectionalLight,
   FileLoader,
-  GridHelper,
+  Float32BufferAttribute,
   HemisphereLight,
+  LineBasicMaterial,
+  LineSegments,
   LoadingManager,
   type Material,
   type Mesh,
@@ -35,7 +37,7 @@ import type { Clip } from "./bindings/Clip";
 import type { Revision } from "./bindings/Revision";
 import { ipc, modelUrl } from "./ipc";
 import { clipText, type Place } from "./logic";
-import { Choice } from "./ui";
+import { Choice, StageChips } from "./ui";
 
 /** 모델과 함께 쓰는 파일을 읽어 1이 1m이고 Y축이 위인 모양으로 만든다. */
 async function load(
@@ -80,6 +82,32 @@ async function load(
     await mtl.then((m) => loader.setMaterials(m)).catch(() => {});
   }
   return { model: loader.parse(text), clips: [] };
+}
+
+/** 멀어질수록 옅어지는 바닥. 선 하나를 칸마다 끊어 끝의 투명도를 따로 준다. */
+function floor(step: number) {
+  const half = 12;
+  const [points, colors]: [number[], number[]] = [[], []];
+  for (let line = -half; line <= half; line++)
+    for (let at = -half; at < half; at++)
+      for (const flip of [false, true])
+        for (const end of [at, at + 1]) {
+          const [x, z] = flip ? [end, line] : [line, end];
+          points.push(x * step, 0, z * step);
+          const near = Math.max(0, 1 - Math.hypot(x, z) / half);
+          colors.push(0.6, 0.6, 0.6, near * 0.4);
+        }
+  const shape = new BufferGeometry();
+  shape.setAttribute("position", new Float32BufferAttribute(points, 3));
+  shape.setAttribute("color", new Float32BufferAttribute(colors, 4));
+  return new LineSegments(
+    shape,
+    new LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
 }
 
 /** `box` 안에 모델을 그린다. 다 쓰면 `close`를 불러야 GPU 메모리가 풀린다. */
@@ -136,7 +164,7 @@ function open(box: HTMLElement, id: string, format: string) {
   let model: Object3D | undefined;
   let clips: AnimationClip[] = [];
   let mixer: AnimationMixer | undefined;
-  let grid: GridHelper | undefined;
+  let grid: LineSegments | undefined;
   let closed = false;
   // 읽는 중인 파일이 남아 있으면, 다 읽었을 때 알린다.
   let reading = false;
@@ -192,7 +220,7 @@ function open(box: HTMLElement, id: string, format: string) {
       around.getBoundingSphere(whole);
       if (!Number.isFinite(whole.radius)) throw new Error("잘못된 좌표");
       const step = 10 ** Math.round(Math.log10(whole.radius));
-      grid = new GridHelper(step * 10, 10, 0x808080, 0x808080);
+      grid = floor(step);
       scene.add(grid);
       home();
       return around.getSize(new Vector3()).toArray();
@@ -298,7 +326,7 @@ export default function Viewer(props: {
     if (!box.current) return;
     let made: ReturnType<typeof open> | undefined;
     const fail = () =>
-      setNote("모양을 그리지 못했습니다. 아래 정보와 검사 결과는 맞습니다.");
+      setNote("모양을 그리지 못했습니다. 정보와 검사 결과는 맞습니다.");
     setNote("모양을 읽고 있습니다.");
     try {
       const now = open(box.current, id, format);
@@ -333,11 +361,55 @@ export default function Viewer(props: {
   );
 
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="mr-auto text-soft">
-          끌어서 돌리고, 휠로 확대하고, 오른쪽 버튼으로 끌어서 옮깁니다.
+    <>
+      {/* 그림 칸은 three.js가 채운다. 글을 같은 칸에 두면 React가 바꿀 때 그림까지 지운다. */}
+      <section
+        ref={box}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: 키보드로도 모델을 돌릴 수 있어야 한다
+        tabIndex={0}
+        aria-label={`${revision.file_name}의 모양. Shift와 화살표 키로 돌리고 화살표 키로 옮깁니다.`}
+        data-size={size}
+        className="absolute inset-0 overflow-hidden text-bad -outline-offset-2!"
+      />
+      {note && (
+        <p className="pointer-events-none absolute inset-0 grid place-items-center">
+          {note}
         </p>
+      )}
+      <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-center gap-2 text-ink *:pointer-events-auto">
+        {clips.length > 0 && (
+          <>
+            <Choice
+              inline
+              label="동작"
+              value={clip === null ? "still" : `c${clip}`}
+              options={{
+                ...Object.fromEntries(
+                  clips.map((c, i) => [`c${i}`, clipText(c)]),
+                ),
+                still: "멈춘 자세",
+              }}
+              onChange={(key) =>
+                props.onClip(key === "still" ? null : Number(key.slice(1)))
+              }
+            />
+            <button
+              type="button"
+              className="btn"
+              disabled={!stage || !shown}
+              onClick={() => setPlaying(!playing)}
+            >
+              {playing && shown ? "멈춤" : "재생"}
+            </button>
+            {places.length > 0 && clip !== null && (
+              <span className="float">
+                짚은 자리를 보여 주려고 동작을 멈췄습니다.
+              </span>
+            )}
+          </>
+        )}
+        <span className="mr-auto" />
+        <StageChips />
         {(
           [
             ["확대", () => stage?.zoom(0.8)],
@@ -356,51 +428,9 @@ export default function Viewer(props: {
           </button>
         ))}
       </div>
-      {clips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Choice
-            inline
-            label="동작"
-            value={clip === null ? "still" : `c${clip}`}
-            options={{
-              ...Object.fromEntries(
-                clips.map((c, i) => [`c${i}`, clipText(c)]),
-              ),
-              still: "멈춘 자세",
-            }}
-            onChange={(key) =>
-              props.onClip(key === "still" ? null : Number(key.slice(1)))
-            }
-          />
-          <button
-            type="button"
-            className="btn"
-            disabled={!stage || !shown}
-            onClick={() => setPlaying(!playing)}
-          >
-            {playing && shown ? "멈춤" : "재생"}
-          </button>
-          {places.length > 0 && clip !== null && (
-            <span className="text-soft">
-              짚은 자리를 보여 주려고 동작을 멈췄습니다.
-            </span>
-          )}
-        </div>
-      )}
-      <div className="relative">
-        {/* 그림 칸은 three.js가 채운다. 글을 같은 칸에 두면 React가 바꿀 때 그림까지 지운다. */}
-        <section
-          ref={box}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: 키보드로도 모델을 돌릴 수 있어야 한다
-          tabIndex={0}
-          aria-label={`${revision.file_name}의 모양. Shift와 화살표 키로 돌리고 화살표 키로 옮깁니다.`}
-          data-size={size}
-          className="h-[26rem] overflow-hidden rounded-sm border border-line bg-panel text-key"
-        />
-        {note && (
-          <p className="absolute inset-0 grid place-items-center">{note}</p>
-        )}
-      </div>
-    </div>
+      <p className="pointer-events-none absolute bottom-14 left-4 text-xs opacity-70">
+        끌어서 돌리고, 휠로 확대하고, 오른쪽 버튼으로 끌어서 옮깁니다.
+      </p>
+    </>
   );
 }

@@ -1,6 +1,6 @@
 // 스프라이트 시트 묶기와 나누기.
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Project } from "./bindings/Project";
 import type { Revision } from "./bindings/Revision";
@@ -14,8 +14,17 @@ import {
   parseRows,
   sequenceNotes,
   squareColumns,
+  tagNames,
 } from "./logic";
-import { Choice, Dialog, ErrorBox, Labeled, TextField, useSize } from "./ui";
+import {
+  Choice,
+  Dialog,
+  ErrorBox,
+  Labeled,
+  StageChips,
+  TextField,
+  useSize,
+} from "./ui";
 
 const count = (s: string) => Math.max(0, Math.trunc(Number(s)) || 0);
 
@@ -120,10 +129,11 @@ export function PackDialog(props: {
   );
 }
 
-const useSheet = (revisionId: string) =>
+export const useSheet = (revisionId: string | null) =>
   useQuery({
     queryKey: ["sheet", revisionId],
-    queryFn: () => ipc.sheetInfo(revisionId),
+    queryFn: () => ipc.sheetInfo(revisionId ?? ""),
+    enabled: revisionId !== null,
   });
 
 /** 시트에 든 프레임과 구간. 시트가 아니면 나누는 버튼만 보인다. */
@@ -294,27 +304,27 @@ export function VectorPanel(props: {
   );
 }
 
-/** 시트의 프레임을 움직여 크게 보여 준다. 시트가 아니면 아무것도 없다. */
-export function Motion({ revisionId }: { revisionId: string }) {
-  const meta = useSheet(revisionId).data;
-  return meta && meta.frames.length > 1 ? (
-    <Player revisionId={revisionId} meta={meta} />
-  ) : null;
-}
-
 /** 프레임을 정해진 시간대로 보여 준다. 구간을 고르면 그 부분만 되풀이한다. */
-function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
+export function Player(props: {
+  revisionId: string;
+  meta: SheetMeta;
+  /** 보여 줄 구간의 차례. "all"이면 처음부터 끝까지다. */
+  part: string;
+  onPart: (part: string) => void;
+  /** 위쪽에 함께 두는 단추. */
+  children: ReactNode;
+}) {
+  const { revisionId, meta, part } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const whole = useRef<HTMLElement>(null);
   const [pane, room] = useSize<HTMLDivElement>();
   const [full, setFull] = useState(false);
-  const [picked, setPicked] = useState("all");
   const [playing, setPlaying] = useState(
     () => !matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
   const [at, setAt] = useState(0);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
-  const tag = meta.tags[Number(picked)];
+  const tag = meta.tags[Number(part)];
   const [from, to] = tag ? [tag.from, tag.to] : [0, meta.frames.length - 1];
   const now = at < from || at > to ? from : at;
   const frame = meta.frames[now];
@@ -358,29 +368,10 @@ function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
     <section
       ref={whole}
       aria-label="움직이는 모습"
-      className={`flex flex-col gap-2 bg-ground ${full ? "fixed inset-0 z-50 m-0! p-4" : ""}`}
+      className={`checker flex min-h-0 flex-1 flex-col ${full ? "fixed inset-0 z-50" : "pb-14"}`}
       onKeyDown={(e) => e.key === "Escape" && setFull(false)}
     >
-      <div
-        ref={pane}
-        className={`grid place-items-center overflow-hidden rounded-sm border border-line bg-panel ${
-          full ? "min-h-0 flex-1" : "h-[26rem]"
-        }`}
-      >
-        <canvas
-          ref={canvas}
-          width={width}
-          height={height}
-          className="checker"
-          style={{
-            imageRendering: "pixelated",
-            width: width * zoom,
-            height: height * zoom,
-          }}
-          aria-label={`${now + 1}번 프레임`}
-        />
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 p-3 text-ink">
         <button
           type="button"
           className="btn"
@@ -397,22 +388,28 @@ function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
             다음 프레임
           </button>
         )}
-        <span className="text-soft">
-          {now + 1}번, {frame.duration_ms}밀리초
-        </span>
-        <div className="ml-auto flex gap-2">
+        {!playing && (
+          <span className="float">
+            {now + 1}번, {frame.duration_ms}밀리초
+          </span>
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {meta.tags.length > 0 && (
             <Choice
               inline
               label="구간"
-              value={picked}
+              value={part}
               options={{
                 all: "전체",
-                ...Object.fromEntries(meta.tags.map((t, i) => [i, t.name])),
+                ...Object.fromEntries(
+                  tagNames(meta.tags.map((t) => t.name)).map((n, i) => [i, n]),
+                ),
               }}
-              onChange={setPicked}
+              onChange={props.onPart}
             />
           )}
+          <StageChips />
+          {!full && props.children}
           <button
             type="button"
             className="btn"
@@ -426,6 +423,19 @@ function Player({ revisionId, meta }: { revisionId: string; meta: SheetMeta }) {
             {full ? "작게 보기" : "화면 가득 보기"}
           </button>
         </div>
+      </div>
+      <div
+        ref={pane}
+        className="grid min-h-0 flex-1 place-items-center overflow-hidden"
+      >
+        <canvas
+          ref={canvas}
+          width={width}
+          height={height}
+          className="pixels"
+          style={{ width: width * zoom, height: height * zoom }}
+          aria-label={`${now + 1}번 프레임`}
+        />
       </div>
     </section>
   );

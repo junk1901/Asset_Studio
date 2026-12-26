@@ -85,7 +85,7 @@ function JobLine(props: {
   const { done, total } = jobProgress(job, progress);
   const retry = retryLabel(job);
   return (
-    <tr className={props.on ? "bg-key-soft" : ""}>
+    <tr className={props.on ? "bg-raised" : ""}>
       <td>
         <button
           type="button"

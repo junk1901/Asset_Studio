@@ -20,6 +20,7 @@ import {
   enlarge,
   errorAt,
   findingSummary,
+  firstAsk,
   fitted,
   fitZoom,
   gridSize,
@@ -29,6 +30,8 @@ import {
   jobProgress,
   jobStatus,
   jobTitle,
+  kindOf,
+  makeable,
   measuredText,
   modelFacts,
   money,
@@ -45,7 +48,9 @@ import {
   rowStatus,
   sequenceNotes,
   serviceTerms,
+  stepAt,
   suggestDot,
+  tagNames,
   timeAgo,
   wholeOf,
   wholeSize,
@@ -93,17 +98,17 @@ const finding: Finding = {
 describe("에셋 상태 문구", () => {
   test("최신 결과의 상태를 쓴다", () => {
     expect(rowStatus(row)).toBe("원본");
-    expect(rowStatus({ ...row, state: "in_review" })).toBe("검토 대기");
-    expect(rowStatus({ ...row, state: "approved" })).toBe("승인됨");
-    expect(rowStatus({ ...row, state: "rejected" })).toBe("반려됨");
+    expect(rowStatus({ ...row, state: "in_review" })).toBe("확인 전");
+    expect(rowStatus({ ...row, state: "approved" })).toBe("쓰기로 함");
+    expect(rowStatus({ ...row, state: "rejected" })).toBe("쓰지 않기로 함");
   });
-  test("승인되었어도 권리 문제를 함께 알린다", () => {
+  test("쓰기로 했어도 권리 문제를 함께 알린다", () => {
     const approved = { ...row, state: "approved" } as const;
     expect(rowStatus({ ...approved, rights: "unknown" })).toBe(
-      "승인됨, 권리 확인 필요",
+      "쓰기로 함, 출처 확인 필요",
     );
     expect(rowStatus({ ...approved, rights: "restricted" })).toBe(
-      "승인됨, 사용 제한",
+      "쓰기로 함, 사용 제한",
     );
   });
   test("변환할 수 없는 파일은 원본이라고 하지 않는다", () => {
@@ -120,16 +125,16 @@ describe("에셋 상태 문구", () => {
       expect(rowStatus({ ...file, format })).toBe("3D 모델");
     expect(rowStatus({ ...file, format: "blend" })).toBe("보관만");
     const glb = { ...file, format: "glb", rights: "unknown" } as const;
-    expect(rowStatus({ ...glb, state: "rejected" })).toBe("반려됨");
+    expect(rowStatus({ ...glb, state: "rejected" })).toBe("쓰지 않기로 함");
     expect(rowStatus({ ...glb, state: "approved" })).toBe(
-      "승인됨, 권리 확인 필요",
+      "쓰기로 함, 출처 확인 필요",
     );
   });
   test("OGG로 바꾼 소리는 그림처럼 상태를 보여 준다", () => {
     const file = { ...row, width: null, height: null };
     const ogg = { ...file, format: "ogg", state: "in_review" } as const;
     expect(rowStatus({ ...file, format: "mp3" })).toBe("원본");
-    expect(rowStatus({ ...ogg, revision_count: 2 })).toBe("검토 대기");
+    expect(rowStatus({ ...ogg, revision_count: 2 })).toBe("확인 전");
     expect(rowStatus({ ...file, format: "ogg" })).toBe("보관만");
     const sounds = [
       { ...file, format: "m4a" },
@@ -145,6 +150,80 @@ describe("에셋 상태 문구", () => {
     expect(text(1204, 2)).toBe("1.2초, 스테레오, 44,100Hz");
     expect(text(125_000, 1)).toBe("2분 5초, 모노, 44,100Hz");
     expect(text(59_960, 6)).toBe("1분 0초, 6채널, 44,100Hz");
+  });
+});
+
+describe("순서 안내", () => {
+  test("화면과 에셋의 상태로 지금 순서를 안다", () => {
+    expect(stepAt("import", null)).toBe("import");
+    expect(stepAt("generate", null)).toBe("make");
+    expect(stepAt("export", null)).toBe("export");
+    expect(stepAt("asset", "draft")).toBe("make");
+    expect(stepAt("asset", "in_review")).toBe("check");
+    expect(stepAt("asset", "approved")).toBe("check");
+    expect(stepAt("library", "draft")).toBe("make");
+    expect(stepAt("library", "in_review")).toBe("check");
+  });
+  test("순서와 상관없는 화면에서는 아무것도 짚지 않는다", () => {
+    for (const at of ["home", "jobs", "settings", "library", "asset"])
+      expect(stepAt(at, null)).toBeNull();
+    expect(stepAt("library", "rejected")).toBeNull();
+  });
+  test("무엇인가로 만들 수 있는 원본만 권한다", () => {
+    const file = { ...row, width: null, height: null };
+    expect(makeable(row)).toBe(true);
+    for (const format of ["glb", "fbx", "mp3"])
+      expect(makeable({ ...file, format })).toBe(true);
+    for (const format of ["gpl", "tmx", "ogg"])
+      expect(makeable({ ...file, format })).toBe(false);
+  });
+  test("종류를 짧게 적는다", () => {
+    const file = { ...row, width: null, height: null };
+    const kinds = [
+      row,
+      ...["glb", "ogg", "hex", "tmx"].map((format) => ({ ...file, format })),
+    ];
+    expect(kinds.map(kindOf)).toEqual(["2D", "3D", "소리", "색", "파일"]);
+  });
+  test("만들 차례인지 쓸지 정할 차례인지 안다", () => {
+    const made = (type: string | null, more: object = {}) =>
+      ({
+        origin: type ? "derived" : "original",
+        state: type ? "in_review" : "draft",
+        format: "png",
+        recipe: type ? { nodes: [{ type }] } : null,
+        ...more,
+      }) as unknown as Revision;
+    // 원본, 모델, 바꿀 준비만 한 그림은 이어서 만든다.
+    expect(firstAsk(made(null), false)).toBe("make");
+    expect(firstAsk(made("background_remove"), false)).toBe("make");
+    expect(firstAsk(made("sheet_unfold"), false)).toBe("make");
+    expect(firstAsk(made("model_normalize", { format: "glb" }), false)).toBe(
+      "make",
+    );
+    // 다 만든 것은 쓸지 묻는다.
+    for (const type of ["alpha_clean", "model_render", "sheet_pack"])
+      expect(firstAsk(made(type), false)).toBe("decide");
+    expect(firstAsk(made("ogg_encode", { format: "ogg" }), false)).toBe(
+      "decide",
+    );
+    // 확인하러 열었거나 이미 정한 것, 바꿀 것이 없는 OGG도 그렇다.
+    expect(firstAsk(made("background_remove"), true)).toBe("decide");
+    expect(firstAsk(made(null, { state: "approved" }), false)).toBe("decide");
+    expect(firstAsk(made(null, { format: "ogg" }), false)).toBe("decide");
+  });
+  test("방향은 화면에서 보는 쪽으로 읽는다", () => {
+    expect(tagNames(["walk_S", "walk_SE", "walk_N"])).toEqual([
+      "앞",
+      "앞 오른쪽",
+      "뒤",
+    ]);
+    expect(tagNames(["walk_W", "idle_W"])).toEqual(["walk 왼쪽", "idle 왼쪽"]);
+    expect(tagNames(["E", "blink", "NEWS"])).toEqual([
+      "오른쪽",
+      "blink",
+      "NEWS",
+    ]);
   });
 });
 
@@ -185,8 +264,8 @@ describe("작업", () => {
   });
 });
 
-describe("승인 조건", () => {
-  test("오류가 없으면 바로 승인할 수 있다", () => {
+describe("쓰기로 정하는 조건", () => {
+  test("오류가 없으면 바로 쓸 수 있다", () => {
     expect(approvalProblem([], [], "")).toBeNull();
     expect(
       approvalProblem([{ ...finding, severity: "warn" }], [], ""),
