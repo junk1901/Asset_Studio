@@ -25,6 +25,8 @@ pub struct Run<'a> {
     pub dir: &'a Path,
     pub limit: Duration,
     pub cancel: &'a Cancel,
+    /// 기다리는 동안 자주 부른다. 얼마나 했는지 볼 때 쓴다.
+    pub tick: &'a dyn Fn(),
 }
 
 /// 실행해도 되는 경로인지 본다. 배치 파일은 인자를 셸이 다시 해석하므로 받지 않는다.
@@ -97,6 +99,7 @@ pub fn run(run: &Run<'_>) -> Result<String> {
             return Err(AppError::new(ErrorCode::ToolTimeout)
                 .with_detail(format!("{}초", run.limit.as_secs())));
         }
+        (run.tick)();
         sleep(Duration::from_millis(20));
     };
     let (out, err) = (text(out), text(err));
@@ -130,6 +133,7 @@ pub(crate) mod tests {
             dir,
             limit,
             cancel,
+            tick: &|| {},
         })
     }
 
@@ -171,7 +175,8 @@ pub(crate) mod tests {
     #[test]
     fn late_program_is_stopped_with_its_children() {
         let dir = tempfile::tempdir().unwrap();
-        let limit = Duration::from_secs(2);
+        // PC가 바쁘면 프로그램 셋이 뜨는 데 2초가 넘게 걸리기도 한다.
+        let limit = Duration::from_secs(5);
         let e = call(&["family"], dir.path(), limit, &Cancel::default()).unwrap_err();
         assert_eq!(e.code, ErrorCode::ToolTimeout);
         let file = dir.path().join("held");

@@ -4,11 +4,11 @@ import { useState } from "react";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Project } from "./bindings/Project";
 import type { Revision } from "./bindings/Revision";
-import { useRevisionJob } from "./data";
+import { useProgress, useRevisionJob } from "./data";
 import { ipc } from "./ipc";
 import { clipText, type Fitting, fitted, sizeText } from "./logic";
 import { cameraText, PresetDialog, useProjectPreset } from "./preset";
-import { CheckBox, Choice, ErrorBox, TextField } from "./ui";
+import { CheckBox, Choice, ErrorBox, Progress, TextField } from "./ui";
 
 const UNIT: Record<Fitting["unit"], string> = {
   "1": "1m (그대로)",
@@ -141,7 +141,7 @@ export function RenderPanel(props: {
   const [looped, setLooped] = useState(true);
   const preset = useProjectPreset(project);
   const ready = useBlender();
-  const { working, error, start } = useRevisionJob((_, asset) => {
+  const { jobId, working, error, start } = useRevisionJob((_, asset) => {
     if (asset) onMade(asset);
   });
   const glb = revision.format === "glb";
@@ -183,6 +183,7 @@ export function RenderPanel(props: {
             </CheckBox>
           )}
           <ErrorBox error={error} />
+          {working && <Drawing jobId={jobId} />}
           <div className="flex gap-2">
             <button
               type="button"
@@ -208,5 +209,24 @@ export function RenderPanel(props: {
         <PresetDialog project={project} onClose={() => setChoosing(false)} />
       )}
     </section>
+  );
+}
+
+/** 몇 장째 그리는지. 차례를 기다리거나 Blender가 켜지고 모델을 읽는 동안에는 아직 소식이 없다. */
+function Drawing({ jobId }: { jobId: string | null }) {
+  const progress = useProgress();
+  const { done, total } =
+    progress && progress.job_id === jobId ? progress : { done: 0, total: 1 };
+  return (
+    <div className="space-y-1">
+      <p>
+        {done === 0
+          ? "그릴 준비를 하고 있습니다. 10초 넘게 걸릴 수 있습니다."
+          : done < total
+            ? `${total}장 중 ${done}장을 그렸습니다.`
+            : "다 그렸습니다. 도트로 줄이고 있습니다."}
+      </p>
+      <Progress done={done} total={total} label="그리는 중" />
+    </div>
   );
 }

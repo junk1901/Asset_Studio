@@ -81,6 +81,7 @@ pub fn probe(ffmpeg: &Path, file: &Path, format: &str, cancel: &Cancel) -> Resul
         dir: &std::env::temp_dir(),
         limit: Duration::from_secs(60),
         cancel,
+        tick: &|| {},
     })
     .map_err(blame)?;
     let said: Said = serde_json::from_str(&said)?;
@@ -158,6 +159,7 @@ pub fn to_ogg(
         dir,
         limit: Duration::from_secs(600),
         cancel,
+        tick: &|| {},
     })
     .map_err(blame)?;
     let failed = |why: String| AppError::new(ErrorCode::ToolFailed).with_detail(why);

@@ -84,6 +84,9 @@ fn main() {
                 for i in 0..count - usize::from(has("missing")) {
                     let png = picture(w * times, h * times, (i % 20) as u8);
                     fs::write(format!("{}/{i:04}.png", value("output")), png).expect("그림");
+                    if has("slow") && i == 0 {
+                        sleep(Duration::from_millis(300));
+                    }
                 }
                 // 1m를 크게 그리라고 하면 위쪽이 그림 밖으로 나간 척한다.
                 let over = job["pixels_per_meter"].as_f64().expect("값") > 100.0;

@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { addBatch, type Screen } from "./app";
 import type { Category } from "./bindings/Category";
 import type { ImportReport } from "./bindings/ImportReport";
@@ -15,6 +15,7 @@ import {
   mostUseful,
   notice,
   OUTCOME,
+  onlyMade,
 } from "./logic";
 import { EMPTY_SOURCE, SourceFields } from "./source";
 import { CheckBox, Choice, ErrorBox } from "./ui";
@@ -37,6 +38,12 @@ export function ImportScreen(
   const [keep, setKeep] = useState(false);
   const { busy, error, run } = useAction();
   const jobs = useJobs();
+  /** 파일 하나만 가져오는 작업. 이 화면에서 시작한 것만 끝나면 바로 연다. */
+  const [single, setSingle] = useState<string | null>(null);
+  const made = onlyMade(useItems(single).data);
+  useEffect(() => {
+    if (made) go({ at: "asset", ids: [made], index: 0, review: false });
+  }, [made, go]);
 
   const waiting = batches.filter((b) => b.jobId === null);
   const count = (list: Batch[]) =>
@@ -61,6 +68,7 @@ export function ImportScreen(
           source,
           keep_unreadable: keep,
         });
+        if (count(waiting) === 1) setSingle(jobId);
         setBatches((old) =>
           old.map((b) => (b.token === batch.token ? { ...b, jobId } : b)),
         );
@@ -215,10 +223,14 @@ function Note({ item, go }: { item: JobItem; go: Screen["go"] }) {
   const r = report(item);
   if (!r) return item.error && `${notice(item.error)}. ${hints(item.error)}`;
   const id = r.asset_id;
-  if (r.outcome === "duplicate" && id)
-    return (
-      <>
-        내용이 같은 에셋이 이미 있습니다.{" "}
+  const said =
+    r.outcome === "duplicate"
+      ? "내용이 같은 에셋이 이미 있습니다."
+      : [...r.warnings, ...(r.error ? [r.error] : [])].map(notice).join(". ");
+  return (
+    <>
+      {said}{" "}
+      {id && (
         <button
           type="button"
           className="link"
@@ -228,7 +240,7 @@ function Note({ item, go }: { item: JobItem; go: Screen["go"] }) {
         >
           열기
         </button>
-      </>
-    );
-  return [...r.warnings, ...(r.error ? [r.error] : [])].map(notice).join(". ");
+      )}
+    </>
+  );
 }

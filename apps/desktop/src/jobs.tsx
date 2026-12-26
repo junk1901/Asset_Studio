@@ -8,6 +8,7 @@ import {
   hints,
   ITEM_STATE,
   isActive,
+  jobProgress,
   jobStatus,
   jobTitle,
   retryLabel,
@@ -81,10 +82,7 @@ function JobLine(props: {
   const { job } = props;
   const progress = useProgress();
   const active = isActive(job.state);
-  const done =
-    active && progress?.job_id === job.id
-      ? progress.done
-      : job.succeeded + job.failed;
+  const { done, total } = jobProgress(job, progress);
   const retry = retryLabel(job);
   return (
     <tr className={props.on ? "bg-key-soft" : ""}>
@@ -100,10 +98,8 @@ function JobLine(props: {
       </td>
       <td>{jobStatus(job)}</td>
       <td>
-        {done} / {job.total}
-        {active && (
-          <Progress done={done} total={job.total} label={jobTitle(job)} />
-        )}
+        {done} / {total}
+        {active && <Progress done={done} total={total} label={jobTitle(job)} />}
       </td>
       <td>{timeAgo(job.created_at)}</td>
       <td className="text-right">

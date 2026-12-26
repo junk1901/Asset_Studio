@@ -2,6 +2,7 @@
 //! 앱과는 `job.json`과 `result.json`으로만 이야기한다.
 
 use std::{
+    cell::Cell,
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
@@ -80,7 +81,7 @@ pub fn to_glb(
         "input": input,
         "output": output,
     });
-    let seen = ask(blender, dir, &job.to_string(), LIMIT, cancel)?
+    let seen = ask(blender, dir, &job.to_string(), LIMIT, cancel, &|| {})?
         .seen
         .ok_or_else(nothing)?;
     Ok(Made {
@@ -90,6 +91,7 @@ pub fn to_glb(
 }
 
 /// `dir` 안의 `input`을 `spec`의 방향과 프레임마다 그린다. 동작은 파일에 하나만 있어야 한다. 그림의 크기는 부르는 쪽에서 확인한다.
+/// 그린 그림이 늘어날 때마다 `tell`에 지금까지의 수를 알린다.
 pub fn render(
     blender: &Blender,
     dir: &Path,
@@ -97,6 +99,7 @@ pub fn render(
     spec: &ModelRender,
     max: u64,
     cancel: &Cancel,
+    tell: &dyn Fn(u32),
 ) -> Result<Drawn> {
     let output = "out";
     let turns: Vec<_> = spec.directions.iter().map(|d| d.azimuth_deg()).collect();
@@ -122,7 +125,15 @@ pub fn render(
     });
     // 시험한 PC에서는 한 장에 0.2초가 안 걸린다. 느린 PC를 생각해 넉넉히 기다린다.
     let limit = LIMIT + Duration::from_secs(2) * count as u32;
-    let answer = ask(blender, dir, &job.to_string(), limit, cancel)?;
+    let told = Cell::new(0);
+    let look = || {
+        let made = fs::read_dir(dir.join(output)).map_or(0, |d| d.count() as u32);
+        if made > told.replace(made) {
+            tell(made);
+        }
+    };
+    let answer = ask(blender, dir, &job.to_string(), limit, cancel, &look)?;
+    look();
     let bounds = answer
         .bounds
         .filter(|b| b.len() == count)
@@ -161,6 +172,7 @@ fn ask(
     job: &str,
     limit: Duration,
     cancel: &Cancel,
+    tick: &dyn Fn(),
 ) -> Result<Answer> {
     if !blender.script.is_file() {
         return Err(AppError::new(ErrorCode::ToolMissing).with_detail(blender.script.display()));
@@ -185,6 +197,7 @@ fn ask(
         dir,
         limit,
         cancel,
+        tick,
     });
     let answer = fs::read(result).ok();
     let answer: Answer = answer
@@ -251,14 +264,8 @@ mod tests {
         let mut spec = views();
         let draw = |text: &str, spec: &ModelRender, max| {
             fs::write(dir.path().join("in.glb"), text).unwrap();
-            render(
-                &blender,
-                dir.path(),
-                "in.glb",
-                spec,
-                max,
-                &Cancel::default(),
-            )
+            let cancel = Cancel::default();
+            render(&blender, dir.path(), "in.glb", spec, max, &cancel, &|_| {})
         };
         let made = draw("", &spec, MAX).unwrap().views;
         assert_eq!(made.len(), 2);
@@ -282,6 +289,27 @@ mod tests {
         spec.directions.push(Direction::N);
         let e = draw("missing", &spec, MAX).unwrap_err();
         assert_eq!(e.code, ErrorCode::ToolFailed);
+    }
+
+    #[test]
+    fn the_number_of_finished_pictures_is_told_while_drawing() {
+        let dir = tempfile::tempdir().unwrap();
+        let blender = fake(&tool(), &dir.path().join("bin"));
+        fs::write(dir.path().join("in.glb"), "slow").unwrap();
+        let told = std::cell::RefCell::new(vec![]);
+        let tell = |n| told.borrow_mut().push(n);
+        let cancel = Cancel::default();
+        render(
+            &blender,
+            dir.path(),
+            "in.glb",
+            &views(),
+            MAX,
+            &cancel,
+            &tell,
+        )
+        .unwrap();
+        assert_eq!(told.into_inner(), [1, 2]);
     }
 
     fn views() -> ModelRender {
@@ -330,7 +358,14 @@ mod tests {
                 "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3",
             )
             .unwrap();
-            let done = super::ask(&blender, dir.path(), &job, super::LIMIT, &Cancel::default());
+            let done = super::ask(
+                &blender,
+                dir.path(),
+                &job,
+                super::LIMIT,
+                &Cancel::default(),
+                &|| {},
+            );
             let done = done.map(|answer| assert_eq!(answer.seen.unwrap().triangles, 1));
             done.map_err(|e| e.detail.unwrap()).err()
         };

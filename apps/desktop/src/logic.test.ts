@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vitest";
+import type { AppError } from "./bindings/AppError";
 import type { AssetRow } from "./bindings/AssetRow";
 import type { Finding } from "./bindings/Finding";
+import type { ImportReport } from "./bindings/ImportReport";
 import type { Job } from "./bindings/Job";
+import type { JobItem } from "./bindings/JobItem";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { Recipe } from "./bindings/Recipe";
 import type { Revision } from "./bindings/Revision";
@@ -15,19 +18,24 @@ import {
   drawable,
   enlarge,
   errorAt,
+  findingSummary,
   fitted,
   fitZoom,
   gridSize,
   hints,
   isSoundRow,
+  jobProgress,
   jobStatus,
   jobTitle,
   modelFacts,
   money,
   mostUseful,
   moveFocus,
+  onlyMade,
   parseRows,
   parseTags,
+  READY,
+  readyPresets,
   retryLabel,
   rowStatus,
   sequenceNotes,
@@ -509,5 +517,88 @@ describe("프레임을 크게 보기", () => {
   });
   test("칸보다 큰 그림은 줄여서 다 보여 준다", () => {
     expect(enlarge([1000, 832], [900, 416], 1)).toBe(0.5);
+  });
+});
+
+describe("쉽게 쓰기", () => {
+  test("검사 결과를 한 줄로 줄인다", () => {
+    const of = (...all: Finding["severity"][]) =>
+      findingSummary(all.map((severity) => ({ ...finding, severity })));
+    expect(of("warn", "warn", "info")).toBe("쓸 수 있음. 주의 2개, 참고 1개");
+    expect(of("warn", "error")).toBe("고칠 것이 있음. 오류 1개, 주의 1개");
+  });
+
+  test("파일 하나를 탈 없이 가져왔을 때만 바로 연다", () => {
+    const report: ImportReport = {
+      file_name: "a.png",
+      outcome: "imported",
+      asset_id: "에셋",
+      format: "png",
+      grade: "transform",
+      width: 1,
+      height: 1,
+      warnings: [],
+      error: null,
+    };
+    const item = (change: Partial<ImportReport>): JobItem => ({
+      key: "0",
+      label: "a.png",
+      state: "succeeded",
+      attempts: 1,
+      error: null,
+      output: { kind: "import", ...report, ...change },
+      reused: false,
+    });
+    const warning: AppError = {
+      code: "NOT_FOUND",
+      message: "",
+      detail: null,
+      retriable: false,
+      actions: [],
+    };
+    expect(onlyMade([item({})])).toBe("에셋");
+    expect(onlyMade([item({}), item({})])).toBeNull();
+    expect(onlyMade([item({ warnings: [warning] })])).toBeNull();
+    // 움직이는 그림이라는 말은 연 화면에도 있다. 펼칠 수 없는 WebP에는 없다.
+    const moving: AppError = { ...warning, code: "ANIMATION_IGNORED" };
+    const gif = { warnings: [moving], format: "gif" };
+    expect(onlyMade([item(gif)])).toBe("에셋");
+    expect(onlyMade([item({ ...gif, format: "webp" })])).toBeNull();
+    expect(onlyMade([item({ outcome: "duplicate" })])).toBeNull();
+    expect(onlyMade([{ ...item({}), state: "running" }])).toBeNull();
+    expect(onlyMade(undefined)).toBeNull();
+  });
+
+  test("항목이 하나인 작업은 그 안에서 몇 장째인지 보여 준다", () => {
+    const one: Job = { ...job, total: 1, succeeded: 0, failed: 0 };
+    const event = {
+      job_id: "j",
+      state: "running",
+      done: 40,
+      total: 96,
+    } as const;
+    expect(jobProgress(one, event)).toEqual({ done: 40, total: 96 });
+    expect(jobProgress(one, { ...event, job_id: "k" })).toEqual({
+      done: 0,
+      total: 1,
+    });
+    const ended: Job = { ...one, state: "succeeded", succeeded: 1 };
+    expect(jobProgress(ended, event)).toEqual({ done: 1, total: 1 });
+  });
+
+  test("준비된 규격은 캐릭터가 같은 비율로 들어간다", () => {
+    for (const { spec } of READY) {
+      const { canvas, anchor, camera } = spec;
+      expect(anchor).toMatchObject({ x: canvas.width / 2 });
+      expect(anchor.y / canvas.height).toBeCloseTo(0.906, 2);
+      expect(camera.pixels_per_meter).toBe(canvas.height / 2);
+    }
+  });
+
+  test("이미 저장한 이름의 준비된 규격은 다시 보이지 않는다", () => {
+    expect(readyPresets([]).map((r) => r.name)[0]).toBe("캐릭터 128");
+    expect(readyPresets(["캐릭터 128"]).map((r) => r.name)).not.toContain(
+      "캐릭터 128",
+    );
   });
 });

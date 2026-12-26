@@ -32,7 +32,7 @@ import { type Batch, ImportScreen } from "./import";
 import { ipc, onFilesDropped } from "./ipc";
 import { Jobs } from "./jobs";
 import { LibraryScreen } from "./library";
-import { isActive, jobTitle } from "./logic";
+import { isActive, jobProgress, jobTitle } from "./logic";
 import { SettingsScreen } from "./settings";
 import { Dialog, ErrorBox, Progress, TextField } from "./ui";
 
@@ -318,8 +318,7 @@ function RunningJob({ go }: { go: (r: Route) => void }) {
   const progress = useProgress();
   const job = jobs.data?.findLast((j) => isActive(j.state));
   if (!job) return null;
-  const done =
-    progress?.job_id === job.id ? progress.done : job.succeeded + job.failed;
+  const { done, total } = jobProgress(job, progress);
   return (
     <button
       type="button"
@@ -327,9 +326,9 @@ function RunningJob({ go }: { go: (r: Route) => void }) {
       onClick={() => go({ at: "jobs", jobId: job.id })}
     >
       <span className="block">
-        {jobTitle(job)} 중 {done}개 끝남
+        {jobTitle(job)}: {done} / {total}
       </span>
-      <Progress done={done} total={job.total} label={jobTitle(job)} />
+      <Progress done={done} total={total} label={jobTitle(job)} />
     </button>
   );
 }

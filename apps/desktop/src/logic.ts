@@ -9,6 +9,8 @@ import type { Direction } from "./bindings/Direction";
 import type { Finding } from "./bindings/Finding";
 import type { ImportOutcome } from "./bindings/ImportOutcome";
 import type { Job } from "./bindings/Job";
+import type { JobEvent } from "./bindings/JobEvent";
+import type { JobItem } from "./bindings/JobItem";
 import type { JobKind } from "./bindings/JobKind";
 import type { JobState } from "./bindings/JobState";
 import type { LicenseTerms } from "./bindings/LicenseTerms";
@@ -24,6 +26,7 @@ import type { RightsState } from "./bindings/RightsState";
 import type { Service } from "./bindings/Service";
 import type { SheetRow } from "./bindings/SheetRow";
 import type { SourceOrigin } from "./bindings/SourceOrigin";
+import type { StylePreset } from "./bindings/StylePreset";
 import type { UpAxis } from "./bindings/UpAxis";
 import type { UserAction } from "./bindings/UserAction";
 
@@ -309,6 +312,24 @@ export const jobStatus = (j: Job) =>
   j.state === "failed" && j.failed > 0
     ? `${j.failed}개 실패`
     : JOB_STATE[j.state];
+/** 얼마나 했는지. 항목이 하나인 작업은 진행 소식이 그 안에서 끝난 몫을 알려 준다. */
+export const jobProgress = (j: Job, event: JobEvent | null | undefined) =>
+  isActive(j.state) && event?.job_id === j.id
+    ? { done: event.done, total: event.total }
+    : { done: j.succeeded + j.failed, total: j.total };
+/** 파일 하나를 알릴 것 없이 가져왔을 때, 새로 만든 에셋. 연 화면에서도 보이는 알림은 세지 않는다. */
+export function onlyMade(items: JobItem[] | undefined): string | null {
+  const [item, ...more] = items ?? [];
+  if (item?.state !== "succeeded" || more.length > 0) return null;
+  const made = item.output;
+  return made?.kind === "import" &&
+    made.outcome === "imported" &&
+    made.warnings.every(
+      (w) => w.code === "ANIMATION_IGNORED" && made.format !== "webp",
+    )
+    ? made.asset_id
+    : null;
+}
 export function retryLabel(j: Job): string | null {
   if (j.state === "failed") return `실패한 ${j.total - j.succeeded}개 다시`;
   if (j.state === "interrupted" || j.state === "cancelled")
@@ -332,8 +353,19 @@ export function fileSize(bytes: number): string {
   return `${(bytes / 1024 ** 2).toFixed(1)}MB`;
 }
 
+export const SEVERITY = { error: "오류", warn: "주의", info: "참고" };
 export const openErrors = (findings: Finding[]) =>
   findings.filter((f) => f.severity === "error");
+
+/** 검사 결과를 한 줄로. 하나도 없으면 부르지 않는다. */
+export function findingSummary(findings: Finding[]): string {
+  const counts = (["error", "warn", "info"] as const)
+    .map((s) => [SEVERITY[s], findings.filter((f) => f.severity === s).length])
+    .filter(([, n]) => n)
+    .map(([name, n]) => `${name} ${n}개`);
+  const usable = openErrors(findings).length === 0;
+  return `${usable ? "쓸 수 있음" : "고칠 것이 있음"}. ${counts.join(", ")}`;
+}
 
 /** 지금 승인할 수 없는 이유. 마지막 확인은 Rust가 다시 한다. */
 export function approvalProblem(
@@ -499,6 +531,60 @@ const DIRECTIONS = "S SSE SE ESE E ENE NE NNE N NNW NW WNW W WSW SW SSW".split(
 /** 앞을 보는 S에서 시작해 `count`개로 고르게 나눈 방향. */
 export const directions = (count: 4 | 8 | 16): Direction[] =>
   DIRECTIONS.filter((_, i) => i % (16 / count) === 0);
+
+/** 정사각형 캐릭터 규격. 키 1.7m인 캐릭터가 다 들어가고 발밑이 아래에서 1/10쯤에 놓인다. */
+const character = (
+  side: number,
+  elevation_deg: number,
+  faces: Direction[],
+): StylePreset => ({
+  schema_version: 1,
+  canvas: { width: side, height: side },
+  pixel_size: 1,
+  palette_revision_id: null,
+  alpha: { threshold: 128, mode: "binary" },
+  scale: { method: "nearest" },
+  camera: {
+    projection: "orthographic",
+    elevation_deg,
+    pixels_per_meter: side / 2,
+  },
+  directions: faces,
+  anchor: {
+    kind: "ground_center",
+    x: side / 2,
+    y: Math.round((side * 116) / 128),
+  },
+  animation: { fps: 12, name_pattern: "{asset}_{action}_{dir}_{frame:02}" },
+  max_triangles: null,
+});
+
+/** 처음 쓰는 사람이 그대로 고를 수 있는 규격. 첫 번째가 기본값이다. */
+export const READY: [ReadyPreset, ...ReadyPreset[]] = [
+  {
+    name: "캐릭터 128",
+    about:
+      "가장 무난합니다. 가로세로 128픽셀이고, 3D는 비스듬히 위에서 8방향으로 그립니다.",
+    spec: character(128, 35.264, directions(8)),
+  },
+  {
+    name: "작은 캐릭터 64",
+    about:
+      "옛날 게임처럼 도트가 굵습니다. 가로세로 64픽셀이고, 3D는 비스듬히 위에서 8방향으로 그립니다.",
+    spec: character(64, 35.264, directions(8)),
+  },
+  {
+    name: "옆모습 캐릭터 128",
+    about:
+      "옆으로 걷고 뛰는 게임에 맞습니다. 가로세로 128픽셀이고, 3D는 옆에서 오른쪽과 왼쪽만 그립니다.",
+    spec: character(128, 0, ["E", "W"]),
+  },
+];
+type ReadyPreset = { name: string; about: string; spec: StylePreset };
+
+/** 아직 저장하지 않은 준비된 규격. 저장한 것은 저장한 규격으로 보인다. */
+export const readyPresets = (saved: string[]) =>
+  READY.filter((r) => !saved.includes(r.name));
 
 /** `동작 방향 프레임수`를 한 줄에 하나씩 읽는다. 잘못되면 이유를 돌려준다. */
 export function parseRows(text: string): SheetRow[] | string {
