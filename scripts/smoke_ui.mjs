@@ -118,7 +118,7 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   // 미리보기와 새 결과
   await run(`await fill("투명도 임계값", "200"); await press("미리보기"); await see("미리보기(저장 안 됨)")`);
   check("미리보기는 리비전을 만들지 않는다", (await run(`return (await cmd("asset_get", { id: "${row.row.id}" })).revisions.length`)) === 2);
-  await run(`await press("도트로 바꾸기"); await see("3번 결과"); await wait("새 결과 선택", () => all('[aria-label="리비전"] button').at(-1).ariaPressed === "true")`);
+  await run(`await press("도트로 바꾸기"); await see("3번 결과"); await wait("새 결과 선택", () => all('[aria-label="리비전"] button[aria-pressed]').at(-1).ariaPressed === "true")`);
   check("새 결과가 저장되고 바로 보인다", true);
 
   // 검토와 승인. 검토할 것은 예제 1의 결과와 예제 2의 새 결과다.
@@ -405,6 +405,22 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("도트로 바꾸기"); await see("2번 결과 384 × 256"); await see("문제가 없습니다.")`);
   check("배경은 원본 크기 그대로 도트가 된다", await run(`return (await control("결과 크기")).value === "whole" && (await control("도트 크기")).value === "2"`));
   await shot("whole-made");
+
+  // 지우고 되살린다. (TC-M21-06, TC-M03-07)
+  await run(`await press("2번 결과 지우기"); await see("2번 결과를 지웠습니다."); await wait("원본만", () => !button("2번 결과 지우기") && !document.body.textContent.includes("2번 결과 384"))`);
+  await shot("result-deleted");
+  await run(`await press("되돌리기"); await see("2번 결과 384 × 256")`);
+  check("결과 하나만 지우고 되돌린다", true);
+  const newest = `await wait("새 목록", () => /^town\\s+검토 대기/.test(all('[role="option"]')[0]?.innerText.trim()))`;
+  const total = `Number(document.querySelector("h1").textContent.replace(/\\D/g, ""))`;
+  const gone = await run(`await press("목록"); ${newest}; const before = ${total}; (await tile("town")).click(); await see("1개 선택"); await openTile("town"); await heading("town"); await press("에셋 지우기"); await see("에셋 1개를 지웠습니다."); await wait("줄어듦", () => ${total} === before - 1); await wait("선택에서 빠짐", () => !document.body.innerText.includes("개 선택"));
+    await fill("상태", "지운 것"); await see("지운 에셋 1개"); return before`);
+  await shot("library-deleted");
+  await run(`await openTile("town"); await see("지운 에셋입니다."); await press("되살리기"); await see("에셋을 되살렸습니다"); await press("목록"); await see("지운 에셋 0개"); await press("조건 지우기"); await wait("돌아옴", () => ${total} === ${gone}); ${newest}`);
+  check("에셋을 지우면 목록에서 빠지고 지운 것에서 되살린다", true);
+  await run(`(await tile("town")).click(); (await tile("robot")).click(); await see("2개 선택"); await press("지우기"); await see("에셋 2개를 지웠습니다."); await wait("줄어듦", () => ${total} === ${gone} - 2); await press("되돌리기"); await see("되돌렸습니다"); await wait("돌아옴", () => ${total} === ${gone}); ${newest}; await openTile("town"); await heading("town"); await see("2번 결과 384 × 256")`);
+  check("고른 에셋을 한꺼번에 지우고 되돌린다", true);
+
   await run(`await fill("결과 크기", "규격에 맞추기 (128 × 128)"); await press("미리보기"); await see("미리보기(저장 안 됨) 128 × 128"); await press("가져오기"); await fill("분류", "캐릭터")`);
 
   // 규격

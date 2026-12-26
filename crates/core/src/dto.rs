@@ -331,6 +331,9 @@ pub struct AssetFilter {
     pub state: Option<RevisionState>,
     /// 이름이나 태그에 들어 있는 글자. 빈칸으로 나눈 낱말이 모두 있어야 한다.
     pub text: Option<String>,
+    /// 지운 에셋만 본다. 아니면 지우지 않은 것만 본다.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -369,6 +372,8 @@ pub struct AssetPage {
 #[ts(export)]
 pub struct AssetDetail {
     pub row: AssetRow,
+    /// 지운 에셋도 되살리거나, 이것으로 만든 그림의 출처를 고치러 열 수 있다.
+    pub deleted: bool,
     pub source: SourceInfo,
     pub original_path: Option<String>,
     /// 원본과 함께 보관한 파일의 상대 경로.

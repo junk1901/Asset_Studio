@@ -162,6 +162,10 @@ export function PresetDialog(props: { project: Project; onClose: () => void }) {
                   value={spec.palette_revision_id ?? ""}
                   options={Object.fromEntries([
                     ["", "쓰지 않음"],
+                    // 팔레트를 지워도 규격은 그대로 쓴다. 목록에 있으면 아래에서 이름이 덮인다.
+                    ...(spec.palette_revision_id
+                      ? [[spec.palette_revision_id, "지운 팔레트"]]
+                      : []),
                     ...(palettes.data?.rows ?? []).map((r) => [
                       r.revision_id,
                       r.name,

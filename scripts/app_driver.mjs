@@ -109,7 +109,8 @@ export async function withApp(port, body, { exe = "target/debug/asset-studio.exe
       const all = (css, root = document) => [...root.querySelectorAll(css)];
       window.cmd = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
       window.wait = async (what, f) => {
-        for (let i = 0; i < 80; i++) {
+        // 설정 화면은 Blender 같은 프로그램을 실행해 확인하느라 몇 초씩 걸린다.
+        for (let i = 0; i < 200; i++) {
           const v = await f();
           if (v) return v;
           await new Promise((r) => setTimeout(r, 100));

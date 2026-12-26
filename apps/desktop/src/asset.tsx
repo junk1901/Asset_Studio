@@ -19,6 +19,7 @@ import {
   approvalProblem,
   baseOf,
   CATEGORY,
+  deletedText,
   drawable,
   fileSize,
   findingSummary,
@@ -71,7 +72,13 @@ import {
 
 type At = Extract<Route, { at: "asset" }>;
 
-export function AssetScreen(props: Screen & { route: At }) {
+export function AssetScreen(
+  props: Screen & {
+    route: At;
+    /** 라이브러리에서 고른 것에서 뺀다. */
+    unselect: (id: string) => void;
+  },
+) {
   const { route, go } = props;
   const id = route.ids[route.index] ?? "";
   const detail = useQuery({
@@ -79,6 +86,20 @@ export function AssetScreen(props: Screen & { route: At }) {
     queryFn: () => ipc.assetGet(id),
   });
   const step = (by: number) => go({ ...route, index: route.index + by });
+  const { busy, error, run } = useAction();
+  const deleted = detail.data?.deleted ?? false;
+  const remove = () =>
+    run(async () => {
+      await ipc.assetDelete([id], !deleted);
+      props.unselect(id);
+      if (deleted) return props.notify("에셋을 되살렸습니다");
+      // 검토하던 중이면 다음 것으로 넘어간다. 지운 것은 "이전"에도 나오지 않는다.
+      const ids = route.ids.filter((other) => other !== id);
+      if (route.review && ids.length)
+        go({ ...route, ids, index: Math.min(route.index, ids.length - 1) });
+      else go({ at: route.review ? "home" : "library" });
+      props.notify(deletedText(1), () => ipc.assetDelete([id], false));
+    });
   const row = detail.data?.row;
   return (
     <div className="space-y-4">
@@ -98,8 +119,18 @@ export function AssetScreen(props: Screen & { route: At }) {
             </span>
           </>
         )}
+        {row && (
+          <button
+            type="button"
+            className={`btn ml-auto ${deleted ? "btn-go" : ""}`}
+            disabled={busy}
+            onClick={remove}
+          >
+            {deleted ? "되살리기" : "에셋 지우기"}
+          </button>
+        )}
         {route.ids.length > 1 && (
-          <div className="ml-auto flex items-center gap-2">
+          <div className="flex items-center gap-2">
             <span className="text-soft">
               {route.review ? "검토 " : ""}
               {route.index + 1} / {route.ids.length}
@@ -123,7 +154,8 @@ export function AssetScreen(props: Screen & { route: At }) {
           </div>
         )}
       </div>
-      <ErrorBox error={detail.error} />
+      <ErrorBox error={error ?? detail.error} />
+      {deleted && <p className="panel">지운 에셋입니다.</p>}
       {detail.data && (
         <Detail
           {...props}
@@ -270,6 +302,7 @@ function Detail(
             right={preview ? undefined : right.id}
             setLeft={setLeft}
             setRight={pick}
+            notify={props.notify}
           />
         )}
         {image && (
@@ -506,8 +539,20 @@ function Strip(props: {
   right: string | undefined;
   setLeft: (id: string) => void;
   setRight: (id: string) => void;
+  notify: Screen["notify"];
 }) {
   const oldestFirst = props.revisions.toReversed();
+  const { busy, error, run } = useAction();
+  // 첫 리비전은 에셋을 지울 때 함께 지운다.
+  const target = oldestFirst.find((r, i) => i > 0 && r.id === props.right);
+  const used = oldestFirst.some((r) => r.parent_id === target?.id);
+  const remove = (r: Revision) =>
+    run(async () => {
+      await ipc.revisionDelete(r.id, true);
+      props.notify(`${revisionName(r)}를 지웠습니다.`, () =>
+        ipc.revisionDelete(r.id, false),
+      );
+    });
   return (
     <section aria-label="리비전" className="space-y-2">
       <div className="flex items-start gap-2 overflow-x-auto p-1">
@@ -534,20 +579,38 @@ function Strip(props: {
           </button>
         ))}
       </div>
-      {oldestFirst.some(isImage) && (
-        <Choice
-          inline
-          label="왼쪽에 비교할 그림"
-          value={props.left ?? ""}
-          options={Object.fromEntries([
-            ["", "없음"],
-            ...oldestFirst
-              .filter((r) => r.id !== props.right && isImage(r))
-              .map((r) => [r.id, revisionName(r)]),
-          ])}
-          onChange={props.setLeft}
-        />
+      <div className="flex flex-wrap items-center gap-2">
+        {oldestFirst.some(isImage) && (
+          <Choice
+            inline
+            label="왼쪽에 비교할 그림"
+            value={props.left ?? ""}
+            options={Object.fromEntries([
+              ["", "없음"],
+              ...oldestFirst
+                .filter((r) => r.id !== props.right && isImage(r))
+                .map((r) => [r.id, revisionName(r)]),
+            ])}
+            onChange={props.setLeft}
+          />
+        )}
+        {target && (
+          <button
+            type="button"
+            className="btn ml-auto"
+            disabled={busy || used}
+            onClick={() => remove(target)}
+          >
+            {revisionName(target)} 지우기
+          </button>
+        )}
+      </div>
+      {target && used && (
+        <p className="text-right text-soft">
+          이것으로 만든 결과를 먼저 지워야 지울 수 있습니다.
+        </p>
       )}
+      <ErrorBox error={error} />
     </section>
   );
 }

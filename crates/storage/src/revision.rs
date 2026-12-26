@@ -59,10 +59,32 @@ pub fn get(db: &Connection, id: &str) -> Result<Revision> {
         .ok_or_else(|| AppError::new(ErrorCode::NotFound).with_detail(id))
 }
 
-/// 에셋의 리비전. 최신이 먼저다.
+/// 결과 하나를 화면에서 빼거나 되살린다. 파일은 그대로 남는다. 에셋의 첫 리비전과, 다른 결과가 바탕으로
+/// 쓰는 결과는 지울 수 없다.
+pub fn set_deleted(db: &Connection, id: &str, deleted: bool) -> Result<()> {
+    let needed: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM revision WHERE id = ?1 AND seq = 1)
+             OR EXISTS (SELECT 1 FROM revision WHERE parent_id = ?1 AND deleted_at IS NULL)",
+        [id],
+        |r| r.get(0),
+    )?;
+    if deleted && needed {
+        return Err(AppError::new(ErrorCode::InvalidInput)
+            .with_detail("원본이거나 다른 결과를 만드는 데 쓴 결과라 지울 수 없습니다"));
+    }
+    expect_one(
+        db.execute(
+            "UPDATE revision SET deleted_at = ?2 WHERE id = ?1",
+            params![id, deleted.then(now_ms)],
+        )?,
+        id,
+    )
+}
+
+/// 에셋의 리비전. 최신이 먼저고, 지운 것은 빠진다.
 pub fn list(db: &Connection, asset_id: &str) -> Result<Vec<Revision>> {
     let mut q = db.prepare(&format!(
-        "{SELECT} WHERE r.asset_id = ?1 ORDER BY r.seq DESC"
+        "{SELECT} WHERE r.asset_id = ?1 AND r.deleted_at IS NULL ORDER BY r.seq DESC"
     ))?;
     Ok(q.query_map([asset_id], from_row)?
         .collect::<rusqlite::Result<_>>()?)
@@ -267,7 +289,7 @@ pub fn approved(db: &Connection, project_id: &str) -> Result<Vec<String>> {
          JOIN revision_file f ON f.revision_id = r.id AND f.role = 'primary'
          JOIN blob b ON b.hash = f.blob_hash
          JOIN media_meta m ON m.blob_hash = b.hash
-         WHERE r.state = 'approved'
+         WHERE r.state = 'approved' AND r.deleted_at IS NULL
            AND (m.kind IN ('image', 'sheet') AND m.width IS NOT NULL
                 OR b.format = 'ogg' AND m.meta_json -> '$.audio' IS NOT NULL)
          ORDER BY a.id",

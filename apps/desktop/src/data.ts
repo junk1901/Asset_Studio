@@ -27,6 +27,7 @@ export const NO_FILTER: AssetFilter = {
   rights: null,
   state: null,
   text: null,
+  deleted: false,
 };
 
 export const useLibrary = () =>

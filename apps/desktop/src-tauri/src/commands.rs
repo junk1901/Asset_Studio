@@ -258,6 +258,20 @@ pub fn asset_rename(s: S, id: String, name: String) -> Result<()> {
     s.library()?.write(|tx| asset::rename(tx, &id, &name))
 }
 
+/// 라이브러리에서 빼거나 되살린다.
+#[tauri::command(async)]
+pub fn asset_delete(s: S, ids: Vec<String>, deleted: bool) -> Result<()> {
+    s.library()?
+        .write(|tx| asset::set_deleted(tx, &ids, deleted))
+}
+
+/// 에셋의 결과 하나를 빼거나 되살린다.
+#[tauri::command(async)]
+pub fn revision_delete(s: S, id: String, deleted: bool) -> Result<()> {
+    s.library()?
+        .write(|tx| revision::set_deleted(tx, &id, deleted))
+}
+
 #[tauri::command(async)]
 pub fn tag_list(s: S) -> Result<Vec<String>> {
     s.library()?.read(tag::list)

@@ -14,4 +14,8 @@ state: RevisionState | null,
 /**
  * 이름이나 태그에 들어 있는 글자. 빈칸으로 나눈 낱말이 모두 있어야 한다.
  */
-text: string | null, };
+text: string | null, 
+/**
+ * 지운 에셋만 본다. 아니면 지우지 않은 것만 본다.
+ */
+deleted: boolean, };

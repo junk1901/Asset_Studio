@@ -18,6 +18,7 @@ import { NO_FILTER, useAction } from "./data";
 import { ipc } from "./ipc";
 import {
   CATEGORY,
+  deletedText,
   isImage,
   isSoundRow,
   keepsSize,
@@ -64,10 +65,16 @@ export function LibraryScreen(
   >(null);
   const { busy, error, run } = useAction();
   const filtered = Boolean(
-    filter.category || filter.rights || filter.state || filter.text?.trim(),
+    filter.category ||
+      filter.rights ||
+      filter.state ||
+      filter.deleted ||
+      filter.text?.trim(),
   );
   const change = (f: Partial<AssetFilter>) => {
     Object.assign(props.place, { scroll: 0, focus: 0 });
+    // 지운 것과 아닌 것은 할 수 있는 일이 달라 함께 고르지 않는다.
+    if ((f.deleted ?? filter.deleted) !== filter.deleted) clear();
     setFilter({ ...filter, ...f });
   };
   const open = (index: number) =>
@@ -78,6 +85,15 @@ export function LibraryScreen(
   const sounds = picked.filter(isSoundRow);
   const approved = picked.filter((r) => r.state === "approved");
   const clear = () => setSelected(new Map());
+  const remove = (deleted: boolean) =>
+    run(async () => {
+      const ids = picked.map((r) => r.id);
+      await ipc.assetDelete(ids, deleted);
+      clear();
+      if (deleted)
+        notify(deletedText(ids.length), () => ipc.assetDelete(ids, false));
+      else notify(`에셋 ${ids.length}개를 되살렸습니다`);
+    });
   const convert = () => {
     const preset = project.preset_revision_id;
     if (!preset) return setDialog("preset");
@@ -103,7 +119,9 @@ export function LibraryScreen(
   return (
     <div className="flex h-full flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-2">에셋 {total.toLocaleString()}개</h1>
+        <h1 className="mr-2">
+          {filter.deleted ? "지운 에셋" : "에셋"} {total.toLocaleString()}개
+        </h1>
         <input
           type="search"
           className="field w-56"
@@ -122,10 +140,13 @@ export function LibraryScreen(
         <Choice
           inline
           label="상태"
-          value={filter.state ?? ""}
-          options={{ "": "전체", ...STATE }}
+          value={filter.deleted ? "deleted" : (filter.state ?? "")}
+          options={{ "": "전체", ...STATE, deleted: "지운 것" }}
           onChange={(v) =>
-            change({ state: (v || null) as RevisionState | null })
+            change({
+              deleted: v === "deleted",
+              state: v in STATE ? (v as RevisionState) : null,
+            })
           }
         />
         <Choice
@@ -177,7 +198,23 @@ export function LibraryScreen(
           loadMore={assets.fetchNextPage}
         />
       )}
-      {picked.length > 0 && (
+      {picked.length > 0 && filter.deleted && (
+        <div className="panel flex flex-wrap items-center gap-2 p-3">
+          <strong className="mr-2">{picked.length}개 선택</strong>
+          <button
+            type="button"
+            className="btn btn-go"
+            disabled={busy}
+            onClick={() => remove(false)}
+          >
+            되살리기
+          </button>
+          <button type="button" className="link ml-auto" onClick={clear}>
+            선택 해제
+          </button>
+        </div>
+      )}
+      {picked.length > 0 && !filter.deleted && (
         <div className="panel flex flex-wrap items-center gap-2 p-3">
           <strong className="mr-2">{picked.length}개 선택</strong>
           <button
@@ -236,6 +273,14 @@ export function LibraryScreen(
             {approved.length === picked.length
               ? "내보내기"
               : `승인된 ${approved.length}개 내보내기`}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => remove(true)}
+          >
+            지우기
           </button>
           <button type="button" className="link ml-auto" onClick={clear}>
             선택 해제

@@ -411,6 +411,17 @@ CREATE TABLE benchmark_record (
 ) STRICT;
 ```
 
+### 5.4 지운 결과 (`0004_revision_deleted.sql`)
+
+```sql
+-- 결과 하나만 지운다. 행과 파일은 그대로 두고 화면에서만 뺀다.
+ALTER TABLE revision ADD COLUMN deleted_at INTEGER;
+
+PRAGMA user_version = 4;
+```
+
+리비전은 지울 수 없는 행이라 표시만 한다. 에셋의 첫 리비전과, 지우지 않은 결과가 바탕으로 쓰는 리비전은 지울 수 없다. 번호는 다시 쓰지 않는다. 지운 에셋도 상세 화면은 열린다. 그것으로 만든 그림의 출처를 고치러 가야 할 수 있기 때문이다.
+
 ## 6. 장애 복구와 정리
 
 ### 6.1 파일 커밋 순서
