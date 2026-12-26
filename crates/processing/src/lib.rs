@@ -9,6 +9,7 @@ pub mod decode;
 pub mod finish;
 mod layered;
 pub mod links;
+pub mod maps;
 pub mod matte;
 pub mod mesh;
 mod mode;

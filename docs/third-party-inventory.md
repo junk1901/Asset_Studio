@@ -180,13 +180,13 @@ Vite가 쓰는 `lightningcss`는 MPL-2.0, `graceful-fs` 계열은 BlueOak-1.0.0�
 
 ## 4. 모델 가중치
 
-아직 하나도 내려받지 않았다. 앱에서도 사용자가 건별로 승인해야 내려받는다.
+저장소와 설치 파일에는 넣지 않는다. 앱에서 사용자가 건별로 승인해야 내려받는다.
 
 | 모델 | 용도 | 크기 | 라이선스 | 단계 |
 |---|---|---|---|---|
 | BiRefNet lite (ONNX) | 배경 제거 기본 | 224MB, fp16 114MB | MIT | 2 |
 | ISNet anime | 배경 제거, 만화풍 비교 후보 | 176MB | Apache-2.0(SkyTNT anime-segmentation) | 2 |
-| Depth Anything V2 Small (ONNX) | 깊이 추정 | 99MB, int8 27MB | Apache-2.0 | 3B |
+| Depth Anything V2 Small (ONNX) | 깊이 추정(줄이지 않은 것을 쓴다) | 99MB, int8 27MB | Apache-2.0 | 3B |
 | DINOv2 small (ONNX) | 뷰 유사도, 선택 | 88MB, int8 24MB | Apache-2.0 | 3B |
 | TripoSR | 로컬 3D 생성 실험, 보류 | 1.7GB | MIT | - |
 

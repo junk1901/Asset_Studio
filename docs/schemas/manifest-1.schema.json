@@ -101,44 +101,67 @@
         },
         "waived_rules": { "type": "array", "items": { "type": "string" } },
         "geometry": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["provenance", "view"],
-          "properties": {
-            "provenance": { "const": "rendered" },
-            "view": {
+          "oneOf": [
+            {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "directions", "elevation_deg", "pixels_per_meter", "width", "height", "anchor", "supersample",
-                "light", "engine", "blender", "clip", "look", "depth_m"
-              ],
+              "required": ["provenance", "view"],
               "properties": {
-                "directions": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": { "enum": ["S", "SW", "W", "NW", "N", "NE", "E", "SE"] }
-                },
-                "elevation_deg": { "type": "number" },
-                "pixels_per_meter": { "type": "number", "minimum": 0 },
-                "width": { "type": "integer", "minimum": 1 },
-                "height": { "type": "integer", "minimum": 1 },
-                "anchor": { "type": "array", "minItems": 2, "items": { "type": "number" } },
-                "supersample": { "type": "integer", "minimum": 1 },
-                "light": { "type": "string" },
-                "engine": { "type": "string" },
-                "blender": { "type": "string" },
-                "clip": { "type": "null" },
-                "look": { "enum": ["clay", "depth", "normal"] },
-                "depth_m": {
-                  "oneOf": [
-                    { "type": "null" },
-                    { "type": "array", "minItems": 2, "items": { "type": "number" } }
-                  ]
+                "provenance": { "const": "rendered" },
+                "view": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "directions", "elevation_deg", "pixels_per_meter", "width", "height", "anchor", "supersample",
+                    "light", "engine", "blender", "clip", "look", "depth_m"
+                  ],
+                  "properties": {
+                    "directions": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": { "enum": ["S", "SW", "W", "NW", "N", "NE", "E", "SE"] }
+                    },
+                    "elevation_deg": { "type": "number" },
+                    "pixels_per_meter": { "type": "number", "minimum": 0 },
+                    "width": { "type": "integer", "minimum": 1 },
+                    "height": { "type": "integer", "minimum": 1 },
+                    "anchor": { "type": "array", "minItems": 2, "items": { "type": "number" } },
+                    "supersample": { "type": "integer", "minimum": 1 },
+                    "light": { "type": "string" },
+                    "engine": { "type": "string" },
+                    "blender": { "type": "string" },
+                    "clip": { "type": "null" },
+                    "look": { "enum": ["clay", "depth", "normal"] },
+                    "depth_m": {
+                      "oneOf": [
+                        { "type": "null" },
+                        { "type": "array", "minItems": 2, "items": { "type": "number" } }
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provenance", "look", "depth_scale", "model"],
+              "properties": {
+                "provenance": { "const": "estimated" },
+                "look": { "enum": ["depth", "normal"] },
+                "depth_scale": { "const": "relative" },
+                "model": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["model", "sha256"],
+                  "properties": {
+                    "model": { "type": "string" },
+                    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                  }
                 }
               }
             }
-          }
+          ]
         },
         "sheet": {
           "type": "object",

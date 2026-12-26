@@ -27,18 +27,38 @@ pub struct Remote {
     pub member: Option<&'static str>,
 }
 
+fn runtime() -> Remote {
+    Remote {
+        name: "ONNX Runtime 1.32.0",
+        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip".into(),
+        source: "https://github.com/microsoft/onnxruntime",
+        license: "MIT",
+        size: 96_945_131,
+        sha256: "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127".into(),
+        member: Some("onnxruntime-win-x64-1.32.0/lib/onnxruntime.dll"),
+    }
+}
+
+/// 깊이를 짐작하는 데 필요한 실행 라이브러리와 모델. 더 큰 Base와 Large는 비상업 조건이라 쓰지 않는다.
+pub fn depth() -> [Remote; 2] {
+    [
+        runtime(),
+        Remote {
+            name: "Depth Anything V2 Small",
+            url: "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx".into(),
+            source: "https://huggingface.co/onnx-community/depth-anything-v2-small",
+            license: "Apache-2.0",
+            size: 99_060_839,
+            sha256: "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c".into(),
+            member: None,
+        },
+    ]
+}
+
 /// 배경 제거에 필요한 실행 라이브러리와 모델.
 pub fn background() -> [Remote; 2] {
     [
-        Remote {
-            name: "ONNX Runtime 1.32.0",
-            url: "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip".into(),
-            source: "https://github.com/microsoft/onnxruntime",
-            license: "MIT",
-            size: 96_945_131,
-            sha256: "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127".into(),
-            member: Some("onnxruntime-win-x64-1.32.0/lib/onnxruntime.dll"),
-        },
+        runtime(),
         Remote {
             name: "BiRefNet lite",
             url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx".into(),
@@ -259,7 +279,7 @@ mod tests {
 
     #[test]
     fn listed_files_come_from_fixed_https_addresses() {
-        for file in background() {
+        for file in background().into_iter().chain(depth()) {
             assert!(file.url.starts_with("https://"), "{}", file.name);
             assert_eq!(file.sha256.len(), 64);
         }

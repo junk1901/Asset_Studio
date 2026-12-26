@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { Screen } from "./app";
 import type { ModelFile } from "./bindings/ModelFile";
 import type { ResourceLimits } from "./bindings/ResourceLimits";
@@ -40,7 +40,16 @@ export function SettingsScreen({ notify }: Screen) {
         <Tool key={t.kind} tool={t} />
       ))}
       <Services notify={notify} />
-      {data && <Background files={data.background} notify={notify} />}
+      {data && (
+        <Model title="배경 제거" files={data.background} notify={notify}>
+          그림에서 배경을 지웁니다.
+        </Model>
+      )}
+      {data && (
+        <Model title="깊이 뽑기" depth files={data.depth} notify={notify}>
+          그림 한 장에서 어디가 가깝고 먼지 짐작합니다.
+        </Model>
+      )}
       {data && <Limits data={data} notify={notify} />}
     </div>
   );
@@ -151,31 +160,37 @@ function ServiceKey(props: { info: ServiceInfo; notify: Screen["notify"] }) {
 }
 
 /** 모델은 사용자가 무엇을 어디서 받는지 보고 승인해야 받는다. */
-function Background(props: { files: ModelFile[]; notify: Screen["notify"] }) {
+function Model(props: {
+  title: string;
+  /** 깊이에 쓸 파일이다. */
+  depth?: boolean;
+  files: ModelFile[];
+  notify: Screen["notify"];
+  /** 무엇을 하는지. */
+  children: ReactNode;
+}) {
   const [asking, setAsking] = useState(false);
   const { busy, error, run } = useAction();
   const missing = props.files.filter((f) => !f.ready);
   const size = fileSize(missing.reduce((sum, f) => sum + f.size, 0));
   const download = () =>
     run(async () => {
-      await ipc.backgroundDownload(props.files.map((f) => f.sha256));
+      const wanted = props.files.map((f) => f.sha256);
+      await ipc.modelDownload(wanted, props.depth ?? false);
       setAsking(false);
       props.notify("내려받기를 시작했습니다. 작업 화면에서 볼 수 있습니다");
     });
   return (
     <section className="panel space-y-2">
-      <h2>배경 제거</h2>
-      <p>
-        그림에서 배경을 지웁니다. 이 PC에서 계산하고, 그림을 밖으로 보내지
-        않습니다.
-      </p>
+      <h2>{props.title}</h2>
+      <p>{props.children} 이 PC에서 계산하고, 그림을 밖으로 보내지 않습니다.</p>
       {missing.length === 0 ? (
         <p>쓸 수 있습니다.</p>
       ) : (
         <>
-          <p>처음 한 번 모델을 받아야 합니다({size}).</p>
+          <p>처음 한 번 AI 모델을 받아야 합니다({size}).</p>
           <button type="button" className="btn" onClick={() => setAsking(true)}>
-            받을 파일 보기
+            {props.title}에 쓸 AI 모델 보기
           </button>
         </>
       )}

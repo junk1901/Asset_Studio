@@ -11,4 +11,8 @@ usual: ResourceLimits, max: ResourceLimits, tools: Array<ToolInfo>,
 /**
  * 배경 제거에 필요한 파일.
  */
-background: Array<ModelFile>, };
+background: Array<ModelFile>, 
+/**
+ * 깊이를 뽑는 데 필요한 파일.
+ */
+depth: Array<ModelFile>, };

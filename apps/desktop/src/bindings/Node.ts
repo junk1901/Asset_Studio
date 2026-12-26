@@ -2,9 +2,11 @@
 import type { AlphaClean } from "./AlphaClean";
 import type { BackgroundRemove } from "./BackgroundRemove";
 import type { CropTrim } from "./CropTrim";
+import type { DepthEstimate } from "./DepthEstimate";
 import type { Despeckle } from "./Despeckle";
 import type { ModelNormalize } from "./ModelNormalize";
 import type { ModelRender } from "./ModelRender";
+import type { NormalFromDepth } from "./NormalFromDepth";
 import type { OggEncode } from "./OggEncode";
 import type { Outline } from "./Outline";
 import type { Pad } from "./Pad";
@@ -19,4 +21,4 @@ import type { SheetUnfold } from "./SheetUnfold";
 import type { Stabilize } from "./Stabilize";
 import type { SvgRaster } from "./SvgRaster";
 
-export type Node = { key: string, version: number, inputs: { [key in string]: string }, } & ({ "type": "alpha_clean", "params": AlphaClean } | { "type": "pixel_snap", "params": PixelSnap } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "stabilize", "params": Stabilize } | { "type": "palette_map", "params": PaletteMap } | { "type": "despeckle", "params": Despeckle } | { "type": "outline", "params": Outline } | { "type": "sheet_pack", "params": SheetPack } | { "type": "sheet_split", "params": SheetSplit } | { "type": "sheet_unfold", "params": SheetUnfold } | { "type": "sheet_aseprite", "params": SheetAseprite } | { "type": "svg_raster", "params": SvgRaster } | { "type": "background_remove", "params": BackgroundRemove } | { "type": "reference_align", "params": ReferenceAlign } | { "type": "ogg_encode", "params": OggEncode } | { "type": "model_normalize", "params": ModelNormalize } | { "type": "model_render", "params": ModelRender });
+export type Node = { key: string, version: number, inputs: { [key in string]: string }, } & ({ "type": "alpha_clean", "params": AlphaClean } | { "type": "pixel_snap", "params": PixelSnap } | { "type": "crop_trim", "params": CropTrim } | { "type": "pixel_resize", "params": PixelResize } | { "type": "pad", "params": Pad } | { "type": "stabilize", "params": Stabilize } | { "type": "palette_map", "params": PaletteMap } | { "type": "despeckle", "params": Despeckle } | { "type": "outline", "params": Outline } | { "type": "sheet_pack", "params": SheetPack } | { "type": "sheet_split", "params": SheetSplit } | { "type": "sheet_unfold", "params": SheetUnfold } | { "type": "sheet_aseprite", "params": SheetAseprite } | { "type": "svg_raster", "params": SvgRaster } | { "type": "background_remove", "params": BackgroundRemove } | { "type": "depth_estimate", "params": DepthEstimate } | { "type": "normal_from_depth", "params": NormalFromDepth } | { "type": "reference_align", "params": ReferenceAlign } | { "type": "ogg_encode", "params": OggEncode } | { "type": "model_normalize", "params": ModelNormalize } | { "type": "model_render", "params": ModelRender });

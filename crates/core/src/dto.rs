@@ -580,4 +580,6 @@ pub struct SettingsView {
     pub tools: Vec<ToolInfo>,
     /// 배경 제거에 필요한 파일.
     pub background: Vec<ModelFile>,
+    /// 깊이를 뽑는 데 필요한 파일.
+    pub depth: Vec<ModelFile>,
 }

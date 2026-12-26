@@ -100,8 +100,9 @@ impl Settings {
 
     /// 화면에서 본 파일만 승인한다. 목록에 없는 해시는 받지 않는다.
     pub fn approve(&mut self, hashes: Vec<String>) -> Result<()> {
-        let known = model::background();
-        if hashes.is_empty() || !hashes.iter().all(|h| known.iter().any(|k| k.sha256 == *h)) {
+        let known = model::background().into_iter().chain(model::depth());
+        let known: Vec<_> = known.map(|k| k.sha256).collect();
+        if hashes.is_empty() || !hashes.iter().all(|h| known.contains(h)) {
             return Err(AppError::new(ErrorCode::InvalidInput)
                 .with_detail("목록에 없는 파일은 승인할 수 없습니다"));
         }
@@ -122,7 +123,8 @@ impl Settings {
                 memory_gb: Some(MAX_MEMORY_GB),
             },
             tools: ToolKind::ALL.iter().map(|k| self.tool(*k)).collect(),
-            background: matte::listed(models),
+            background: matte::listed(models, model::background()),
+            depth: matte::listed(models, model::depth()),
         }
     }
 }

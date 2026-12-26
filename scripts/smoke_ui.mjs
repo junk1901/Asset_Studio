@@ -307,10 +307,10 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await press("설정"); await press("PixelLab 키 지우기"); await press("Retro Diffusion 키 지우기"); await see("Retro Diffusion API 키"); await press("처음으로"); await press("AI로 그림 만들기"); await see("API 키가 필요합니다"); await press("설정에서 넣기")`);
 
   // 배경 제거 (REQ-M18-09). 목록만 보고 닫는다. 승인하지 않았으므로 아무것도 받지 않아야 한다.
-  await run(`await press("받을 파일 보기"); await see("BiRefNet lite"); await see("라이선스 MIT"); await see("huggingface.co")`);
+  await run(`await press("깊이 뽑기에 쓸 AI 모델 보기"); await see("Depth Anything V2 Small"); await see("라이선스 Apache-2.0"); await press("닫기"); await press("배경 제거에 쓸 AI 모델 보기"); await see("BiRefNet lite"); await see("라이선스 MIT"); await see("huggingface.co")`);
   await shot("models");
-  await run(`await press("닫기"); await press("모든 에셋"); await openTile("예제 0"); await heading("예제 0"); await openSide("자세한 설정"); await see("설정에서 모델을 먼저 받아 주세요")`);
-  check("승인하기 전에는 모델을 받지 않는다", (await run(`return !button("배경 지우기")`)) && !existsSync(join(temp, "models")));
+  await run(`await press("닫기"); await press("모든 에셋"); await openTile("예제 0"); await heading("예제 0"); await openSide("자세한 설정"); await see("설정에서 모델을 먼저 받아 주세요"); await see("깊이 뽑기에 쓸 AI 모델을 먼저 받아 주세요")`);
+  check("승인하기 전에는 모델을 받지 않는다", (await run(`return !button("배경 지우기") && !button("깊이 그림 만들기")`)) && !existsSync(join(temp, "models")));
 
   await run(`await press("모든 에셋"); await openTile("tiles"); await heading("tiles"); await press("Aseprite로 펼치기"); await see("프레임으로 나눈 시트에서 바꿉니다")`);
   await shot("aseprite");

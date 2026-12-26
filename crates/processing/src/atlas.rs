@@ -1,6 +1,6 @@
 //! 여러 프레임을 시트 한 장으로 묶고 다시 나눈다.
 
-use image::{DynamicImage, ImageBuffer, ImageFormat, ImageReader, Rgba, RgbaImage, imageops};
+use image::{ImageBuffer, ImageFormat, ImageReader, Rgba, RgbaImage, imageops};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{MapAccess, SeqAccess, Visitor},
@@ -199,14 +199,18 @@ pub fn exact(pictures: &[&[u8]], meta: &SheetMeta) -> Result<Vec<u8>> {
         }
         imageops::replace(&mut sheet, &one, frame.rect.x.into(), frame.rect.y.into());
     }
-    let mut out = std::io::Cursor::new(vec![]);
-    let sheet = DynamicImage::ImageRgba16(sheet);
-    sheet.write_to(&mut out, ImageFormat::Png)?;
-    Ok(out.into_inner())
+    encode_exact(&sheet)
 }
 
 /// 한 색이 16비트인 그림.
 pub type Exact = ImageBuffer<Rgba<u16>, Vec<u16>>;
+
+/// 16비트 그대로 PNG로 만든다.
+pub fn encode_exact(image: &Exact) -> Result<Vec<u8>> {
+    let mut out = std::io::Cursor::new(vec![]);
+    image.write_to(&mut out, ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
 
 /// 16비트로 읽는다.
 pub fn values(png: &[u8]) -> Result<Exact> {

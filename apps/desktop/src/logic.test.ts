@@ -671,6 +671,16 @@ describe("표준 좌표로 맞추기", () => {
     expect(measuredText(drawn("depth", [-0.32, 0.74]))).toContain("1.06m");
     for (const look of ["clay", "normal"])
       expect(measuredText(drawn(look, null))).toContain("실제 모델에서 잰");
+    const guessed = (...types: string[]) =>
+      ({
+        nodes: types.map((type) => ({ type, params: {} })),
+      }) as unknown as Recipe;
+    const depth = measuredText(guessed("depth_estimate"));
+    expect(depth).toContain("밝을수록 가깝습니다. AI가");
+    expect(depth).toContain("실제로 잰 값이 아닙니다");
+    expect(
+      measuredText(guessed("depth_estimate", "normal_from_depth")),
+    ).toContain("빨강이 셀수록 오른쪽");
   });
 
   test("바로 그릴 때는 높이만 정해도 맞춘다", () => {

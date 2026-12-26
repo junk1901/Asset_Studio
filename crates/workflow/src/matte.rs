@@ -24,8 +24,7 @@ pub struct ModelFiles {
 
 impl ModelFiles {
     /// 다 받았을 때만 돌려준다.
-    pub fn find(folder: &Path) -> Result<Self> {
-        let [library, model] = model::background();
+    pub fn find(folder: &Path, [library, model]: [Remote; 2]) -> Result<Self> {
         let found = |r: &Remote| {
             let path = r.path(folder);
             if path.is_file() {
@@ -41,10 +40,20 @@ impl ModelFiles {
             sha256: model.sha256,
         })
     }
+
+    /// 그림 하나를 모델에 넣고 나온 값을 받는다. 큰 메모리는 돌아오기 전에 놓는다.
+    pub fn run(&self, shape: [usize; 4], values: Vec<f32>, item: &Item) -> Result<Vec<f32>> {
+        model::verify(&self.model, &self.sha256)?;
+        item.cancel.check()?;
+        let threads = rayon::current_num_threads();
+        let made = Model::open(&self.library, &self.model, threads)?.run(shape, values)?;
+        item.cancel.check()?;
+        Ok(made)
+    }
 }
 
 /// 화면에 보여 줄 목록. 승인하기 전에 출처와 라이선스를 볼 수 있어야 한다.
-pub fn listed(folder: &Path) -> Vec<ModelFile> {
+pub fn listed(folder: &Path, files: [Remote; 2]) -> Vec<ModelFile> {
     let show = |r: Remote| ModelFile {
         name: r.name.into(),
         source: r.source.into(),
@@ -53,7 +62,7 @@ pub fn listed(folder: &Path) -> Vec<ModelFile> {
         ready: r.path(folder).is_file(),
         sha256: r.sha256,
     };
-    model::background().into_iter().map(show).collect()
+    files.into_iter().map(show).collect()
 }
 
 /// 계산에 쓰는 자원. 스레드는 상한까지 쓰므로 다른 일과 함께 하지 않는다.
@@ -77,15 +86,8 @@ pub fn remove(
             .with_detail("시트는 나누기 전의 그림에서 배경을 지워 주세요"));
     }
     let image = pipeline::load_image(lib, revision_id)?;
-    model::verify(&files.model, &files.sha256)?;
-    item.cancel.check()?;
-    let threads = rayon::current_num_threads();
-    let mut model = Model::open(&files.library, &files.model, threads)?;
     let side = matte::SIDE as usize;
-    let raw = model.run([1, 3, side, side], matte::prepare(&image))?;
-    // 저장하는 동안 큰 메모리를 잡고 있지 않는다.
-    drop(model);
-    item.cancel.check()?;
+    let raw = files.run([1, 3, side, side], matte::prepare(&image), item)?;
     let mask = matte::mask(&raw, image.dimensions())?;
     let made = matte::cut(&image, &mask);
     let op = Op::BackgroundRemove(BackgroundRemove {
@@ -106,24 +108,10 @@ pub fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Env;
+    use crate::testing::{Env, tiny};
     use studio_core::SourceOrigin;
     use studio_processing::{Rgba, RgbaImage, encode_png};
     use studio_storage::{asset, revision};
-
-    /// Windows에 들어 있는 실행 라이브러리와, 세 색의 평균을 내는 작은 모델로 흐름만 확인한다.
-    /// 진짜 모델은 사용자가 승인해야 받을 수 있다.
-    fn tiny() -> Option<ModelFiles> {
-        let system = std::env::var_os("SystemRoot")?;
-        let library = Path::new(&system).join(r"System32\onnxruntime.dll");
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        library.is_file().then(|| ModelFiles {
-            library,
-            model: root.join("../../tests/fixtures/onnx/mean.onnx"),
-            name: "평균".into(),
-            sha256: "facbd8741790b99ec41d8e959ac459e218e0b5261af592264b2e349ccdc27f03".into(),
-        })
-    }
 
     #[test]
     fn background_becomes_transparent_and_the_mask_is_kept() {
@@ -175,8 +163,12 @@ mod tests {
     #[test]
     fn missing_model_is_explained() {
         let dir = tempfile::tempdir().unwrap();
-        let e = ModelFiles::find(dir.path()).unwrap_err();
+        let e = ModelFiles::find(dir.path(), model::background()).unwrap_err();
         assert_eq!(e.code, ErrorCode::ModelMissing);
-        assert!(listed(dir.path()).iter().all(|f| !f.ready));
+        assert!(
+            listed(dir.path(), model::background())
+                .iter()
+                .all(|f| !f.ready)
+        );
     }
 }
