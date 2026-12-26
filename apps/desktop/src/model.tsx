@@ -6,7 +6,7 @@ import type { Project } from "./bindings/Project";
 import type { Revision } from "./bindings/Revision";
 import { useRevisionJob } from "./data";
 import { ipc } from "./ipc";
-import { type Fitting, fitted, sizeText } from "./logic";
+import { clipText, type Fitting, fitted, sizeText } from "./logic";
 import { cameraText, PresetDialog, useProjectPreset } from "./preset";
 import { CheckBox, Choice, ErrorBox, TextField } from "./ui";
 
@@ -136,12 +136,17 @@ export function RenderPanel(props: {
 }) {
   const { project, revision, onMade } = props;
   const [choosing, setChoosing] = useState(false);
+  const [motion, setMotion] = useState("still");
+  const [looped, setLooped] = useState(true);
   const preset = useProjectPreset(project);
   const ready = useBlender();
   const { working, error, start } = useRevisionJob((_, asset) => {
     if (asset) onMade(asset);
   });
   const glb = revision.format === "glb";
+  const clips = revision.model?.clips ?? [];
+  const clip =
+    motion === "still" ? null : { clip: Number(motion.slice(1)), looped };
   return (
     <section className="panel space-y-3">
       <h2>방향별 그림 만들기</h2>
@@ -162,6 +167,32 @@ export function RenderPanel(props: {
               그리려면 설정에서 Blender를 먼저 골라 주세요.
             </p>
           )}
+          {clips.length ? (
+            <Choice
+              label="그릴 동작"
+              value={motion}
+              options={{
+                still: "멈춘 자세",
+                ...Object.fromEntries(
+                  clips.map((c, i) => [`c${i}`, clipText(c)]),
+                ),
+              }}
+              onChange={setMotion}
+              hint={
+                clip && preset
+                  ? `초당 ${preset.spec.animation.fps}장으로 나누어 한 줄에 차례로 놓습니다.`
+                  : undefined
+              }
+            />
+          ) : (
+            <p>파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.</p>
+          )}
+          {clip && (
+            <CheckBox checked={looped} onChange={setLooped}>
+              걷기처럼 끝과 처음이 이어지는 동작입니다. 앞으로 나아가면
+              제자리에서 걷게 그립니다.
+            </CheckBox>
+          )}
           <ErrorBox error={error} />
           <div className="flex gap-2">
             <button
@@ -169,7 +200,7 @@ export function RenderPanel(props: {
               className="btn btn-go"
               disabled={working || !ready || !preset}
               onClick={() =>
-                start(() => ipc.modelRender(project.id, revision.id))
+                start(() => ipc.modelRender(project.id, revision.id, clip))
               }
             >
               {working ? "그리는 중" : "방향별 그림 만들기"}

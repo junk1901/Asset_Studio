@@ -38,6 +38,9 @@ pub struct Made {
     pub seen: Seen,
 }
 
+/// 켜고, 읽고, 바꾸는 데 기다려 주는 시간.
+const LIMIT: Duration = Duration::from_secs(600);
+
 /// 한 방향에서 그린 그림.
 #[derive(Debug)]
 pub struct View {
@@ -46,11 +49,20 @@ pub struct View {
     pub bounds: [f64; 4],
 }
 
+#[derive(Debug)]
+pub struct Drawn {
+    /// 방향마다 프레임 순서대로.
+    pub views: Vec<View>,
+    /// 되풀이하는 동작이 한 번에 옮겨 가는 거리(m). 모델의 왼쪽(+X)과 앞쪽(+Z)이다.
+    pub moved_m: [f64; 2],
+}
+
 #[derive(Default, Deserialize)]
 struct Answer {
     error: Option<String>,
     seen: Option<Seen>,
     bounds: Option<Vec<[f64; 4]>>,
+    moved_m: Option<[f64; 2]>,
 }
 
 /// `dir` 안의 `input`을 GLB로 바꾼다. 함께 쓰는 파일도 `dir`에 있어야 한다.
@@ -68,7 +80,7 @@ pub fn to_glb(
         "input": input,
         "output": output,
     });
-    let seen = ask(blender, dir, &job.to_string(), cancel)?
+    let seen = ask(blender, dir, &job.to_string(), LIMIT, cancel)?
         .seen
         .ok_or_else(nothing)?;
     Ok(Made {
@@ -77,7 +89,7 @@ pub fn to_glb(
     })
 }
 
-/// `dir` 안의 `input`을 `spec`의 방향마다 그린다. 그림의 크기는 부르는 쪽에서 확인한다.
+/// `dir` 안의 `input`을 `spec`의 방향과 프레임마다 그린다. 동작은 파일에 하나만 있어야 한다. 그림의 크기는 부르는 쪽에서 확인한다.
 pub fn render(
     blender: &Blender,
     dir: &Path,
@@ -85,15 +97,20 @@ pub fn render(
     spec: &ModelRender,
     max: u64,
     cancel: &Cancel,
-) -> Result<Vec<View>> {
+) -> Result<Drawn> {
     let output = "out";
     let turns: Vec<_> = spec.directions.iter().map(|d| d.azimuth_deg()).collect();
+    let times = spec.times_s();
+    let count = turns.len() * times.len();
+    let looped = spec.clip.as_ref().filter(|c| c.looped && c.seconds > 0.0);
     let job = serde_json::json!({
         "schema": "asset-studio/blender-job@1",
         "kind": "render_views",
         "input": input,
         "output": output,
         "azimuths_deg": turns,
+        "times_s": times,
+        "loop_s": looped.map(|c| c.seconds),
         "elevation_deg": spec.elevation_deg,
         "pixels_per_meter": spec.pixels_per_meter,
         "width": spec.width,
@@ -103,15 +120,25 @@ pub fn render(
         "light": spec.light,
         "engine": spec.engine,
     });
-    let bounds = ask(blender, dir, &job.to_string(), cancel)?
+    // 시험한 PC에서는 한 장에 0.2초가 안 걸린다. 느린 PC를 생각해 넉넉히 기다린다.
+    let limit = LIMIT + Duration::from_secs(2) * count as u32;
+    let answer = ask(blender, dir, &job.to_string(), limit, cancel)?;
+    let bounds = answer
         .bounds
-        .filter(|b| b.len() == turns.len())
+        .filter(|b| b.len() == count)
         .ok_or_else(nothing)?;
     let view = |(i, bounds)| {
-        let png = take(&dir.join(output).join(format!("{i:02}.png")), max)?;
+        let png = take(&dir.join(output).join(format!("{i:04}.png")), max)?;
         Ok(View { png, bounds })
     };
-    bounds.into_iter().enumerate().map(view).collect()
+    Ok(Drawn {
+        views: bounds
+            .into_iter()
+            .enumerate()
+            .map(view)
+            .collect::<Result<_>>()?,
+        moved_m: answer.moved_m.unwrap_or_default(),
+    })
 }
 
 fn nothing() -> AppError {
@@ -128,7 +155,13 @@ fn take(path: &Path, max: u64) -> Result<Vec<u8>> {
 }
 
 /// 일을 시키고 답을 읽는다. 끝났다고 해도 답이 없으면 비어 있다.
-fn ask(blender: &Blender, dir: &Path, job: &str, cancel: &Cancel) -> Result<Answer> {
+fn ask(
+    blender: &Blender,
+    dir: &Path,
+    job: &str,
+    limit: Duration,
+    cancel: &Cancel,
+) -> Result<Answer> {
     if !blender.script.is_file() {
         return Err(AppError::new(ErrorCode::ToolMissing).with_detail(blender.script.display()));
     }
@@ -150,7 +183,7 @@ fn ask(blender: &Blender, dir: &Path, job: &str, cancel: &Cancel) -> Result<Answ
         exe: &blender.exe,
         args: &[&before[..], &after].concat(),
         dir,
-        limit: Duration::from_secs(600),
+        limit,
         cancel,
     });
     let answer = fs::read(result).ok();
@@ -178,7 +211,7 @@ pub fn fake(tool: &Path, dir: &Path) -> Blender {
 mod tests {
     use super::*;
     use crate::{process::tests::fake as tool, tool::probe};
-    use studio_core::{Direction, ToolKind};
+    use studio_core::{Clip, Direction, RenderClip, ToolKind};
 
     const MAX: u64 = 1 << 20;
 
@@ -227,7 +260,7 @@ mod tests {
                 &Cancel::default(),
             )
         };
-        let made = draw("", &spec, MAX).unwrap();
+        let made = draw("", &spec, MAX).unwrap().views;
         assert_eq!(made.len(), 2);
         assert!(made.iter().all(|v| v.png.starts_with(b"\x89PNG")));
         assert_ne!(made[0].png, made[1].png);
@@ -235,6 +268,15 @@ mod tests {
         assert_eq!(e.code, ErrorCode::ToolFailed);
         let e = draw("", &spec, 10).unwrap_err();
         assert_eq!(e.code, ErrorCode::LimitExceeded);
+
+        // 동작은 방향마다 프레임 수만큼 나온다.
+        let walk = Clip {
+            name: "walk".into(),
+            duration_ms: 1000,
+        };
+        spec.clip = Some(RenderClip::new(0, &walk, true, 3));
+        let made = draw("", &spec, MAX).unwrap();
+        assert_eq!((made.views.len(), made.moved_m), (6, [0.0, 1.3]));
 
         // 한 장이라도 모자라면 실패다.
         spec.directions.push(Direction::N);
@@ -254,6 +296,7 @@ mod tests {
             light: "top_left_soft".into(),
             engine: "eevee".into(),
             blender: None,
+            clip: None,
         }
     }
 
@@ -287,7 +330,7 @@ mod tests {
                 "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3",
             )
             .unwrap();
-            let done = super::ask(&blender, dir.path(), &job, &Cancel::default());
+            let done = super::ask(&blender, dir.path(), &job, super::LIMIT, &Cancel::default());
             let done = done.map(|answer| assert_eq!(answer.seen.unwrap().triangles, 1));
             done.map_err(|e| e.detail.unwrap()).err()
         };

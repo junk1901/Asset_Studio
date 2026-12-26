@@ -429,6 +429,17 @@ await withApp(9334, async ({ temp, send, run, shot, pick, problems }) => {
   await run(`await see("4방향, 카메라 각도 30도, 1m에 24픽셀, 한 장 64 × 64"); await press("방향별 그림 만들기"); await heading("robot glb 4방향"); await see("still_W")`);
   await shot("model-render");
   check("TC-M10-02 모델을 규격의 네 방향으로 그린 시트가 새 에셋이 된다", await run(`return document.body.textContent.includes("64 × 256")`));
+  // 동작을 골라 프레임으로 나눈다 (REQ-M10-04). 1.2초를 초당 12장으로 나누면 14장이다.
+  await run(`await press("라이브러리"); await openTile("robot glb"); await heading("robot glb"); await fill("그릴 동작", "walk 1.2초"); await see("초당 12장으로 나누어")`);
+  await run(`all("h2").find((h) => h.textContent === "방향별 그림 만들기").scrollIntoView()`);
+  await shot("model-motion");
+  await run(`await press("방향별 그림 만들기"); await heading("robot glb walk 4방향"); await see("walk_W")`);
+  await shot("model-motion-made");
+  check("고른 동작이 방향마다 한 줄에 놓인 시트가 새 에셋이 된다", await run(`return document.body.textContent.includes("896 × 256")`));
+  // 동작이 없는 모델에는 없다고 적는다 (REQ-M09-04).
+  pick(join(models, "marker.glb"));
+  await run(`await press("가져오기"); await press("파일 고르기"); await see("marker"); await press("1개 가져오기"); await press("라이브러리에서 보기"); await openTile("marker"); await heading("marker"); await see("파일에 동작이 없어 멈춘 자세만 그릴 수 있습니다.")`);
+  check("동작이 없는 모델에서는 동작을 고를 수 없다", await run(`return !document.body.textContent.includes("그릴 동작")`));
   // FBX는 맞추기 전에는 그릴 수 없다.
   await run(`await press("라이브러리"); await openTile("robot fbx"); await heading("robot fbx"); await see("방향별 그림 만들기")`);
 

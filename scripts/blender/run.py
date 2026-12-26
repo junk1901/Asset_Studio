@@ -113,6 +113,14 @@ def points():
     return numpy.concatenate(found) if found else numpy.empty((0, 3))
 
 
+def pose(time):
+    """`time`초일 때의 모든 정점."""
+    scene = bpy.context.scene
+    frame = time * scene.render.fps / scene.render.fps_base
+    scene.frame_set(math.floor(frame), subframe=frame % 1)
+    return points()
+
+
 def place(matrix, at):
     return at @ numpy.array(matrix.to_3x3()).T + numpy.array(matrix.translation)
 
@@ -147,6 +155,8 @@ def render_views(
     input,
     output,
     azimuths_deg,
+    times_s,
+    loop_s,
     elevation_deg,
     pixels_per_meter,
     width,
@@ -156,23 +166,27 @@ def render_views(
     light,
     engine,
 ):
-    """원점이 언제나 `anchor`에 오게 하고, 카메라를 돌려 가며 그린다. 모양이 차지하는 자리를 함께 알린다."""
+    """원점이 언제나 `anchor`에 오게 하고, 카메라를 돌려 가며 `times_s`마다 그린다.
+
+    `loop_s`초마다 되풀이하는 동작은 옮겨 가는 만큼 카메라가 따라간다. 방향마다 프레임 순서대로 번호를 붙이고,
+    모양이 차지하는 자리와 옮겨 간 거리를 함께 알린다.
+    """
     bpy.ops.wm.read_factory_settings(use_empty=True)
     load(folder / input)
     for lamp in list(bpy.data.lights):
         bpy.data.lights.remove(lamp)
-    at = points()
-    if not len(at):
+    if not len(pose(0)):
         raise ValueError("그릴 모양이 없습니다")
-    far = float(numpy.linalg.norm(at, axis=1).max()) + 1
+    # 처음과 끝의 자세가 같은 동작이면, 그 사이에 옮겨 간 만큼이 앞으로 나아간 거리다.
+    moved = numpy.zeros(3)
+    if loop_s:
+        moved[:2] = (pose(loop_s).mean(0) - pose(0).mean(0))[:2]
 
     scene = bpy.context.scene
     camera = scene.camera = add("camera", bpy.data.cameras.new("camera"))
     camera.data.type = "ORTHO"
     camera.data.sensor_fit = "HORIZONTAL"
     camera.data.ortho_scale = width / pixels_per_meter
-    camera.data.clip_start = far / 1000
-    camera.data.clip_end = far * 2
     LIGHTS[light](camera)
 
     render = scene.render
@@ -191,18 +205,26 @@ def render_views(
     scene.view_settings.view_transform = "Standard"
 
     x, y = anchor
-    aim = Matrix.Rotation(math.radians(90 - elevation_deg), 4, "X") @ Matrix.Translation(
-        ((width / 2 - x) / pixels_per_meter, (y - height / 2) / pixels_per_meter, far)
-    )
-    bounds = []
-    for i, azimuth in enumerate(azimuths_deg):
-        camera.matrix_world = Matrix.Rotation(math.radians(azimuth), 4, "Z") @ aim
-        render.filepath = str(folder / output / f"{i:02}.png")
-        bpy.ops.render.render(write_still=True)
-        seen = place(camera.matrix_world.inverted(), at) * pixels_per_meter
-        across, down = seen[:, 0] + width / 2, height / 2 - seen[:, 1]
-        bounds.append([float(v) for v in (across.min(), down.min(), across.max(), down.max())])
-    return {"bounds": bounds}
+    bounds = [None] * (len(azimuths_deg) * len(times_s))
+    for frame, time in enumerate(times_s):
+        here = moved * (time / loop_s) if loop_s else moved
+        at = pose(time) - here
+        far = float(numpy.linalg.norm(at, axis=1).max()) + 1
+        camera.data.clip_start = far / 1000
+        camera.data.clip_end = far * 2
+        aim = Matrix.Rotation(math.radians(90 - elevation_deg), 4, "X") @ Matrix.Translation(
+            ((width / 2 - x) / pixels_per_meter, (y - height / 2) / pixels_per_meter, far)
+        )
+        for row, azimuth in enumerate(azimuths_deg):
+            i = row * len(times_s) + frame
+            turn = Matrix.Rotation(math.radians(azimuth), 4, "Z") @ aim
+            seen = place(turn.inverted(), at) * pixels_per_meter
+            across, down = seen[:, 0] + width / 2, height / 2 - seen[:, 1]
+            bounds[i] = [float(v) for v in (across.min(), down.min(), across.max(), down.max())]
+            camera.matrix_world = Matrix.Translation(here) @ turn
+            render.filepath = str(folder / output / f"{i:04}.png")
+            bpy.ops.render.render(write_still=True)
+    return {"bounds": bounds, "moved_m": [float(moved[0]), float(-moved[1])]}
 
 
 # 할 수 있는 일과, 그 일이 받는 값.
@@ -214,6 +236,8 @@ KINDS = {
             "input",
             "output",
             "azimuths_deg",
+            "times_s",
+            "loop_s",
             "elevation_deg",
             "pixels_per_meter",
             "width",

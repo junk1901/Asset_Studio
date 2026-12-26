@@ -15,9 +15,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use studio_adapters::{blender::Blender, model, provider::Services};
 use studio_core::{
-    AppError, Cancel, Canvas, Category, ErrorCode, ExportRequest, GenerateRequest, ImportOptions,
-    Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState, Projection,
-    Recipe, Result, SheetPack, SheetSplit, ToolInfo,
+    AppError, Cancel, Canvas, Category, ClipChoice, ErrorCode, ExportRequest, GenerateRequest,
+    ImportOptions, Job, JobEvent, JobItem, JobKind, JobOutput, JobState, ModelNormalize, NodeState,
+    Projection, Recipe, RenderClip, Result, SheetPack, SheetSplit, ToolInfo,
 };
 use studio_processing::{Limits, image_memory};
 use studio_storage::{Library, job, paid, preset, project, revision};
@@ -275,11 +275,12 @@ impl JobSpec {
         })
     }
 
-    /// 모델을 지금 프로젝트 규격의 방향마다 그리는 작업.
+    /// 모델을 지금 프로젝트 규격의 방향마다 그리는 작업. `clip`이 없으면 멈춘 기본 자세를 그린다.
     pub fn render(
         lib: &Library,
         project_id: &str,
         revision_id: &str,
+        clip: Option<ClipChoice>,
         tool: ToolInfo,
         script: &Path,
     ) -> Result<Self> {
@@ -290,9 +291,9 @@ impl JobSpec {
             Ok((revision::get(c, revision_id)?, preset))
         })?;
         // 앞이 어디이고 1이 몇 m인지는 표준 좌표로 맞춘 GLB에서만 믿을 수 있다.
-        if file.format != "glb" || file.model.is_none() {
+        let Some(model) = file.model.filter(|_| file.format == "glb") else {
             return bad("표준 좌표로 맞춘 GLB에서만 그릴 수 있습니다");
-        }
+        };
         let Some(preset) = preset else {
             return bad("프로젝트 규격을 먼저 정해야 합니다");
         };
@@ -304,10 +305,27 @@ impl JobSpec {
         if width.max(height) / preset.spec.pixel_size > 2048 {
             return bad("한 변이 도트 2048개를 넘는 그림은 그리지 않습니다");
         }
+        let fps = preset.spec.animation.fps;
+        let clip = clip
+            .map(|choice| match model.clips.get(choice.clip as usize) {
+                Some(c) => Ok(RenderClip::new(choice.clip, c, choice.looped, fps)),
+                None => Err(AppError::new(ErrorCode::NoAnimation)),
+            })
+            .transpose()?;
+        // 다 그린 뒤에 시트가 너무 크다고 하면 기다린 것이 헛일이 된다.
+        let count = clip.as_ref().map_or(1, |c| c.frames);
+        let across = u64::from(count) * u64::from(width);
+        let down = preset.spec.directions.len() as u64 * u64::from(height);
+        let limits = Limits::default();
+        if across.max(down) > u64::from(limits.max_side) || across * down > limits.max_pixels {
+            return Err(AppError::new(ErrorCode::LimitExceeded).with_detail(format!(
+                "{count}장씩 그리면 시트가 {across}×{down}입니다. 규격에서 초당 프레임 수나 그림의 크기를 줄여 주세요"
+            )));
+        }
         Ok(Self::Render {
             project_id: project_id.to_owned(),
             input: named(lib, &[revision_id.to_owned()])?.remove(0),
-            recipe: Recipe::from_model(&preset.id, &preset.spec),
+            recipe: Recipe::from_model(&preset.id, &preset.spec, clip),
             blender: blender(tool, script)?,
         })
     }
@@ -395,7 +413,7 @@ impl JobSpec {
             }
             Self::Download { .. } => model::background().map(|f| f.name.to_owned()).into(),
             Self::Export { request, .. } => vec![request.target_dir.clone()],
-            Self::Generate { request, .. } => vec![generate::title(&request.prompt)],
+            Self::Generate { request, .. } => vec![generate::title(&request.prompt, "생성한 그림")],
             Self::SheetPack { name, .. } => vec![name.clone()],
             Self::SheetSplit { input, .. }
             | Self::SheetUnfold { input, .. }

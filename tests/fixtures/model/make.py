@@ -142,6 +142,40 @@ def marker():
     glb("marker.glb", root, data)
 
 
+def walker():
+    """1초에 앞(+Z)으로 1.3m 가는 모델. 발은 몸에 붙어 있고, 팔은 왼쪽(+X)으로 0.3m 갔다가 돌아온다."""
+    data, views, accessors = b"", [], []
+
+    def add(rows, kind, code="f", component=5126):
+        nonlocal data
+        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(rows) * struct.calcsize(code * len(rows[0]))})
+        data += b"".join(struct.pack("<" + code * len(r), *r) for r in rows)
+        ends = {"min": [min(c) for c in zip(*rows)], "max": [max(c) for c in zip(*rows)]}
+        accessors.append({"bufferView": len(views) - 1, "componentType": component, "count": len(rows), "type": kind, **ends})
+        return len(accessors) - 1
+
+    def box(name, lo, hi):
+        at = corners(("", "", lo, hi))
+        where = {"POSITION": add([at[i] for q in QUADS for i in q], "VEC3"), "NORMAL": add([n for n in NORMALS for _ in range(4)], "VEC3")}
+        return {"name": name, "primitives": [{"attributes": where, "indices": add([(4 * f + i,) for f in range(6) for i in (0, 1, 2, 0, 2, 3)], "SCALAR", "H", 5123)}]}
+
+    meshes = [box("발", (-0.25, 0, -0.125), (0.25, 0.25, 0.125)), box("팔", (-0.125, 0.5, -0.125), (0.125, 0.75, 0.125))]
+    moves = [([(0,), (1,)], [(0, 0, 0), (0, 0, 1.3)]), ([(0,), (0.5,), (1,)], [(0, 0, 0), (0.3, 0, 0), (0, 0, 0)])]
+    samplers = [{"input": add(time, "SCALAR"), "output": add(to, "VEC3")} for time, to in moves]
+    root = {
+        "asset": {"version": "2.0", "generator": "make.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "몸", "mesh": 0, "children": [1]}, {"name": "팔", "mesh": 1}],
+        "meshes": meshes,
+        "animations": [{"name": "walk", "samplers": samplers, "channels": [{"sampler": i, "target": {"node": i, "path": "translation"}} for i in range(2)]}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(data)}],
+    }
+    glb("walker.glb", root, data)
+
+
 def obj():
     out, start = ["# make.py", "mtllib robot.mtl"] + ["vt %d %d" % uv for uv in UV], 1
     for box in (BODY, BASE):
@@ -286,6 +320,7 @@ if __name__ == "__main__":
     (HERE / "robot.png").write_bytes(image)
     gltf(image)
     marker()
+    walker()
     obj()
     tree = fbx_tree()
     (HERE / "robot.fbx").write_bytes(fbx_binary(tree))

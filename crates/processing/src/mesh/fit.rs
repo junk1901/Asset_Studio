@@ -56,11 +56,17 @@ pub fn normalize(glb: &[u8], to: &ModelNormalize) -> Result<Option<Vec<u8>>> {
     Ok(Some(on_top(glb, node)?))
 }
 
-/// 동작을 뺀 GLB. Blender는 가져오면서 첫 동작의 자세를 취하므로, 기본 자세를 그리려면 먼저 뺀다.
-pub fn without_clips(glb: &[u8]) -> Result<Vec<u8>> {
+/// `keep`번째 동작만 남긴 GLB. Blender는 가져오면서 첫 동작의 자세를 취하므로, 그릴 것만 넘긴다.
+pub fn only_clip(glb: &[u8], keep: Option<u32>) -> Result<Vec<u8>> {
     edit(glb, |json| {
-        if let Some(all) = json.as_object_mut() {
-            all.remove("animations");
+        let all = json.as_object_mut().ok_or_else(broken)?;
+        let clips = all.remove("animations");
+        if let Some(i) = keep {
+            let clip = clips
+                .as_ref()
+                .and_then(|c| c.get(i as usize))
+                .ok_or_else(|| AppError::new(ErrorCode::NoAnimation))?;
+            all.insert("animations".into(), json!([clip]));
         }
         Ok(())
     })
@@ -271,11 +277,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_clips_are_taken_out() {
+    fn only_the_wanted_clip_is_left() {
         let robot = std::fs::read("../../tests/fixtures/model/robot.glb").unwrap();
         let was = probe("glb", &robot, &|_| None).unwrap();
         assert_eq!(was.clips.len(), 2);
-        let now = probe("glb", &without_clips(&robot).unwrap(), &|_| None).unwrap();
+        let kept = |keep| only_clip(&robot, keep).map(|glb| probe("glb", &glb, &|_| None).unwrap());
+        assert_eq!(kept(Some(1)).unwrap().clips, was.clips[1..]);
+        assert_eq!(kept(Some(2)).unwrap_err().code, ErrorCode::NoAnimation);
+        let now = kept(None).unwrap();
         assert_eq!(
             now,
             crate::mesh::ModelInfo {

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    AlphaMode, AnchorKind, AppError, Direction, ErrorCode, Result, ScaleMethod, StylePreset,
+    AlphaMode, AnchorKind, AppError, Clip, Direction, ErrorCode, Result, ScaleMethod, StylePreset,
     VerticalAlign,
 };
 
@@ -128,6 +128,14 @@ params! {
     ModelRender {
         directions: Vec<Direction>, elevation_deg: f64, pixels_per_meter: f64, width: u32, height: u32,
         anchor: [f64; 2], supersample: u32, light: String, engine: String, blender: Option<String>,
+        /// 그린 동작. 없으면 멈춘 기본 자세다.
+        #[serde(default)] clip: Option<RenderClip>,
+    }
+    /// 파일의 `index`번째 동작을 같은 간격의 `frames`장으로 나눈 것. `seconds`는 동작의 길이다.
+    /// `looped`면 끝이 처음과 이어지는 동작이라 끝 자세를 빼고, 옮겨 가는 만큼을 되돌려 제자리에서 그린다.
+    /// `moved_m`은 되돌린 거리(m)로, 모델의 왼쪽(+X)과 앞쪽(+Z)이다.
+    RenderClip {
+        index: u32, name: String, frames: u32, seconds: f64, looped: bool, moved_m: Option<[f64; 2]>,
     }
     /// 시트의 한 줄. `frames`는 앞에서부터 쓰는 칸의 수이고, 없으면 줄 전체를 쓴다.
     SheetRow { action: String, direction: Option<Direction>, frames: Option<u32> }
@@ -143,6 +151,35 @@ crate::types::str_enum!(
     UpAxis { Y = "y", Z = "z" }
 );
 crate::types::str_enum!(ColorSpace { Oklab = "oklab" });
+
+impl RenderClip {
+    /// 규격의 빠르기에 가장 가까운 장수로 나눈다.
+    pub fn new(index: u32, clip: &Clip, looped: bool, fps: u32) -> Self {
+        let seconds = f64::from(clip.duration_ms) / 1000.0;
+        let steps = (seconds * f64::from(fps)).round() as u32;
+        Self {
+            index,
+            name: clip.name.clone(),
+            frames: if looped { steps.max(1) } else { steps + 1 },
+            seconds,
+            looped,
+            moved_m: None,
+        }
+    }
+}
+
+impl ModelRender {
+    /// 그릴 때의 초. 멈춘 자세는 0초 한 장이다.
+    pub fn times_s(&self) -> Vec<f64> {
+        let Some(c) = &self.clip else {
+            return vec![0.0];
+        };
+        let steps = if c.looped { c.frames } else { c.frames - 1 }.max(1);
+        (0..c.frames)
+            .map(|i| c.seconds * f64::from(i) / f64::from(steps))
+            .collect()
+    }
+}
 
 const INPUT: &str = "$input";
 
@@ -233,7 +270,7 @@ impl Recipe {
     }
 
     /// 모델을 규격의 방향마다 그려 도트로 줄이는 변환. 도트보다 네 배 크게 그린 다음 줄인다.
-    pub fn from_model(preset_revision_id: &str, p: &StylePreset) -> Self {
+    pub fn from_model(preset_revision_id: &str, p: &StylePreset, clip: Option<RenderClip>) -> Self {
         let dot = p.pixel_size;
         let (width, height) = (p.canvas.width / dot, p.canvas.height / dot);
         let per_dot = |v: f64| v / f64::from(dot);
@@ -257,6 +294,7 @@ impl Recipe {
             light: "top_left_soft".into(),
             engine: "eevee".into(),
             blender: None,
+            clip,
         };
         let mut ops = vec![
             ("render", Op::ModelRender(render)),
@@ -389,7 +427,7 @@ mod tests {
             palette_revision_id: Some("색".into()),
             ..Default::default()
         };
-        let made = Recipe::from_model("p", &spec);
+        let made = Recipe::from_model("p", &spec, None);
         made.validate().unwrap();
         let keys: Vec<_> = made.nodes.iter().map(|n| n.key.as_str()).collect();
         assert_eq!(keys, ["render", "alpha", "scale", "palette", "dots"]);
@@ -402,7 +440,44 @@ mod tests {
 
         spec.pixel_size = 1;
         spec.palette_revision_id = None;
-        assert_eq!(Recipe::from_model("p", &spec).nodes.len(), 3);
+        assert_eq!(Recipe::from_model("p", &spec, None).nodes.len(), 3);
+        assert_eq!(r.times_s(), [0.0]);
+    }
+
+    #[test]
+    fn a_motion_is_split_evenly_at_the_speed_of_the_preset() {
+        let times = |duration_ms, looped, fps| {
+            let clip = Clip {
+                name: "walk".into(),
+                duration_ms,
+            };
+            let clip = RenderClip::new(0, &clip, looped, fps);
+            let made = Recipe::from_model("p", &StylePreset::default(), Some(clip));
+            let Op::ModelRender(r) = &made.nodes[0].op else {
+                panic!("먼저 그려야 한다");
+            };
+            r.times_s()
+        };
+        // 되풀이하면 끝 자세가 처음과 같으므로 뺀다.
+        assert_eq!(times(1000, true, 4), [0.0, 0.25, 0.5, 0.75]);
+        assert_eq!(times(1000, false, 4), [0.0, 0.25, 0.5, 0.75, 1.0]);
+        // 나누어떨어지지 않아도 마지막 간격만 짧아지지 않는다.
+        let uneven = times(1200, true, 12);
+        assert_eq!(uneven.len(), 14);
+        assert!((uneven[13] - 1.2 * 13.0 / 14.0).abs() < 1e-9);
+        // 한 순간뿐인 동작은 한 장이다.
+        assert_eq!(
+            (times(0, true, 12), times(0, false, 12)),
+            (vec![0.0], vec![0.0])
+        );
+        assert_eq!(times(10, true, 12), [0.0]);
+
+        // 예전에 그린 시트의 기록에는 동작이 없다.
+        let mut old =
+            serde_json::to_value(Recipe::from_model("p", &StylePreset::default(), None)).unwrap();
+        let params = old["nodes"][0]["params"].as_object_mut().unwrap();
+        params.remove("clip").unwrap();
+        serde_json::from_value::<Recipe>(old).unwrap();
     }
 
     #[test]

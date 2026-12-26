@@ -71,6 +71,7 @@ error_codes! {
     DecoderPanic = "DECODER_PANIC", "파일을 읽는 중 디코더에 문제가 생겼습니다", [KeepOriginalOnly, OpenLog];
     NotFound = "NOT_FOUND", "요청한 항목을 찾을 수 없습니다", [Refresh];
     InvalidInput = "INVALID_INPUT", "입력값이 올바르지 않습니다", [EditInput];
+    NoAnimation = "NO_ANIMATION", "모델에 동작이 들어 있지 않습니다", [PickFile];
     PresetInvalid = "PRESET_INVALID", "프리셋 값이 올바르지 않습니다", [EditInput];
     PaletteInvalid = "PALETTE_INVALID", "팔레트 파일이 올바르지 않습니다", [PickFile];
     GridUncertain = "GRID_UNCERTAIN", "도트 격자를 뚜렷하게 찾지 못했습니다. 칸 크기를 직접 적거나 격자 맞추기를 꺼 주세요", [EditInput];
